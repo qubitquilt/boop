@@ -106,6 +106,18 @@ test("loadConfig parses BOOP_BENCH_EMISSION verbatim (BOOP-465)", () => {
   assert.equal(loadConfig({ ...validEnv, BOOP_BENCH_EMISSION: "github" }).benchEmission, "github");
 });
 
+test("loadConfig defaults the build stamp to dev/unknown (wave 1a)", () => {
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.boopVersion, "dev");
+  assert.equal(ctx.boopCommit, "unknown");
+});
+
+test("loadConfig parses BOOP_VERSION / BOOP_COMMIT verbatim (wave 1a)", () => {
+  const ctx = loadConfig({ ...validEnv, BOOP_VERSION: "1.2.3", BOOP_COMMIT: "abc123" });
+  assert.equal(ctx.boopVersion, "1.2.3");
+  assert.equal(ctx.boopCommit, "abc123");
+});
+
 test("loadConfig falls back to default secret paths", () => {
   const ctx = loadConfig({ ...validEnv, BOOP_GITHUB_TOKEN_PATH: "" });
   assert.equal(ctx.githubTokenPath, "/secrets/github-token");

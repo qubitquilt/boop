@@ -104,7 +104,7 @@ func (h *Handler) AdminRunArtifactRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		h.logger.Warn("admin run artifact raw object missing", "run", runID, "artifact", artifactID, "key", artifact.S3Key)
+		h.logger.Warn("admin run artifact raw object missing", "run", runID, "artifact", artifactID, "key", artifact.S3Key, "bucket", h.artifactsClient.Bucket())
 		http.Error(w, "artifact not found", http.StatusNotFound)
 		return
 	}

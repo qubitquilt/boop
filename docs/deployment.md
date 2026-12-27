@@ -7,34 +7,30 @@ See also: [secrets.md](./secrets.md), [architecture.md](./architecture.md).
 ## Pipeline
 
 ```
-push to main / v* tag
+unified tag vX.Y.Z (one wave, all surfaces)   push to main / PR / dispatch
         │
+        ├──────────────► same builds publish `main` tags; sync no-ops
         ▼
 ┌────────────────────────────┐
 │  .github/workflows/        │
-│    build-receiver.yaml     │  one workflow per image
-│    build-runner.yaml       │
-│    build-cli.yaml          │
-│    build-web-site.yaml     │
+│    build-<surface>.yaml    │  one workflow per image,
+│                            │  computed tags
 └──────────────┬─────────────┘
                 │ docker buildx (remote driver → persistent
                 │ buildkitd, buildx-builder ns) linux/arm64
                 ▼
 ┌────────────────────────────┐
 │  ghcr.io/qubitquilt/       │
-│    boop-receiver:tag       │
-│    boop-runner:tag         │
-│    boop-cli:tag  (not part │
-│      of the digest chain)  │
-│    boop-web-site:tag       │
+│    boop-<surface>:tag      │  release: X.Y.Z, vX.Y.Z, stable
+│                            │  (boop-cli: not in digest chain)
 └──────────────┬─────────────┘
                 │ workflow_run (on success)
                 ▼
 ┌────────────────────────────┐
-│  sync-image-digests.yaml   │  resolves :stable → sha256:...
-│  opens a PR against main   │  human squash-merges
+│  sync-image-digests.yaml   │  release runs only: resolves the
+│  opens a PR against main   │  released version → sha256:...
 └──────────────┬─────────────┘
-                │ git push to main
+                │ PR merges to main
                 ▼
 ┌────────────────────────────┐
 │  ArgoCD Application        │  polls main, syncs the overlay
@@ -67,7 +63,9 @@ content, no env wiring, no K8s API access.
   `build-web-site.yaml` from the repo-root context
   (`apps/web-site/Dockerfile`; the pnpm workspace files live at the
   root). Triggers on `apps/web-site/**` plus the workspace manifest
-  files. Same arm64 + tag ladder as the other images.
+  files. Same arm64 build and computed tag scheme as the other
+  images: the unified `vX.Y.Z` tag publishes `X.Y.Z`, `vX.Y.Z`, `stable`;
+  a main push publishes `main`, `main-<shortsha>`.
 - **Manifests**: `apps/k8s/base/web-site.yaml` (Deployment +
   ClusterIP Service :3003, probes on `/`, 25m/64Mi requests) and an
   `allow-web-site` NetworkPolicy (Traefik ingress only, no egress
@@ -76,44 +74,45 @@ Host(www.booppr.com)` to it behind the `rate-limit-api`
   middleware.
 - **Digest pin**: the overlay seeds the entry as `newTag: latest`;
   `sync-image-digests` converts it to a digest pin on the first
-  successful build (the workflow tolerates a missing `:stable`
-  during the bootstrap window so receiver/runner syncs are not
-  blocked before the first web-site image exists).
+  unified release sync. The unified dispatch carries the one release
+  version for every deployed surface and fails closed when any image
+  lacks that version tag, so a pin never lands half-released.
 - **Smoke after rollout**:
   `kubectl -n dev-tools run --rm --restart=Never --image=curlimages/curl -- curl -fsS http://boop-web-site:3003/ | head`
   and check the title is the BoopPr tagline.
 
 ## Deployment lifecycle
 
-End-to-end, a commit to `main` (or a `v*` tag) becomes a running pod.
-Three systems are involved: GitHub Actions (build + push), a follow-up
-GitHub Action (digest sync via PR), and ArgoCD (apply). Each owns one
-stage of the chain.
+End-to-end, the unified release tag (`vX.Y.Z`) becomes a
+running pod. A commit to `main` alone deploys nothing: it publishes
+`main` image tags and stops there. Three systems are involved:
+GitHub Actions (build + push), a follow-up GitHub Action (digest sync
+via PR, release runs only), and ArgoCD (apply). Each owns one stage of
+the chain.
 
 ### Workflow triggers
 
-| Workflow                 | Trigger                                                                                                                                    | Pushes image? | Runs when                                                                                                                                                          |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `build-receiver`         | `push` to `main` (scoped to `apps/receiver`)                                                                                               | yes           | every commit that touches receiver code                                                                                                                            |
-| `build-receiver`         | `push` to `v*` tag                                                                                                                         | yes           | each release tag                                                                                                                                                   |
-| `build-receiver`         | `pull_request` (scoped to `apps/receiver`)                                                                                                 | no            | PR builds, whatever branch the PR targets; fork PRs skipped                                                                                                        |
-| `build-runner`           | `push` to `main` (scoped to `apps/runner`)                                                                                                 | yes           | every commit that touches runner code                                                                                                                              |
-| `build-runner`           | `push` to `v*` tag                                                                                                                         | yes           | each release tag                                                                                                                                                   |
-| `build-runner`           | `pull_request` (scoped to `apps/runner`)                                                                                                   | no            | PR builds, whatever branch the PR targets; fork PRs skipped                                                                                                        |
-| `build-runner`           | `workflow_dispatch`                                                                                                                        | yes           | manual re-run from the Actions tab; also fired by the nightly schedule                                                                                             |
-| `api-spec-drift`         | `push`/`pull_request` scoped to `apps/api`, `apps/receiver/internal/api`, `packages/api-client`                                            | n/a           | regenerates the Go + TS types from `openapi.yaml` and fails on drift; also runs `redocly lint`                                                                     |
-| `build-cli`              | `push` to `main` and `pull_request` scoped to `apps/cli` + `apps/api`; `push` on `v*` tags (path filters are not evaluated for tag pushes) | yes (on push) | builds/tests/pushes `ghcr.io/qubitquilt/boop-cli` from `apps/cli`. NOT in the `sync-image-digests` chain (`workflow_run` only watches build-receiver/build-runner) |
-| `build-web-admin`        | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-admin` + `packages/**`)                                            | yes (on push) | builds the admin console image; the `checks` job (turbo lint / typecheck / test) runs unguarded, so a fork PR is still checked                                     |
-| `build-web-site`         | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-site` + `packages/**`)                                             | yes (on push) | builds the marketing site image; same unguarded `checks` job                                                                                                       |
-| `build-web-tenant`       | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-tenant` + `packages/**`)                                           | yes (on push) | builds the tenant console image; same unguarded `checks` job                                                                                                       |
-| `e2e`                    | `push` to `main` and `pull_request` (scoped to the three web apps, `packages/ui`, `packages/api-client`, `e2e/**`, `e2e-codecept/**`)      | no            | the CodeceptJS suite; its `codecept` job is fork-guarded, so a fork PR skips it                                                                                    |
-| `rebuild-runner-nightly` | `schedule` (daily 02:00 UTC)                                                                                                               | no            | calls `gh workflow run build-runner.yaml --ref main`, then `sync-image-digests`                                                                                    |
-| `rebuild-runner-nightly` | `workflow_dispatch`                                                                                                                        | no            | manual run of the same chain                                                                                                                                       |
-| `sync-image-digests`     | `workflow_run` of either build, on `success`, not from a `pull_request`                                                                    | n/a           | runs after a successful non-PR build; a PR build cannot move `:stable`, so it had nothing to sync (BOOP-378)                                                       |
-| `sync-image-digests`     | `workflow_dispatch`                                                                                                                        | n/a           | manual re-run from the Actions tab                                                                                                                                 |
-| `pinact`                 | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                     | n/a           | CI guard: fails when any `uses:` line is not pinned to a commit SHA                                                                                                |
-| `ci-runner-guard`        | `push`/`pull_request` scoped to `.github/workflows/**` and `.github/scripts/**`                                                            | n/a           | CI guard: fails when a workflow introduces a GitHub-hosted `runs-on` (BOOP-378), and when a `pull_request` trigger carries a `branches:` filter (BOOP-388)         |
-| `image-pin-check`        | `schedule` (daily 02:00 UTC), `workflow_dispatch`, `push` to `main` and `pull_request` scoped to its files                                 | n/a           | periodic guard: verifies every committed image pin against GHCR and fails naming the reference, digest and file (BOOP-500)                                         |
+| Workflow             | Trigger                                                                                                                                    | Pushes image? | Runs when                                                                                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `build-receiver`     | `push` to `main` (scoped to `apps/receiver`)                                                                                               | yes           | every commit that touches receiver code                                                                                                                                               |
+| `build-receiver`     | `push` to `v*` tag                                                                                                                         | yes           | each receiver release; publishes `X.Y.Z`, `vX.Y.Z`, `stable`                                                                                                                          |
+| `build-receiver`     | `pull_request` (scoped to `apps/receiver`)                                                                                                 | no            | PR builds, whatever branch the PR targets; fork PRs skipped                                                                                                                           |
+| `build-runner`       | `push` to `main` (scoped to `apps/runner`)                                                                                                 | yes           | every commit that touches runner code                                                                                                                                                 |
+| `build-runner`       | `push` to `v*` tag                                                                                                                         | yes           | each runner release; publishes `X.Y.Z`, `vX.Y.Z`, `stable`                                                                                                                            |
+| `build-runner`       | `pull_request` (scoped to `apps/runner`)                                                                                                   | no            | PR builds, whatever branch the PR targets; fork PRs skipped                                                                                                                           |
+| `build-runner`       | `workflow_dispatch`                                                                                                                        | yes           | manual re-run from the Actions tab; publishes `main`/`main-<shortsha>` from main (or `dev-<shortsha>` from another ref), never `:stable`                                              |
+| `api-spec-drift`     | `push`/`pull_request` scoped to `apps/api`, `apps/receiver/internal/api`, `packages/api-client`                                            | n/a           | regenerates the Go + TS types from `openapi.yaml` and fails on drift; also runs `redocly lint`                                                                                        |
+| `build-cli`          | `push` to `main` and `pull_request` scoped to `apps/cli` + `apps/api`; `push` on `v*` tags (path filters are not evaluated for tag pushes) | yes (on push) | builds/tests/pushes `ghcr.io/qubitquilt/boop-cli` from `apps/cli`. Never in the `sync-image-digests` chain: the CLI has no overlay pin to move, and its `workflow_run` is not watched |
+| `build-web-admin`    | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-admin` + `packages/**`)                                            | yes (on push) | builds the admin console image; the `checks` job (turbo lint / typecheck / test) runs unguarded, so a fork PR is still checked                                                        |
+| `build-web-site`     | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-site` + `packages/**`)                                             | yes (on push) | builds the marketing site image; same unguarded `checks` job                                                                                                                          |
+| `build-web-tenant`   | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-tenant` + `packages/**`)                                           | yes (on push) | builds the tenant console image; same unguarded `checks` job                                                                                                                          |
+| `e2e`                | `push` to `main` and `pull_request` (scoped to the three web apps, `packages/ui`, `packages/api-client`, `e2e/**`, `e2e-codecept/**`)      | no            | the CodeceptJS suite; its `codecept` job is fork-guarded, so a fork PR skips it                                                                                                       |
+| `sync-image-digests` | `workflow_run` of any of the five deployed builds, on `completed`                                                                          | n/a           | always exits success as a no-op; pins move only on explicit dispatch (see Release gate)                                                                                               |
+| `sync-image-digests` | `workflow_dispatch` with the single `version` input                                                                                        | n/a           | pins every deployed surface at `image:<version>`, verified before any write; empty version fails closed (no `:stable` mode); rollback = dispatch the previous release version         |
+| `release`            | `workflow_dispatch` (`version`/`dry_run` inputs)                                                                                           | n/a           | cuts the one `vX.Y.Z` tag, builds all six surfaces, syncs the fleet at that version only when all six builds are green, drafts then publishes the single release; no schedule         |
+| `pinact`             | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                     | n/a           | CI guard: fails when any `uses:` line is not pinned to a commit SHA                                                                                                                   |
+| `ci-runner-guard`    | `push`/`pull_request` scoped to `.github/workflows/**` and `.github/scripts/**`                                                            | n/a           | CI guard: fails when a workflow introduces a GitHub-hosted `runs-on` (BOOP-378), and when a `pull_request` trigger carries a `branches:` filter (BOOP-388)                            |
+| `image-pin-check`    | `schedule` (daily 02:00 UTC), `workflow_dispatch`, `push` to `main` and `pull_request` scoped to its files                                 | n/a           | periodic guard: verifies every committed image pin against GHCR and fails naming the reference, digest and file (BOOP-500)                                                            |
 
 `prune-action-cache` (BOOP-247) was retired with BOOP-351: the setup
 caches moved to the CI cache server (BOOP-347, see
@@ -152,14 +151,16 @@ whose pull request needs the build. The `push:` triggers are unchanged.
 
 **What still publishes an image.** A pull request never does: the build
 jobs gate on `event_name != 'pull_request'`, the `push:` step of the
-image build is false on a pull request, `cache-to` stays empty, and
-`sync-image-digests` ignores a `workflow_run` sourced from a pull
-request. Three events do publish: a push to `main`, a push to a `v*`
-tag, and a manual `workflow_dispatch`. The dispatch is deliberate — the
-nightly self-heal calls `gh workflow run build-runner.yaml --ref main`
-(QUB-122) — and it publishes from whichever ref it is dispatched on, so
-a dispatch aimed at a topic branch publishes that branch's image.
-
+image build is false on a pull request, and `cache-to` stays empty.
+Three events do publish, but only one deploys. A push to `main`
+publishes `main` and `main-<shortsha>` tags; the
+`sync-image-digests` gate treats that run as a no-op, so nothing
+deploys. A push of the unified `vX.Y.Z` tag fires every build
+workflow, each publishing `X.Y.Z`, `vX.Y.Z`, and its image's
+`stable`; pins move only on the explicit sync dispatch sent after
+the wave. A manual `workflow_dispatch` publishes from whichever
+ref it targets — `main` tags from `main`, `dev-<shortsha>` from
+any other ref — and never moves `:stable`.
 **What a fork pull request gets.** The fork guard below skips the
 guarded job on a fork pull request.
 
@@ -240,94 +241,125 @@ The web build workflows gate their image build on a
 workspace `checks` job (lint, typecheck, unit tests — BOOP-159),
 which also runs on this set.
 
-### Sibling-wait short-circuit on single-subtree pushes (QUB-125)
+### Release gate in `sync-image-digests`
 
-When a push only touches one subtree, only the matching build fires.
-`workflow_run` from that build still triggers `sync-image-digests`,
-but the wait step would otherwise spin until the 5-minute deadline
-polling for the sibling that the `paths:` filter just excluded. The
-wait step now reads the files changed by the head SHA and skips the
-poll when none of them match the sibling's `paths:` filter
-(receiver-scope regex for the runner wait, runner-scope regex for the
-receiver wait). The path filters are mirrored inline in the step; if
-you change a `paths:` block in `build-receiver.yaml` /
-`build-runner.yaml`, mirror it in `sync-image-digests.yaml`.
+`sync-image-digests` fires on every completed run of the five deployed
+builds, but `workflow_run` events never move pins: the gate logs the
+no-op and exits success. One explicit `workflow_dispatch` carrying
+the single bare release `version` pins the fleet: release.yaml sends
+it after a fully green build wave, and a human sends the same
+dispatch to roll back to a previous unified release. An empty
+version fails closed at the gate — there is no `:stable` mode, no
+per-surface subset, and no bootstrap exemption: every deployed
+surface must serve `image:<version>` or nothing is pinned.
 
-The same logic applies on `pull_request` events: a PR that only
-touches runner code fires only `build-runner`, and the sync
-short-circuits the wait for `build-receiver`.
+The concurrency group still serializes runs on the shared sync PR
+branch, now with `cancel-in-progress: false` so a stray run cannot
+cancel a release tail.
 
-Manual `workflow_dispatch` of `sync-image-digests` still skips the
-wait entirely (`if: github.event_name == 'workflow_run'`).
-
-### Main commit: build to rollout
+### Main commit: build only, no rollout
 
 1. Commit lands on `main` (direct push or PR merge).
-2. The build workflows run conditionally on the commit's `paths:`
-   filter. A commit that touches `apps/receiver/**` (or
-   `.github/workflows/build-receiver.yaml`) fires `build-receiver`;
-   a commit that touches `apps/runner/**` (or
-   `.github/workflows/build-runner.yaml`) fires `build-runner`. A
-   commit that touches both fires both. Each runs on the
-   `boop-runner-set` Actions runner, calls
-   `docker/metadata-action` for tags, builds `linux/arm64` with
-   buildx, logs in to `ghcr.io`, and pushes on `push` events. On
-   `pull_request` events, `push: ${{ github.event_name != 'pull_request' }}`
-   is false; the build is local, no push.
-3. On `success`, the `workflow_run` event fires
-   `sync-image-digests`. The "wait for sibling upstream build"
-   step skips its poll when the commit did not touch the
-   sibling's subtree (QUB-125); it proceeds straight to the
-   digest query.
-4. `sync-image-digests` calls the GitHub packages API for the
-   current `:stable` digest of each image and verifies that GHCR
-   serves that digest, rewrites the digest in
-   `apps/k8s/overlays/pugquilt/kustomization.yaml` (receiver) and in
-   the `JOB_IMAGE` field of `apps/k8s/base/config.yaml` (runner).
-5. The workflow opens a PR with the `skip-review` label and tries
-   `--auto --squash`. If auto-merge is enabled, the PR merges
-   itself. If not, a human squash-merges.
-6. The merge commit lands on `main`. ArgoCD's Application is
-   configured with `targetRevision: main` and polls every 3 minutes
-   by default.
-7. ArgoCD sees the digest change in the overlay, syncs the
-   `boop-pugquilt` Application. The Deployment's pod template
-   changes; K8s rolls pods. Old pods terminate; new pods pull the
-   pinned digest and pass readiness probes.
+2. The build workflows run conditionally on each commit's `paths:`
+   filter, as before. Each publishing build runs its computed stamp
+   step and pushes `main` and `main-<shortsha>`
+   tags only — no `stable`, no `latest`. On `pull_request` events the
+   build stays local and pushes nothing.
+3. On completion, `workflow_run` fires `sync-image-digests`. Its
+   release gate sees a non-release upstream, logs the no-op, and the
+   run exits success without touching any pin.
+4. Nothing deploys. ArgoCD sees no manifest change, and the running
+   pods keep their digest pins. Rollout starts only at the unified
+   release tag (next section).
 
 Concurrency: `sync-image-digests` declares
-`concurrency: { group: sync-image-digests, cancel-in-progress: true }`.
-A second build finishing during an in-flight digest sync cancels
-the first. The workflow also checks for an open digest PR before
-opening a new one, so two simultaneous digest PRs cannot stack up.
+`concurrency: { group: sync-image-digests, cancel-in-progress: false }`,
+so runs serialize on the shared sync PR branch and a later run queues
+behind an in-flight release instead of cancelling it. The workflow
+also checks for an open digest PR before opening a new one, so two
+simultaneous digest PRs cannot stack up.
 
-### Release tag: from `vX.Y.Z` to running
+### Release tag: `vX.Y.Z` to running
 
-1. Tag and push:
-   ```
-   git tag v0.2.0
-   git push origin v0.2.0
-   ```
-2. The `push` event matches `tags: ['v*']`. Both build workflows
-   run. `docker/metadata-action` produces:
-   - `:stable`
-   - `:v0.2.0` (from `type=semver,pattern=v{{version}}`)
-   - `:0.2` (from `pattern={{major}}.{{minor}}`)
-   - `:0` (from `pattern={{major}}`)
-   - `:latest`, but only if `v0.2.0` is the highest semver seen
-     (flavor `latest=auto`)
+Releases are cut by the `release` workflow (next section). Pushing
+the unified tag by hand is the manual image-only equivalent, not a
+release: it fires every build workflow at once, moves each image's
+`:stable`, creates no GitHub release, notes, or CLI binaries, and
+burns the version (the release workflow refuses an existing tag):
 
-   Lowering `:latest` to a non-head commit never happens; `:latest`
-   is always the most recent semver tag if one exists, otherwise the
-   most recent `main` build.
+```
+git tag -a -m "BoopPr v0.2.0" v0.2.0
+git push origin v0.2.0
+```
 
-3. The same `workflow_run` → `sync-image-digests` chain runs.
-4. The same human merge and ArgoCD rollout.
+Every build workflow matches the `v*` push trigger. Its computed
+stamp step recognizes only a bare `vX.Y.Z` tag (plain semver, no
+suffix), outputs `VERSION=X.Y.Z`, and publishes `:X.Y.Z`, `:vX.Y.Z`,
+and `:stable` for its image. There is no `:latest` and no floating
+major/minor tag. Per-surface tags (`receiver-v*` and friends) are
+retired: a build from one stamps `dev-<shortsha>` and publishes dev
+tags only. When the wave settles, dispatch the digest sync once with
+every deployed surface at the one version; it resolves each
+`image:X.Y.Z` through the Packages API, verifies GHCR serves that
+digest, writes the pins, and opens the sync PR (auto-merge,
+fail-loud).
 
-To release without bumping `:latest` (e.g. a backport), tag it and
-the digest sync still pins the overlay to the new bytes. `:latest`
-keeps pointing at the previous highest semver until a higher one is
-tagged.
+`:stable` is per-image and moves only when that image's release build
+publishes it, so cutting `v1.0.1` after `v1.1.0` moves every image's
+`:stable` back to the older bytes. Pin by digest (see Rollback) when
+a surface must stay on an older version while newer releases publish.
+
+Version tags are plain semver only: `vX.Y.Z`, with no pre-release or
+build suffix. The build stamp keys on the exact tag shape — a tag
+such as `v1.2.3-beta` does not match and stamps dev tags instead.
+There is no supported pre-release flow; cut the plain `X.Y.Z` tag
+(the release workflow only ever cuts that shape).
+
+### Release workflow: cutting the tag
+
+`release.yaml` cuts the one release tag so nobody pushes it by hand.
+(Step-by-step operator procedure: [release-runbook.md](./release-runbook.md).)
+It is dispatch-only — no schedule: OpenChamber, whose single-tag
+model this follows, cuts releases by hand with no cron, and a
+scheduled auto-cut has no place in a scheme where a human picks the
+version and authors the notes. Inputs: `version` (bare
+`<major>.<minor>.<patch>`, required) and `dry_run` (validate only).
+The version choice is manual (a minor for new capability, a patch
+for fixes on top of the last release); nothing is derived from
+commit subjects.
+
+Preconditions, all fail-closed before anything mutates: dispatch
+from `main`, `changelog/<version>.md` merged and rendering (see
+[changelog/README.md](../changelog/README.md) for the format;
+`release-notes.sh` prints its headline title), and neither the
+`v<version>` tag nor a GitHub release already exists.
+
+The run pushes the annotated `v<version>` tag at the dispatch
+commit, creates the draft release (title `BoopPr v<version>:
+<headline>`, body from the changelog entry), dispatches all six
+build workflows at the tag (tags pushed with `GITHUB_TOKEN` do not
+trigger workflows), and polls the wave round-robin with a
+1800-second deadline that starts at wave detection and a hard
+outer cap of dispatch+3600 seconds. A failed or timed-out build
+does not block the others, and the tag stays burned either way.
+The CLI binaries (`boop-<version>-linux-amd64`,
+`boop-<version>-linux-arm64`, `boop-<version>-darwin-amd64`,
+`boop-<version>-darwin-arm64`, plus `boop_sha256sums.txt` generated
+in the release workflow over exactly those four assets, built and
+uploaded as an artifact by `build-cli`) attach to the draft
+whenever the cli build succeeded — even on an incomplete wave.
+Releases before the versioned naming (v0.2.0 and earlier) carry
+bare names (`boop-linux-amd64`, `boop-linux-arm64`) and no checksums
+file; `https://booppr.com/install.sh` falls back to the bare name
+for those. Only a fully green wave publishes the release; immediately
+after publish succeeds it dispatches `sync-image-digests` once
+with `version=<version>`, and a failed sync dispatch fails the
+job with the manual recovery command. An incomplete wave
+therefore publishes nothing, dispatches no sync, leaves the draft
+unpublished, and burns the tag: finish the failed builds at the
+tag by hand, publish the release, and dispatch the sync, or fix
+forward with a new version. Rollback is unchanged (see below);
+verify it with `GET /api/version` and the receiver boot log.
 
 ### Why a PR for digest sync
 
@@ -343,18 +375,23 @@ CODEOWNERS review; the human merger is the only required check.
 
 ### Rollback
 
-Two paths, both end with ArgoCD syncing the new git state.
+The documented path is a manual `sync-image-digests` dispatch with
+`version` set to the previous unified release: every deployed
+surface re-pins to `image:<version>` (fail-closed when any image
+lacks that version), and the merge makes ArgoCD sync the new git
+state. There is no `:stable` rollback mode; pinning by `:stable` is
+gone with the per-surface scheme.
 
 Pin a known-good digest directly:
 
 ```
 # Resolve the digest for a known-good tag
-DIGEST=$(docker buildx imagetools inspect ghcr.io/qubitquilt/boop-receiver:v0.1.0 --raw | jq -r .manifests[0].digest)
+DIGEST=$(docker buildx imagetools inspect ghcr.io/qubitquilt/boop-receiver:0.1.0 --raw | jq -r .manifests[0].digest)
 
 # Edit apps/k8s/overlays/pugquilt/kustomization.yaml:
-#   - name: ghcr.io/qubitquilt/boop-receiver
-#     digest: $DIGEST
-git commit -am "pin receiver to v0.1.0"
+# - name: ghcr.io/qubitquilt/boop-receiver
+# digest: $DIGEST
+git commit -am "pin receiver to 0.1.0"
 git push
 # ArgoCD syncs
 ```
@@ -392,50 +429,23 @@ delivery rate (one per push per repo, in practice), and the read
 returns from the API server's in-memory cache, so the latency
 overhead is single-digit milliseconds.
 
-### Self-heal for the runner image (QUB-122)
+### Self-heal for the runner image (QUB-122, retired)
 
-The push trigger on `build-runner.yaml` is scoped to
-`apps/runner/**` and `.github/workflows/build-runner.yaml`. A fix
-to anything outside that path (the deploy workflow, a kustomize
-overlay, a sibling app, a docs page) leaves the runner image
-behind the source until the next `apps/runner/**` change. The
-ConfigMap `JOB_IMAGE` digest is a one-step-behind target — once
-`:stable` lands, nothing forces a rebuild even if the source tree
-has moved on.
+`rebuild-runner-nightly.yaml` is retired and deleted. Its daily
+dispatch of `build-runner` on `main` no longer promotes anything:
+a main dispatch publishes `main`/`main-<shortsha>` tags only, never
+`:stable`, and the digest-sync gate no-ops on it. That is the
+unified scheme working as intended — main builds deploy nothing,
+and only a `vX.Y.Z` release moves the pins.
 
-`rebuild-runner-nightly.yaml` closes the gap. A daily cron at
-02:00 UTC calls `gh workflow run build-runner --ref main`, waits
-for it to complete, then calls `gh workflow run sync-image-digests`.
-The build is cache-warmed (buildx layer cache; the runner image
-spends ~25s on a no-op rebuild) so a no-op rebuild completes in
-seconds, and `sync-image-digests` produces no diff when the digest
-has not changed (`git diff --quiet` short-circuits the PR step).
-
-The explicit `sync-image-digests` dispatch is required to skip its
-"wait for sibling upstream" step. The step polls for
-`build-receiver`'s successful run on the same head SHA — a guard
-that prevents half-correct digest pairs when the two builds
-finish at different latencies. A nightly rebuild that only triggers
-`build-runner` has no `build-receiver` run for the current SHA, so
-the wait would time out after 5 minutes (or, with QUB-125,
-short-circuit only if the current `main` tip commit happens to
-not touch any `apps/receiver/**` file — a property the rebuild
-cannot rely on across days). A direct `workflow_dispatch` of
-`sync-image-digests` skips the step
-(`if: github.event_name == 'workflow_run'`), and the workflow's
-`concurrency.cancel-in-progress` group coalesces the two runs
-into one — the failed `workflow_run` is cancelled the moment the
-explicit dispatch lands.
-
-Manual triggers:
-
-- `Actions → rebuild-runner-nightly → Run workflow` for an
-  end-to-end rebuild + digest sync on demand.
-- `Actions → build-runner → Run workflow` for a rebuild without
-  forcing the digest sync (useful when you only want to push
-  bytes; the digest sync will fire from `workflow_run` and will
-  correctly pin whatever is on `:stable` once both upstreams
-  complete on the same SHA).
+Base-image rebuilds (for example a CVE fix in `ubuntu:24.04` with no
+source change) are covered by cutting a fresh release: dispatch
+`release.yaml` with the next patch version (a new release stamps
+every surface with one version, runner included), or re-dispatch
+`build-runner` at an existing release tag and re-dispatch the
+digest sync for the runner. A manual `build-runner` dispatch on
+`main` still refreshes the `main`/`dev-<shortsha>` tags for
+inspection, but it cannot move `:stable` or the `JOB_IMAGE` pin.
 
 ### Periodic image pin re-check (BOOP-500)
 
@@ -462,18 +472,21 @@ named on the next run window. No new secret is used: the workflow's
 
 **Runbook.** If this check fails, the highlighted annotation names the
 offending pin. Confirm the package still exists and is visible to the
-workflow. A re-run of `sync-image-digests` only helps after a new build
-publishes a servable `:stable`; if the package was deleted or hidden,
-`:stable` can still point at the unservable digest and the sync fails
-closed. In that case update the pin by hand from a known-good digest.
+workflow. A `sync-image-digests` dispatch with `version=<release>`
+re-pins every deployed surface to that version; it fails closed and
+leaves the previous pins in place when GHCR does not serve the
+digest. If the package was deleted or hidden, the registry record
+can still point at a digest GHCR no longer serves and the sync
+still fails closed. In that case update the pin by hand from a
+known-good digest.
 
 ## Image publishing
 
-Two GitHub Actions workflows, one per image. Each runs on the
-`boop-runner-set` Actions runner and builds `linux/arm64` only. See
+Six build workflows, one per image, plus the digest sync. Each
+build runs on the `boop-runner-set` Actions runner and builds
+`linux/arm64` only. See
 [Deployment lifecycle](#deployment-lifecycle) for the full trigger
 table and the order of operations.
-
 Since BOOP-162 the builds drive one persistent, resource-bounded
 `buildkitd` — a StatefulSet in `homelab-infra`
 (`apps/dev-tools/github-runner/overlays/pugquilt/buildkit-builder.yaml`,
@@ -484,37 +497,63 @@ BuildKit cache lives on an in-cluster registry
 cache kept read-only as a fallback; nothing is exported to the GHA
 cache anymore.
 
-Tags produced (`boop-receiver` and `boop-runner`):
+Tags produced, per image. Each build workflow carries one identical
+computed stamp step that derives VERSION, RELEASE, and the full
+`image:tag` list from its own surface prefix:
 
-| Trigger        | Tags                                                                      |
-| -------------- | ------------------------------------------------------------------------- |
-| push to `main` | `latest`                                                                  |
-| tag `vX.Y.Z`   | `stable`, `vX.Y.Z`, `X.Y`, `X` (plus `latest` if it's the highest semver) |
+| Trigger                    | Tags                        |
+| -------------------------- | --------------------------- |
+| push of `vX.Y.Z` tag       | `X.Y.Z`, `vX.Y.Z`, `stable` |
+| push or dispatch on `main` | `main`, `main-<shortsha>`   |
+| dispatch on any other ref  | `dev-<shortsha>`            |
+| `pull_request`             | nothing pushed (build only) |
 
-Both `boop-receiver` and `boop-runner` share the same tag scheme so an
-operator can pin the runner image independently of the receiver by
+There is no `latest` tag and no floating major/minor tag. `:stable`
+is per-image and moves only when that image's own release build
+publishes it, so an operator can pin and roll each surface
+independently — the receiver by its overlay digest, the runner by
 editing `JOB_IMAGE` in the `boop-config` ConfigMap.
+**Build stamps.** Every image build stamps a version and commit into
+the image: a `vX.Y.Z` tag build stamps the bare `X.Y.Z`; any
+other publishable ref stamps `dev-<shortsha>`; the commit is the
+full SHA. The receiver logs them as `receiver_version` /
+`receiver_commit` on its boot line and serves them at unauthenticated `GET /api/version` (also stamped onto `/health?deep=1` and the admin system-health body), the runner as `version` / `commit`
+on `boop runner starting`, and the web images declare them as
+`NEXT_PUBLIC_BOOP_VERSION` / `NEXT_PUBLIC_BOOP_COMMIT` build args.
+The tenant and admin consoles display their own baked version in the
+shell footer and fetch the receiver's stamp at runtime from
+same-origin `GET /api/version`, appending it when the fetch succeeds
+and omitting the segment on any failure; the marketing site displays
+no version.
+Checked-in version literals (the `package.json` `0.1.0`s, the chart
+version) are cosmetic — the build stamp, and for releases the tag, is
+the truth for what is running.
 
 ### Digest pinning
 
-The default overlay does **not** track `:latest` or `:stable` directly.
-Instead, each image is pinned to a SHA digest:
+The default overlay does **not** track `:stable` (or any mutable tag)
+directly. Instead, each image is pinned to a SHA digest:
 
 ```yaml
 images:
-  - name: ghcr.io/qubitquilt/boop-receiver
-    digest: sha256:…
-  - name: ghcr.io/qubitquilt/boop-runner
-    digest: sha256:…
+- name: ghcr.io/qubitquilt/boop-receiver
+digest: sha256:…
+- name: ghcr.io/qubitquilt/boop-runner
+digest: sha256:…
 ```
 
 The `sync-image-digests` workflow (`.github/workflows/sync-image-digests.yaml`)
-runs after every successful `build-receiver` or `build-runner` run, queries
-the GitHub Packages API for the current `:stable` digest of each image,
-and updates the overlay. This is what makes the K8s Deployment roll on a
-registry-only image change: ArgoCD tracks the git manifest, the manifest
-changes, K8s sees a diff in the pod template, the Deployment rolls.
-
+runs only on explicit dispatch with the single `version` input (the
+release workflow sends it after a fully green build wave): it
+queries the GitHub Packages API for that bare version's digest on
+every deployed surface, verifies GHCR serves each one, updates
+every pin, and opens the sync PR. An empty version fails closed at
+the gate. Main pushes, PR builds, release-tag builds, and
+branch dispatches reach it too and exit as no-ops. This is what
+and branch dispatches reach it too and exit as no-ops. This is what
+makes the K8s Deployment roll on a registry-only image change:
+ArgoCD tracks the git manifest, the manifest changes, K8s sees a
+diff in the pod template, the Deployment rolls.
 The Packages API record is not the registry. A version can exist in that
 record while GHCR answers `manifest unknown` for its digest, so the sync
 logs in to `ghcr.io` and runs
@@ -542,8 +581,9 @@ pin to a known-good build), edit the overlay by hand:
 ```
 
 Or trigger `sync-image-digests` from the Actions tab with
-`workflow_dispatch` — it will resolve the digest of whichever tag the
-GHCR `:stable` currently points to.
+`workflow_dispatch`: give it the single `version` input to pin
+every deployed surface to that release (the rollback path is the
+same dispatch with the previous release's version).
 
 ## Kustomize layout
 
@@ -606,8 +646,8 @@ apps/k8s/
 ### `overlays/pugquilt/`
 
 The home cluster. Pins to image digests (updated by the
-`sync-image-digests` workflow on every push). For reproducible rollouts,
-pin a specific digest by hand. Sets `namespace: dev-tools` and adds the
+`sync-image-digests` workflow on each unified release); pin a
+specific digest by hand there. Sets `namespace: dev-tools` and adds the
 `cluster: pugquilt` label (non-selector). Ingress: Traefik
 `IngressRoute` for `Host(hooks.booppr.com) && PathPrefix(/webhook)`
 → `boop-receiver:http` on `websecure`.
@@ -666,8 +706,11 @@ There is one platform App; each tenant installs it on its org
   fallback.
 - **Permissions:**
   - `Pull requests`: read & write (post comments, post review
-    comments, react).
+    comments).
   - `Issues`: read & write (the status thread is an issue comment).
+  - `Reactions`: read & write (the 👀 ack on a comment-triggered
+    review — #1139; see
+    [operations.md](./operations.md#comment-trigger-ack-reaction-boop-170)).
   - `Contents`: read & write (BOOP-163: clone + the auto-fix fix
     commit's push; read-only before that wave). Write expands what a
     prompt injection can do from read-the-repo to push-to-the-branch;
@@ -769,19 +812,22 @@ cd ../runner
 make docker-build docker-push IMAGE=ghcr.io/qubitquilt/boop-runner:0.2.0
 ```
 
-Then either wait for the next digest-sync workflow run, or trigger
-`sync-image-digests` from the Actions tab to pick up the new tags
-immediately. To pin the runner without re-tagging, edit
+Then dispatch `sync-image-digests` with `version=<that release>`
+to pin the new bytes fleet-wide (every deployed surface must
+serve that version tag, or the sync fails closed); a main-push
+workflow run no longer picks tags up on its own. For a one-off
+single-image push, pin its digest by hand (next section) instead.
+To pin the runner without re-tagging, edit
 `apps/k8s/base/config.yaml` `JOB_IMAGE` to the new tag and push.
 
 ### Pinning a specific digest
 
 ```
-DIGEST=$(docker buildx imagetools inspect ghcr.io/qubitquilt/boop-receiver:v0.2.0 --raw | jq -r .manifests[0].digest)
+DIGEST=$(docker buildx imagetools inspect ghcr.io/qubitquilt/boop-receiver:0.2.0 --raw | jq -r .manifests[0].digest)
 # edit apps/k8s/overlays/pugquilt/kustomization.yaml:
 #   - name: ghcr.io/qubitquilt/boop-receiver
 #     digest: $DIGEST
-git commit -am "pin receiver to v0.2.0"
+git commit -am "pin receiver to 0.2.0"
 git push   # ArgoCD syncs
 ```
 

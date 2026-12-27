@@ -138,7 +138,10 @@ import {
 } from "./resume.ts";
 
 const execFile = promisify(execFileCb);
-const CLI_VERSION = "0.1.0";
+// Wave 1a: `make build-local-cli` exports BOOP_VERSION from git describe
+// (the build script bakes it into the compiled binary); the literal is
+// the fallback for source-mode runs without the env stamp.
+const CLI_VERSION = process.env.BOOP_VERSION || "0.1.0";
 
 // PR identifier parsing. Two forms accepted:
 //   https://github.com/<owner>/<repo>/pull/<number>[/...]

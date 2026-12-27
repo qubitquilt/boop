@@ -1,0 +1,16 @@
+{
+  "pr_key": "wirechat_wirechat_183-6e3156e7",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 53,
+  "prompt_tokens": 805919,
+  "completion_tokens": 7422,
+  "total_tokens": 813341,
+  "cached_tokens": 0,
+  "cost_usd": 0.122512902,
+  "time_in_ms": 192555,
+  "rows": {
+    "lens": 2,
+    "decision": 4,
+    "stage": 3
+  }
+}

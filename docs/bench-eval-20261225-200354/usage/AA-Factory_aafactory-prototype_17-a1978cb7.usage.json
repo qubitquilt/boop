@@ -1,0 +1,16 @@
+{
+  "pr_key": "AA-Factory_aafactory-prototype_17-a1978cb7",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 170,
+  "prompt_tokens": 1347120,
+  "completion_tokens": 9426,
+  "total_tokens": 1356546,
+  "cached_tokens": 0,
+  "cost_usd": 0.20589846000000003,
+  "time_in_ms": 937140,
+  "rows": {
+    "lens": 10,
+    "decision": 3,
+    "stage": 3
+  }
+}

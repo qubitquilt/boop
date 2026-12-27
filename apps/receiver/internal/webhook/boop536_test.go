@@ -63,7 +63,7 @@ func TestBOOP536_TheVocabularyAndTheSubjectRulesAgree(t *testing.T) {
 	// dispatch does not handle is a drift.
 	for _, event := range webhookEventTypes {
 		switch event {
-		case eventPullRequest, eventIssueComment, eventIssues, eventInstallation, eventInstallationRepositories:
+		case eventPullRequest, eventIssueComment, eventIssues, eventInstallation, eventInstallationRepositories, eventPush:
 		default:
 			t.Errorf("the vocabulary names %q, which the dispatch does not handle", event)
 		}

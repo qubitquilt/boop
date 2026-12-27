@@ -1,0 +1,42 @@
+{
+  "pr": {
+    "repo": "https://github.com/NCATSTranslator/translator-ingests",
+    "pr_number": 336,
+    "base": "58d880509f9cf6d37715153b7cf261205dfa0f96",
+    "head": "efb31e9c764865f416230073c6d0b1686a0f44b7"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "src/translator_ingest/ingests/gtopdb/gtopdb.py",
+      "start_line": 97,
+      "end_line": 97,
+      "message": "Pandas drops groups with null keys by default, so source rows missing `Action` or `Endogenous` disappear before the transform can handle them. Could you preserve those rows during aggregation?",
+      "producer": "boop"
+    },
+    {
+      "file": "src/translator_ingest/ingests/gtopdb/gtopdb.py",
+      "start_line": 411,
+      "end_line": 411,
+      "message": "This `break` exits the outer record loop, so one neutral record skips every later interaction. Please skip only this record instead of stopping the ingest.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/translator_ingest/ingests/gtopdb/gtopdb.py",
+      "start_line": 257,
+      "end_line": 257,
+      "message": "The source action and the checks below use `Agonist`, but this list contains `Agnoist`. As a result, `Agonist` records do not enter this handling branch and can be skipped. Please use the source value consistently.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/translator_ingest/ingests/gtopdb/gtopdb.py",
+      "start_line": 138,
+      "end_line": 138,
+      "message": "For an unmapped action with no interaction type, the association is still constructed with this value as its predicate. Please skip records without a mapped predicate rather than emitting an invalid association.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 279385
+  }
+}

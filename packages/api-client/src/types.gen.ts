@@ -195,6 +195,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{id}/coding-result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a coding run's outcome (cost and pull request) against its plan.
+         * @description Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+         *     restricted to runs executing under the `coding` profile. Adds the
+         *     run's cost to the plan's accumulated coding cost and, when a pull
+         *     request was opened, records it on the plan item with a
+         *     plan_item_has_pr edge row (BOOP-573, #1083).
+         */
+        post: operations["recordCodingResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{id}/merge-record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record one coding-foreman merge attempt against its plan.
+         * @description Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+         *     restricted to runs executing under the `coding-foreman` profile.
+         *     Records the receiver half of BOOP-556 (BOOP-574, #1084): a merged
+         *     attempt marks the plan item done; a
+         *     `merge_refused_by_branch_protection` attempt halts the plan and
+         *     blocks the item (trust envelope decision 2).
+         */
+        post: operations["recordMergeRecord"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{id}/knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record one knowledge entry a learning run learned under a confirmed theme.
+         * @description Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+         *     restricted to runs executing under the `learning` profile (BOOP-575,
+         *     #1085). The entry must carry its provenance: the run it came from
+         *     (this run), a ticket or a commit, and the pull request when present.
+         *     An impact claim needs pull-request or ticket evidence, goal progress
+         *     is recorded only against a goal carrying criteria, and only a
+         *     confirmed theme holds entries. Refusals are 404 (unknown
+         *     theme/ticket/goal), 409 (theme not confirmed), or 422 (invalid entry).
+         */
+        post: operations["recordRunKnowledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{id}/foreman-slice-result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report one coding-foreman stage slice's outcome to the durable foreman workflow.
+         * @description Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+         *     restricted to runs executing under the `coding-foreman` profile
+         *     (BOOP-574, #1084). The report wakes the plan's foreman workflow with
+         *     the outcome (`dispatched`, `merged`, `iterating`, `no_context`,
+         *     `halted`, `blocked:<code>`, or `failed`); the workflow re-reads the
+         *     durable plan before acting.
+         */
+        post: operations["recordForemanSliceResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{id}/dispatch": {
         parameters: {
             query?: never;
@@ -211,7 +312,11 @@ export interface paths {
          *     the calling run's profile (`profiles.enabled_tools`). Idempotent on
          *     deterministic workflow identity: retrying the same dispatch request
          *     returns the same `workflow_id` and `run_id` with `202 Accepted`
-         *     without starting a duplicate workflow.
+         *     without starting a duplicate workflow. A coding dispatch naming a
+         *     plan (`payload.plan_id`) additionally fails closed unless the plan
+         *     exists (`plan_not_found`), is tenant-approved and not halted
+         *     (`plan_not_approved`, `plan_halted`), and is under its coding cost
+         *     cap (`cost_cap_exceeded`).
          */
         post: operations["dispatchRunWorkflow"];
         delete?: never;
@@ -342,6 +447,30 @@ export interface paths {
          *     gets the 403 page, so the non-admin path never reaches the admin UI.
          */
         get: operations["finishAdminLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The receiver's own build stamp: the version and full commit
+         *     SHA stamped at image build time. Unauthenticated by design —
+         *     like GET /health, it answers with no session cookie; the
+         *     consoles read it same-origin through the /api/* proxy
+         *     rewrites. It reports only the receiver surface's stamp,
+         *     never the runner's, the CLI's, or the web surfaces'.
+         */
+        get: operations["getVersion"];
         put?: never;
         post?: never;
         delete?: never;
@@ -934,6 +1063,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{id}/themes/{themeId}/knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The knowledge entries recorded under one theme (BOOP-575; tenant
+         *     member), newest first, each with its provenance: the run and the
+         *     ticket or commit it came from.
+         */
+        get: operations["listTenantThemeKnowledge"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/tickets": {
         parameters: {
             query?: never;
@@ -1111,6 +1261,29 @@ export interface paths {
         put?: never;
         /** Enqueue a durable planning run for a goal (tenant admin). */
         post: operations["kickoffTenantGoalPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/plans/{planId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a grouped development plan (BOOP-574; tenant admin). Records
+         *     the approving actor and time on the plan (`ready` -> `approved`) and
+         *     wakes the plan's foreman workflow. No coder dispatch happens before
+         *     this transition; a plan that is not awaiting approval is refused
+         *     with 409.
+         */
+        post: operations["approveTenantPlan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3203,60 +3376,80 @@ export interface components {
             active_members: number;
         };
         ReportByModel: {
-            bucket?: components["schemas"]["Bucket"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            dimension: "by-model";
+            bucket: components["schemas"]["Bucket"];
             /** Format: date-time */
-            from?: string;
+            from: string;
             /** Format: date-time */
-            to?: string;
-            buckets?: {
+            to: string;
+            buckets: {
                 /** Format: date-time */
-                bucket_start?: string;
-                model?: string;
-                runs?: number;
-                cost_usd?: number;
+                bucket_start: string;
+                model: string;
+                runs: number;
+                cost_usd: number;
             }[];
         };
         ReportBySkill: {
-            bucket?: components["schemas"]["Bucket"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            dimension: "by-skill";
+            bucket: components["schemas"]["Bucket"];
             /** Format: date-time */
-            from?: string;
+            from: string;
             /** Format: date-time */
-            to?: string;
-            buckets?: {
+            to: string;
+            buckets: {
                 /** Format: date-time */
-                bucket_start?: string;
-                skill?: string;
-                runs?: number;
-                cost_usd?: number;
+                bucket_start: string;
+                skill: string;
+                runs: number;
+                cost_usd: number;
             }[];
         };
         ReportByUser: {
-            bucket?: components["schemas"]["Bucket"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            dimension: "by-user";
+            bucket: components["schemas"]["Bucket"];
             /** Format: date-time */
-            from?: string;
+            from: string;
             /** Format: date-time */
-            to?: string;
-            buckets?: {
+            to: string;
+            buckets: {
                 /** Format: date-time */
-                bucket_start?: string;
-                user_id?: number;
+                bucket_start: string;
+                user_id: number;
                 login?: string;
-                runs?: number;
+                runs: number;
             }[];
         };
         ReportByRepo: {
-            bucket?: components["schemas"]["Bucket"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            dimension: "by-repo";
+            bucket: components["schemas"]["Bucket"];
             /** Format: date-time */
-            from?: string;
+            from: string;
             /** Format: date-time */
-            to?: string;
-            buckets?: {
+            to: string;
+            buckets: {
                 /** Format: date-time */
-                bucket_start?: string;
-                owner?: string;
-                repo?: string;
-                runs?: number;
-                cost_usd?: number;
+                bucket_start: string;
+                owner: string;
+                repo: string;
+                runs: number;
+                cost_usd: number;
             }[];
         };
         TenantAuditResponse: {
@@ -4368,6 +4561,13 @@ export interface components {
             /** @enum {string} */
             reason: "run_still_running";
         };
+        /** @description The receiver's own build stamp (per-surface versioning). Only the receiver surface's stamp — never the runner's, the CLI's, or the web surfaces'. */
+        VersionResponse: {
+            /** @description The stamped version (a release tag without its leading v, a dev-<shortsha> build stamp, or dev). */
+            version: string;
+            /** @description The full commit SHA the receiver image was built from (unknown when unstamped). */
+            commit: string;
+        };
         /** @description The /system page's data (BOOP-140). All sections computed live; nothing persisted. */
         AdminSystemHealthResponse: {
             now: components["schemas"]["SystemHealthNow"];
@@ -4378,6 +4578,10 @@ export interface components {
             stuck_runs: components["schemas"]["AdminRun"][];
             /** Format: date-time */
             generated_at: string;
+            /** @description The receiver's build stamp version (see GET /api/version). */
+            version: string;
+            /** @description The full commit SHA the receiver image was built from (see GET /api/version). */
+            commit: string;
         };
         SystemHealthNow: {
             pending_runs: number;
@@ -4497,6 +4701,43 @@ export interface components {
         };
         TenantThemesResponse: {
             themes: components["schemas"]["Theme"][];
+        };
+        /**
+         * @description One thing the learning runner learned about a confirmed theme, with
+         *     provenance (BOOP-575, #1085): the run it came from, the ticket or
+         *     commit it came from (and the pull request when present), when it
+         *     was learned, and the runner's confidence. Impact and goal progress
+         *     are recorded only when measured with evidence; otherwise empty.
+         */
+        KnowledgeEntry: {
+            id: string;
+            tenant_id: string;
+            theme_id: string;
+            run_id: string;
+            ticket_id?: string;
+            commit_sha?: string;
+            pr_ref?: string;
+            body: string;
+            impact?: string;
+            goal_id?: string;
+            goal_progress?: string;
+            confidence: number;
+            /** Format: date-time */
+            learned_at: string;
+        };
+        RecordKnowledgeEntryRequest: {
+            theme_id: string;
+            ticket_id?: string;
+            commit_sha?: string;
+            pr_ref?: string;
+            body: string;
+            impact?: string;
+            goal_id?: string;
+            goal_progress?: string;
+            confidence: number;
+        };
+        TenantThemeKnowledgeResponse: {
+            entries: components["schemas"]["KnowledgeEntry"][];
         };
         TenantThemeCreateRequest: {
             title: string;
@@ -4809,10 +5050,10 @@ export interface components {
             goals: components["schemas"]["Goal"][];
         };
         /**
-         * @description Closed lifecycle state for a durable development plan (BOOP-572).
+         * @description Closed lifecycle state for a durable development plan (BOOP-572; approved and halted added by BOOP-574,
          * @enum {string}
          */
-        PlanStatus: "ready" | "in_flight" | "completed" | "superseded";
+        PlanStatus: "ready" | "approved" | "in_flight" | "completed" | "superseded" | "halted";
         /**
          * @description Closed lifecycle state for one plan item (BOOP-572).
          * @enum {string}
@@ -4873,6 +5114,11 @@ export interface components {
             theme_groups: components["schemas"]["PlanThemeGroup"][];
             items: components["schemas"]["PlanItem"][];
             proposed_themes: components["schemas"]["PlanProposedTheme"][];
+            cost_cap_usd?: number;
+            coding_cost_usd?: number;
+            /** Format: date-time */
+            approved_at?: string;
+            approved_by?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4898,6 +5144,74 @@ export interface components {
             input_repo_sha?: string;
             items?: components["schemas"]["RecordPlanItemInput"][];
             proposed_themes?: components["schemas"]["PlanProposedTheme"][];
+            cost_cap_usd?: number;
+        };
+        /**
+         * @description One coding run's outcome reported against its plan (BOOP-573,
+         *     #1083). The recorded cost is added to the plan's accumulated
+         *     coding cost; a positive pr_number also records the pull
+         *     request on the plan item and its plan_item_has_pr edge row.
+         */
+        CodingResultRequest: {
+            plan_id: string;
+            plan_item_id: string;
+            owner?: string;
+            repo?: string;
+            pr_number?: number;
+            pr_url?: string;
+            cost_usd?: number;
+        };
+        /**
+         * @description One durable coding-foreman merge attempt, the receiver half of
+         *     BOOP-556 (BOOP-574, #1084).
+         */
+        MergeRecord: {
+            id: string;
+            tenant_id: string;
+            plan_id: string;
+            plan_item_id: string;
+            foreman_run_id?: string;
+            goal_id?: string;
+            owner: string;
+            repo: string;
+            pr_number: number;
+            pr_url?: string;
+            head_sha: string;
+            merge_commit_sha?: string;
+            verdict_outcome?: string;
+            goal_thresholds_met?: boolean;
+            /** @enum {string} */
+            outcome: "merged" | "merge_refused_by_branch_protection";
+            /** Format: date-time */
+            created_at: string;
+        };
+        /**
+         * @description One merge attempt reported by a coding-foreman run (BOOP-574,
+         *     #1084). `merged` requires `merge_commit_sha`.
+         */
+        RecordMergeRequest: {
+            plan_id: string;
+            plan_item_id: string;
+            goal_id?: string;
+            owner: string;
+            repo: string;
+            pr_number: number;
+            pr_url?: string;
+            head_sha: string;
+            merge_commit_sha?: string;
+            verdict_outcome?: string;
+            goal_thresholds_met?: boolean;
+            /** @enum {string} */
+            outcome: "merged" | "merge_refused_by_branch_protection";
+        };
+        /**
+         * @description One coding-foreman stage slice's reported outcome (BOOP-574,
+         *     #1084), consumed by the durable foreman workflow.
+         */
+        ForemanSliceResultRequest: {
+            plan_id: string;
+            slice: string;
+            outcome: string;
         };
         /**
          * @description Latest durable development plan for a goal. `plan` is `null` when the
@@ -5829,6 +6143,302 @@ export interface operations {
             };
         };
     };
+    recordCodingResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodingResultRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated durable development plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run profile is not coding. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plan or plan item not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordMergeRecord: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordMergeRequest"];
+            };
+        };
+        responses: {
+            /** @description The recorded merge attempt. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeRecord"];
+                };
+            };
+            /** @description Run not yet persisted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadParam"];
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run profile is not coding-foreman. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plan or plan item not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordRunKnowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordKnowledgeEntryRequest"];
+            };
+        };
+        responses: {
+            /** @description The recorded knowledge entry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeEntry"];
+                };
+            };
+            /** @description Run not yet persisted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadParam"];
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run profile is not learning. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Theme, ticket, or goal not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Theme is not confirmed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: components["responses"]["ValidationFailed"];
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordForemanSliceResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForemanSliceResultRequest"];
+            };
+        };
+        responses: {
+            /** @description Outcome recorded; the foreman workflow was signalled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run not yet persisted; retry the report. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadParam"];
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run profile is not coding-foreman. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plan not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     dispatchRunWorkflow: {
         parameters: {
             query?: never;
@@ -5880,7 +6490,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkflowDispatchError"];
                 };
             };
-            /** @description Calling run not found. */
+            /** @description Calling run not found, or a coding dispatch naming an unknown plan (`plan_not_found`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -6244,6 +6854,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    getVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The receiver's version and commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionResponse"];
+                };
+            };
+            /** @description Method not allowed (GET only). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
             };
         };
     };
@@ -7254,6 +7893,33 @@ export interface operations {
             503: components["responses"]["DataLayerDisabled"];
         };
     };
+    listTenantThemeKnowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                themeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The theme's knowledge entries, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantThemeKnowledgeResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
     listTenantTickets: {
         parameters: {
             query?: {
@@ -7676,6 +8342,41 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    approveTenantPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The approved durable development plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantGoalPlanResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Plan is not awaiting approval. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             503: components["responses"]["DataLayerDisabled"];
         };
     };

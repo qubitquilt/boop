@@ -21,7 +21,7 @@ import { ancestorAttributedIds } from "./stack_ownership.ts";
 import { scopeDepsFrom, scopeForRun, scopeRange } from "./diff_scope.ts";
 import {
   runNarrator as defaultRunNarrator,
-  rethrowIfPermanent402,
+  isPermanent402,
 } from "./openrouter.ts";
 import {
   buildNarratorFailureReview,
@@ -115,9 +115,13 @@ function addReadingCoverageGap(
  * publishes the report itself as the runner-owned "Review coverage"
  * section.
  *
- * The report never blocks a post: it is a gap, not a gate. It cannot
- * fire twice: the report is computed once and kept on the state, and a
- * retried narrate stage reuses it instead of computing a second one.
+ * The report does not block a post, but it is not inert: its
+ * unanswered units and unread ranges cap confidence and verdict
+ * through `deriveReviewCoverage` (summary_format.ts), which both
+ * the narrate-side write and the summary-stage derivation read.
+ * It cannot fire twice: the report is computed once and kept on
+ * the state, and a retried narrate stage reuses it instead of
+ * computing a second one.
  */
 function addCoverageReportGap(
   deps: Deps,
@@ -377,22 +381,33 @@ async function runDefaultNarrator(
     );
     if (state.review) throwNarratorParseError(state.review);
   } catch (err) {
-    // BOOP-386: permanent 402 (account out of credits) fails
-    // immediately — no partial-failure synthesis, no placeholder
-    // review, no stage retries. The shared guard logs, stamps
-    // nonRetryable (the stage retry helper honours the flag),
-    // and rethrows; the run ends with a status comment that
-    // names credit exhaustion so the author knows what happened.
-    rethrowIfPermanent402(err, deps.errlog, "narrate", {
-      findingCount: plan.findings.length,
-    });
+    // Permanent 402 (account out of credits, BOOP-386) converges
+    // on the same synthesis as every other narrator failure.
+    // The call layer already failed it on the first attempt —
+    // no narrator retry happens here, because the synthesized
+    // review is local prose over findings the experts already
+    // produced. Rethrowing instead posted nothing (the
+    // reviewed-nothing failure): the experts' valid findings
+    // were discarded with the narrator. The synthesized summary
+    // names the error (including the credit-exhaustion body),
+    // says it is not an approval, and carries confidence `low`;
+    // `narrateFailed` below keeps the merge signal off a review
+    // the narrator did not write.
+    const permanent402 = isPermanent402(err);
     const failedExperts = state.failedExperts || [];
-    deps.errlog("narrate", "narrator failed; synthesising partial-failure review", {
-      error: String(err instanceof Error ? err.message : err),
-      errorName: err instanceof Error ? err.name : undefined,
-      findingCount: plan.findings.length,
-      failedExperts: failedExperts.length,
-    });
+    deps.errlog(
+      "narrate",
+      permanent402
+        ? "narrator failed with permanent 402 (credits exhausted); synthesising partial-failure review"
+        : "narrator failed; synthesising partial-failure review",
+      {
+        error: String(err instanceof Error ? err.message : err),
+        errorName: err instanceof Error ? err.name : undefined,
+        findingCount: plan.findings.length,
+        failedExperts: failedExperts.length,
+        ...(permanent402 ? { permanent402: true } : {}),
+      },
+    );
     state.review = buildNarratorFailureReview(
       plan.findings,
       err,

@@ -601,6 +601,27 @@ test("the packets dispatch through the expert pool", async () => {
   assert.equal(result.telemetry[0]!.inputTokens, 11);
 });
 
+test("a step-cap salvaged packet is marked partial, not failed", async () => {
+  const fn = async () => ({
+    text: GOOD_REPLY,
+    model: "test-model",
+    usage: { prompt_tokens: 11, completion_tokens: 7, cost: 0.5 },
+    stepCount: 27,
+    forcedFinalTurn: true,
+  });
+  const result = await dispatchPackets(
+    baseCtx as unknown as Ctx,
+    makeDeps(fn),
+    { ...PLAN, packets: [DISPATCH_PACKET] },
+    [DISPATCH_CARD],
+  );
+  assert.deepEqual(result.failed, [], "a salvaged packet is not failed");
+  assert.equal(result.telemetry.length, 1);
+  assert.equal(result.telemetry[0]!.partial, true);
+  assert.notEqual(result.telemetry[0]!.failed, true);
+  assert.equal(result.telemetry[0]!.stepCount, 27);
+});
+
 test("a malformed answer leaves the other packets' answers standing", async () => {
   const { calls, fn } = answeringCallOpenRouter((prompt) =>
     prompt.includes("the review dispatch pipeline") ? GOOD_REPLY : "no answer here",
@@ -706,6 +727,28 @@ test("the dispatch stage writes the packet run onto the state", async () => {
   // The answers ride on the state for the orchestrator.
   assert.equal(state.packetResults!.length, 1);
   assert.equal(state.packetResults![0]!.answer.verdict, "concerns");
+});
+
+test("a malformed packet does not appear in failedExperts after dispatch", async () => {
+  // B+(i) pin: malformed packets stay out of failedExperts (only a
+  // thrown pool failure lands there, workflow_dispatch_stages.ts).
+  // The malformed packet is unanswered on packetResults instead,
+  // and deriveReviewCoverage reads it there — never via promotion.
+  const { fn } = answeringCallOpenRouter(() => "no answer here");
+  const state: State = { contractCards: [DISPATCH_CARD] };
+  await packetDispatchSubStage(
+    baseCtx as unknown as Ctx,
+    makeDeps(fn),
+    {},
+    state,
+    { ...PLAN, packets: [DISPATCH_PACKET] },
+  );
+
+  assert.equal(state.packetResults!.length, 1);
+  assert.equal(state.packetResults![0]!.malformed, true);
+  assert.equal(state.packetResults![0]!.failed, false);
+  assert.deepEqual(state.failedExperts, []);
+  assert.deepEqual(state.findings, []);
 });
 
 test("the dispatch stage writes the packet run onto the state via a runPackets stub", async () => {

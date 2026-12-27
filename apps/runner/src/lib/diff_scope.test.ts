@@ -45,7 +45,10 @@ function execListing(files: string[]): ExecFileLike {
 }
 
 /** An execFile whose first `--name-only` call fails, then succeeds. */
-function execRecovering(files: string[]): {
+function execRecovering(
+  files: string[],
+  firstFailure = `fatal: ambiguous argument '${RANGE}': unknown revision`,
+): {
   execFile: ExecFileLike;
   calls: string[][];
 } {
@@ -56,7 +59,7 @@ function execRecovering(files: string[]): {
     if (args.includes("--name-only")) {
       nameOnlyCalls += 1;
       if (nameOnlyCalls === 1) {
-        throw new Error(`fatal: ambiguous argument '${RANGE}': unknown revision`);
+        throw new Error(firstFailure);
       }
       return { stdout: files.map((f) => `${f}\n`).join(""), stderr: "", exitCode: 0 };
     }
@@ -154,6 +157,25 @@ test("a shallow clone is recovered by deepening both refs, then the diff is read
     fetchCall.includes(HEAD),
     "the fetch must also target the PR head SHA; deepening the base alone leaves the head half-clipped",
   );
+  assert.equal(calls.filter((c) => c.includes("--name-only")).length, 2);
+});
+
+test("a missing full-SHA head is recovered from the 'Invalid symmetric difference' wording", async () => {
+  // A checkout that never fetched the PR head has no object for the
+  // full-length head SHA, and git dies on the three-dot range with
+  // `fatal: Invalid symmetric difference expression main...<sha>`
+  // instead of the ambiguous-argument shape above. That wording
+  // must trigger the same merge-base fetch recovery, not a refusal.
+  const { execFile, calls } = execRecovering(
+    ["src/app.ts"],
+    `fatal: Invalid symmetric difference expression ${RANGE}`,
+  );
+  const scope = await resolveDiffScope(makeCtx(), deps({ execFile }));
+  assert.deepEqual(scope.changedFiles, ["src/app.ts"]);
+  const fetchCall = calls.find((c) => c[0] === "fetch");
+  assert.ok(fetchCall, "expected a git fetch call to deepen the refs");
+  assert.ok(fetchCall.includes("main"), "the fetch must target the PR base ref");
+  assert.ok(fetchCall.includes(HEAD), "the fetch must target the PR head SHA");
   assert.equal(calls.filter((c) => c.includes("--name-only")).length, 2);
 });
 

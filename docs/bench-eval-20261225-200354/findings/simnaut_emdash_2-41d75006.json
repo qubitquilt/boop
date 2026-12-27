@@ -1,0 +1,75 @@
+{
+  "pr": {
+    "repo": "https://github.com/simnaut/emdash",
+    "pr_number": 2,
+    "base": "5beb0ddc334deb862ba90cedbf03f052b58e4974",
+    "head": "41d750067fc7a39eb29f6a530cf0d4ae0f8bdb41"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "packages/core/src/api/handlers/content.ts",
+      "start_line": 385,
+      "end_line": 385,
+      "message": "Specifically, the handler functions combine basic CRUD operations (create, update, delete, get), content lifecycle management (publish/unpublish, schedule/unschedule), SEO metadata handling (hydration, duplication, updates), byline management, translation/group synchronization, revision comparisons, and trashing operations all within the same module. This violates the single responsibility principle. The code is difficult to maintain, test, and understand. Changes to any one concern can unexpectedly affect others.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/core/src/auth/passkey-config.ts",
+      "start_line": 22,
+      "end_line": 22,
+      "message": "[clarity-patterns] The `getPasskeyConfig` function contains an if/else conditional structure that evaluates `siteUrl`. The condition involves URL parsing and validation that would be clearer if abstracted into a helper or simplified. This could become a maintenance burden if the logic becomes more complex.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/core/src/api/public-url.ts",
+      "start_line": 63,
+      "end_line": 63,
+      "message": "[clarity-patterns] The `getPublicOrigin` function in `packages/core/src/api/public-url.ts` uses a chain of ternary operators to resolve a site's origin. This structure could be made more readable through the use of a loop or helper function to reduce cognitive load.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/core/src/astro/routes/admin.astro",
+      "start_line": 15,
+      "end_line": 15,
+      "message": "[clarity-patterns] The `resolveLocale` function imported and used in `packages/core/src/astro/routes/admin.astro` doesn't have descriptive parameter names that clearly indicate its role in handling localization. Adding more explicit parameter documentation or renaming for clarity would help future developers understand the purpose at a glance.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/core/src/plugins/manager.ts",
+      "start_line": 149,
+      "end_line": 149,
+      "message": "The plugin manager's lifecycle methods (install, activate, deactivate, uninstall) contain multiple conditional branches. Various error scenarios, state transitions, and cascading operations make the flow difficult to follow and reason about. Each method has 10+ conditional checks. Nested logic handles state validation, error handling, and cross-operations.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/core/src/plugins/hooks.ts",
+      "start_line": 320,
+      "end_line": 320,
+      "message": "[complexity-hotspots] The HookPipeline class contains numerous methods for executing different types of hooks (content, media, email, etc.) with complex logic patterns. The content hooks alone implement a chain-processing system with multiple error policies, timeout handling, and transformation logic. This creates cognitive complexity with 40+ lines per hook execution method and nested error handling.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/core/src/plugins/hooks.ts",
+      "start_line": 1223,
+      "end_line": 1223,
+      "message": "The exclusive hook resolution algorithm in hooks.ts contains complex multi-step logic. The logic determines hook providers with 6 different decision paths. Active plugin checks, database lookups, and preference matching are involved. The algorithm processes multiple edge cases. Error recovery and persistence operations are included. Clarity is maintained.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/core/src/emdash-runtime.ts",
+      "start_line": 675,
+      "end_line": 675,
+      "message": "Adding a new hook type related to content would require modifying these specific functions to include the hook name. This goes against the principle of having changes propagate cleanly to all consumers without tight coupling.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 569578,
+    "prompt_tokens": 2487558,
+    "completion_tokens": 12298,
+    "total_tokens": 2499856,
+    "cached_tokens": 0,
+    "cost_usd": 0.37635368399999997
+  }
+}

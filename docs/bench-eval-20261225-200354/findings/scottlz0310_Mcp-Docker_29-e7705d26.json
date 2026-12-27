@@ -1,0 +1,18 @@
+{
+  "pr": {
+    "repo": "https://github.com/scottlz0310/Mcp-Docker",
+    "pr_number": 29,
+    "base": "63baf3dbbc10d271710706f56150dd8425dd4b4a",
+    "head": "e7705d269ea374d49e7999bdb8bc42e9480a6b37"
+  },
+  "agent": "boop",
+  "findings": [],
+  "usage": {
+    "time_in_ms": 51129,
+    "prompt_tokens": 208487,
+    "completion_tokens": 3734,
+    "total_tokens": 212221,
+    "cached_tokens": 0,
+    "cost_usd": 0.03293717400000001
+  }
+}

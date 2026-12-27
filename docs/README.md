@@ -2,11 +2,15 @@
 
 > Internal project: `boop`. GitHub App on the wire: **BoopPr**. Same pug, different name tag.
 
-A multi-tenant GitHub App that reviews pull requests: multi-expert
-review from a 30-skill catalog, line-specific inline comments, one
-summary per PR, friendly status updates while the review is in flight.
-Each tenant onboards its own GitHub App and gets session + RBAC gated
-APIs and a pricing tier.
+BoopPr is a code-intelligence platform for GitHub pull requests. A
+multi-tenant GitHub App runs a persistent code-intelligence layer
+under PR review: a findings ledger keyed by fingerprint and a stored
+summary per run carry results from PR to PR, so a re-review reads what
+the last run concluded instead of starting cold. PR review is the
+surface built on that layer today: multi-expert review from a 30-skill
+catalog, line-specific inline comments, one summary per PR, and a
+status comment that tracks the run. Each tenant onboards its own
+GitHub App and gets session + RBAC gated APIs and a pricing tier.
 
 ## The one-screen overview
 
@@ -44,7 +48,7 @@ checklist shows completion or the failure block.
 
 ## Read order
 
-1. **[product.md](./product.md)** — public perspective. What a PR author sees.
+1. **[product.md](./product.md)** — public perspective. The platform, its surfaces, and what a PR author sees.
 2. **[architecture.md](./architecture.md)** — components, data flow, request lifecycle.
 3. **[infrastructure.md](./infrastructure.md)** — infra map: in-cluster inventory, external dependencies, outage effects.
 4. **[webhook-contract.md](./webhook-contract.md)** — accepted events, dedup, status thread semantics.
@@ -52,10 +56,12 @@ checklist shows completion or the failure block.
 6. **[runner.md](./runner.md)** — Node PR-review worker.
 7. **[skills.md](./skills.md)** — Boop review skill (orchestrator + the 30-skill catalog).
 8. **[deployment.md](./deployment.md)** — K8s overlays, CI, image tags, ArgoCD, release lifecycle.
+   8a. **[release-runbook.md](./release-runbook.md)** — cutting a unified release: staged-batch procedure, gates, verification checklist, rollback and failure exits.
 9. **[secrets.md](./secrets.md)** — GitHub App credentials, OpenBao secret store.
 10. **[operations.md](./operations.md)** — Lease runbook, retention/backup, operator procedures.
 11. **[development.md](./development.md)** — local dev, build, test, and the Playwright e2e suite (`e2e/`).
 12. **[cli.md](./cli.md)** — `boop` CLI reference (receiver API client).
+    12a. **[self-host-runner.md](./self-host-runner.md)** — pulling and running the public `boop-runner` image outside the hosted cluster: runtime prerequisites (token/key files, skill mount, egress) and the Job-shaped contract.
 13. **[pricing.md](./pricing.md)** — the four-tier ladder (Solo → Enterprise).
 14. **[workflow-engine.md](./workflow-engine.md)** — engine choice for the staged PR review (QUB-87).
 15. **[workflow-contract.md](./workflow-contract.md)** — the durable workflow engine contract: ordered stages, criteria gates, the retrigger cascade, durable state, and the failure budget (BOOP-367).
@@ -145,10 +151,14 @@ separate evidence bundles: each lives in `bench-eval-<run-stamp>/` beside
   and pass. There is no timeline and no reaction-mode split: a
   comment-triggered run gets the same checklist surface, and the
   receiver's 👀 on the trigger comment is the only reaction.
-- **Structural index (Tokenade).** When the `code_graph` flag is on, each review
-  builds an index of the PR checkout. It feeds the structural briefing, the
-  affected-test list and the `code_search` tool. File reads are plain
-  `fs.readFile`.
+- **Code-intelligence layer.** Two persistent stores carry results from one
+  run into the next: a findings ledger (`pr_findings`, one row per PR and
+  fingerprint) that tracks each finding across runs as fixed, still open, or
+  not verifiable, and stored per-run summaries (`pr_summaries`). The
+  prior-findings stage reads the ledger before findings post. On top of that,
+  when the `code_graph` flag is on, each review builds a Tokenade structural
+  index of the checkout. It feeds the structural briefing, the affected-test
+  list and the `code_search` tool. File reads are plain `fs.readFile`.
 - **Data layer (QUB-101, BOOP-47).** Postgres (schema v43 —
   runs, telemetry, tenants, tenant_repos, tenant_config,
   review_feedback, prs, artifacts, and friends) backs the
@@ -210,7 +220,7 @@ separate evidence bundles: each lives in `bench-eval-<run-stamp>/` beside
 ├── audits/                    # run-audit notes that drove tickets 306+
 ├── .github/workflows/         # build-receiver.yaml, build-runner.yaml,
 │                              #   build-cli.yaml, sync-image-digests.yaml,
-│                              #   rebuild-runner-nightly.yaml, pinact.yaml
+│                              #   pinact.yaml
 └── docs/                      # this directory
 ```
 

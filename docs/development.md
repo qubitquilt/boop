@@ -527,21 +527,20 @@ kubectl -n dev-tools create configmap boop-runner-config \
 
 ## Image publishing (CI)
 
-The CI workflows run on push to `main`, on `v*` tags, and on
-`pull_request` to `main`. One workflow per image plus guards:
+The CI workflows run on push to `main`, on the unified release tag
+(`v*`), and on `pull_request`. One workflow
+per image plus guards:
 
 - `build-receiver.yaml`
 - `build-runner.yaml`
 - `build-cli.yaml` (`apps/cli` → `ghcr.io/qubitquilt/boop-cli`)
-- `sync-image-digests.yaml` (digest-pinning PR after each build)
-- `rebuild-runner-nightly.yaml` (nightly rebuild + digest sync)
+- `sync-image-digests.yaml` (digest-pinning PR after a release build)
 - `pinact.yaml` (fails PRs with unpinned `uses:` SHAs)
 - `secret-scan.yaml` (fails PRs that introduce a credential)
-
-`sonarqube.yaml` is not an image workflow: push to `main` (source
-paths) plus `workflow_dispatch` only. Its `coverage-*` jobs run the
-same suites the per-component workflows run, and the final job scans
-the repo with the SonarQube Server scanner.
+  `sonarqube.yaml` is not an image workflow: push to `main` (source
+  paths) plus `workflow_dispatch` only. Its `coverage-*` jobs run the
+  same suites the per-component workflows run, and the final job scans
+  the repo with the SonarQube Server scanner.
 
 ### Public repository posture
 
@@ -644,16 +643,15 @@ files out of the scan entirely. If a surface's coverage reads 0%
 after this lands, check the scanner log's coverage-import lines
 first — a renamed or missing report shows up there.
 
-To trigger a new image build without a tag push:
-
-```
-git tag v0.2.0
-git push origin v0.2.0
-```
-
-This pushes `stable`, `v0.2.0`, `0.2`, `0`. The default overlay pins
-`latest` (main HEAD); override to a specific tag for reproducible
-rollouts.
+To cut a release, dispatch the `Release` workflow with the bare
+version (see [Cut a release](#cut-a-release)). Pushing the unified
+tag by hand is the manual image-only equivalent, not a release:
+every build workflow fires and moves `:stable`, but no GitHub
+release, notes, or CLI binaries are created, and the version is
+burned (the release workflow refuses an existing tag). A push to
+`main` publishes `main` and `main-<shortsha>` tags and deploys
+nothing; the overlay pins digests written by release syncs, never
+a moving tag.
 
 ## Model invocation
 
@@ -845,6 +843,41 @@ If the receiver is dropping webhooks with 412, the `WEBHOOK_SECRET` in
 the cluster does not match the GitHub App config. Compare
 `kubectl -n dev-tools get secret boop-secrets -o jsonpath='{.data.WEBHOOK_SECRET}'`
 (b64-decoded) to the GitHub App's webhook secret.
+
+## Cut a release
+
+Releases are unified: one product version, one `vX.Y.Z` tag, one
+build wave, one GitHub release — modeled on OpenChamber's release
+workflow. Two steps, both human choices:
+
+1. Merge `changelog/<version>.md` to `main` (frontmatter `version`
+   plus a two-to-six-word `title`, then `### New` /
+   `### Improvements` / `### Fixes` / `### Misc` groups; format in
+   [changelog/README.md](../changelog/README.md)). The release
+   workflow renders it and fails closed without it, so preview it
+   with:
+
+   ```sh
+   bash .github/scripts/release-notes.sh <version> /tmp/release-notes.md
+   ```
+
+2. Dispatch the `Release` workflow (`release.yaml`) from `main`
+   with the bare `version`. `dry_run: true` validates the version,
+   changelog, and tag availability without changing anything.
+
+The workflow pushes the tag, creates the draft release, builds all
+six surfaces at the one version, attaches the versioned CLI
+binaries (`boop-<version>-linux-amd64`, `boop-<version>-linux-arm64`,
+`boop-<version>-darwin-amd64`, `boop-<version>-darwin-arm64`) plus
+`boop_sha256sums.txt` whenever the cli build succeeded, and — only
+when every build is green — publishes the release and then dispatches one digest sync
+at that version. A failed wave publishes nothing, dispatches no
+sync, leaves the draft unpublished, and burns the tag; finish the
+failed builds at the tag by hand, publish, and dispatch the sync,
+or fix forward with a new version. Full semantics live in
+[deployment.md](./deployment.md#release-workflow-cutting-the-tag);
+the step-by-step operator procedure is the
+[release runbook](./release-runbook.md).
 
 ## Common dev tasks
 

@@ -654,13 +654,19 @@ async function ensureMergeBase(
   // `fatal: ambiguous argument '<ref>...<sha>': unknown
   // revision or path not in the working tree` from
   // `git diff`. The pre-fix behavior also logged `no merge
-  // base` for some git versions, so we still match it. Other
-  // git errors (auth, missing file, bad range) are unchanged.
+  // base` for some git versions, so we still match it. A side
+  // that is a full-length SHA absent from the object store
+  // (a checkout that never fetched the PR head) instead dies
+  // with `fatal: Invalid symmetric difference expression
+  // <ref>...<sha>`; fetching the head SHA fixes that shape
+  // too, so we match it as well. Other git errors (auth,
+  // missing file, bad range) are unchanged.
   const msg = errText(err);
   const recoverable =
     /no merge base/i.test(msg) ||
     /unknown revision/i.test(msg) ||
-    /ambiguous argument/i.test(msg);
+    /ambiguous argument/i.test(msg) ||
+    /invalid symmetric difference/i.test(msg);
   if (!recoverable) {
     return false;
   }

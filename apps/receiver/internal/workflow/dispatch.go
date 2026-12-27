@@ -50,10 +50,10 @@ func DispatchPartitionKey(intent webhook.DispatchIntent) string {
 }
 
 // DispatchSubmission is the checkpointed output of step 1 in the
-// dispatch workflow.
-type DispatchSubmission struct {
-	RunID string `json:"run_id"`
-}
+// dispatch workflow. The type lives in the webhook package (with
+// DispatchExecutor) so the handler can implement the executor
+// without an import cycle; the alias keeps workflow callers stable.
+type DispatchSubmission = webhook.DispatchSubmission
 
 // DispatchOutcome is the terminal return value of a dispatched workflow.
 type DispatchOutcome struct {
@@ -65,10 +65,9 @@ type DispatchOutcome struct {
 // DispatchExecutor runs step 1 of a dispatched workflow (e.g. launching
 // a downstream Job or handing off to a specialized runner). A nil
 // executor uses a default checkpointed acceptance step so the dispatch
-// substrate works before BOOP-571–575 factory runners are wired.
-type DispatchExecutor interface {
-	ExecuteDispatch(ctx context.Context, intent webhook.DispatchIntent) (DispatchSubmission, error)
-}
+// substrate works before BOOP-571–575 factory runners are wired. The
+// interface lives in the webhook package; see DispatchSubmission.
+type DispatchExecutor = webhook.DispatchExecutor
 
 // DispatchRunner owns the durable dispatch workflow and its
 // collaborators so DBOS recovery re-invokes the same closure after a

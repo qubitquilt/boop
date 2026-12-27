@@ -34,7 +34,12 @@ import (
 // renders this as a stacked-bar chart keyed by model.
 // BucketSize echoes the resolved granularity so the
 // date-range picker can round-trip the request.
+// Dimension is the OpenAPI discriminator for the
+// reports oneOf (#1542): const per endpoint, echoing
+// the path dimension so consumers can branch on the
+// payload alone.
 type TenantReportsResponseByModel struct {
+	Dimension  string                      `json:"dimension"`
 	BucketSize string                      `json:"bucket"`
 	From       time.Time                   `json:"from"`
 	To         time.Time                   `json:"to"`
@@ -43,6 +48,7 @@ type TenantReportsResponseByModel struct {
 
 // TenantReportsResponseBySkill is the lens-side mirror.
 type TenantReportsResponseBySkill struct {
+	Dimension  string                      `json:"dimension"`
 	BucketSize string                      `json:"bucket"`
 	From       time.Time                   `json:"from"`
 	To         time.Time                   `json:"to"`
@@ -51,6 +57,7 @@ type TenantReportsResponseBySkill struct {
 
 // TenantReportsResponseByUser is the user-side mirror.
 type TenantReportsResponseByUser struct {
+	Dimension  string                     `json:"dimension"`
 	BucketSize string                     `json:"bucket"`
 	From       time.Time                  `json:"from"`
 	To         time.Time                  `json:"to"`
@@ -59,6 +66,7 @@ type TenantReportsResponseByUser struct {
 
 // TenantReportsResponseByRepo is the repo-side mirror.
 type TenantReportsResponseByRepo struct {
+	Dimension  string                     `json:"dimension"`
 	BucketSize string                     `json:"bucket"`
 	From       time.Time                  `json:"from"`
 	To         time.Time                  `json:"to"`
@@ -79,6 +87,7 @@ func (h *Handler) TenantReportsByModel(w http.ResponseWriter, r *http.Request) {
 				rows = []store.TenantReportByModel{}
 			}
 			return TenantReportsResponseByModel{
+				Dimension:  "by-model",
 				BucketSize: string(bucket),
 				From:       from,
 				To:         to,
@@ -100,6 +109,7 @@ func (h *Handler) TenantReportsBySkill(w http.ResponseWriter, r *http.Request) {
 				rows = []store.TenantReportBySkill{}
 			}
 			return TenantReportsResponseBySkill{
+				Dimension:  "by-skill",
 				BucketSize: string(bucket),
 				From:       from,
 				To:         to,
@@ -121,6 +131,7 @@ func (h *Handler) TenantReportsByUser(w http.ResponseWriter, r *http.Request) {
 				rows = []store.TenantReportByUser{}
 			}
 			return TenantReportsResponseByUser{
+				Dimension:  "by-user",
 				BucketSize: string(bucket),
 				From:       from,
 				To:         to,
@@ -142,6 +153,7 @@ func (h *Handler) TenantReportsByRepo(w http.ResponseWriter, r *http.Request) {
 				rows = []store.TenantReportByRepo{}
 			}
 			return TenantReportsResponseByRepo{
+				Dimension:  "by-repo",
 				BucketSize: string(bucket),
 				From:       from,
 				To:         to,

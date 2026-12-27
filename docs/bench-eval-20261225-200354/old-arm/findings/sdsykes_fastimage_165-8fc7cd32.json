@@ -1,0 +1,35 @@
+{
+  "pr": {
+    "repo": "https://github.com/sdsykes/fastimage",
+    "pr_number": 165,
+    "base": "7a0dcf780e6d8cd7686520a3a1f57e7cd85b0b46",
+    "head": "8fc7cd32904240c2c841e70aef2ba5c3bb659ffd"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "lib/fastimage/fastimage_parsing/exif.rb",
+      "start_line": 19,
+      "end_line": 19,
+      "message": "The gemspec still advertises Ruby 1.9.2, but older supported Rubies cannot parse this keyword-argument signature or the safe-navigation calls in JPEG parsing. Please preserve compatibility or raise the declared minimum Ruby version.",
+      "producer": "boop"
+    },
+    {
+      "file": "lib/fastimage/fastimage_parsing/jpeg.rb",
+      "start_line": 42,
+      "end_line": 42,
+      "message": "For a JPEG with unit 0 JFIF data and physical EXIF resolution, this returns JFIF density before checking EXIF. Could unitless JFIF data fall through so the available physical resolution is returned?",
+      "producer": "boop"
+    },
+    {
+      "file": "lib/fastimage/fastimage_parsing/jpeg.rb",
+      "start_line": 17,
+      "end_line": 17,
+      "message": "The fixture matrix covers inches and unitless values, but no centimeters. Please add JFIF and EXIF/TIFF centimeter cases so these unit mappings cannot regress unnoticed.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 239800
+  }
+}

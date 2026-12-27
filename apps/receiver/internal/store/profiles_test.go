@@ -18,8 +18,8 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list profiles: %v", err)
 	}
-	if len(profiles) != 4 {
-		t.Fatalf("profiles = %d, want exactly 4: %+v", len(profiles), profiles)
+	if len(profiles) != 7 {
+		t.Fatalf("profiles = %d, want exactly 7: %+v", len(profiles), profiles)
 	}
 
 	byName := map[string]Profile{}
@@ -133,6 +133,70 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 		t.Fatalf("planning profile expected workflow:dispatch scope, got enabled_tools=%v", planning.EnabledTools)
 	}
 
+	// BOOP-573 (#1083): the coding profile narrows from the existing
+	// App ceiling exactly as review-autofix does, on the standard
+	// class with a deadline inside the 3300s token TTL, and holds no
+	// dispatch scope.
+	coding, ok := byName[ProfileCoding]
+	if !ok {
+		t.Fatalf("no coding profile: %+v", profiles)
+	}
+	wantCoding := map[string]string{
+		"contents":       "write",
+		"metadata":       "read",
+		"issues":         "write",
+		"pull_requests":  "write",
+	}
+	if fmt.Sprint(coding.TokenPermissions) != fmt.Sprint(wantCoding) {
+		t.Fatalf("the coding permission set = %v, want exactly %v", coding.TokenPermissions, wantCoding)
+	}
+	if coding.RepositoryScope != "repo" {
+		t.Fatalf("the coding profile repository scope = %q, want repo", coding.RepositoryScope)
+	}
+	if coding.Engine != EngineOpencode {
+		t.Fatalf("coding engine = %q, want %q", coding.Engine, EngineOpencode)
+	}
+	if coding.JobDeadlineSeconds != 1800 || coding.JobDeadlineSeconds > 3300 {
+		t.Fatalf("coding job_deadline_seconds = %d, want 1800 (within the 3300s token TTL)", coding.JobDeadlineSeconds)
+	}
+	if coding.ResourceClass != ResourceClassStandard {
+		t.Fatalf("coding resource_class = %q, want %q", coding.ResourceClass, ResourceClassStandard)
+	}
+	if coding.HasDispatchScope() {
+		t.Fatalf("coding profile must not hold workflow:dispatch scope, got enabled_tools=%v", coding.EnabledTools)
+	}
+
+	// BOOP-574 (#1084): the coding-foreman profile narrows to the
+	// merge-capable set the trust envelope decides (contents and
+	// pull_requests write), holds workflow:dispatch scope so it can
+	// dispatch coders, and stays inside the 3300s token TTL.
+	foreman, ok := byName[ProfileCodingForeman]
+	if !ok {
+		t.Fatalf("no coding-foreman profile: %+v", profiles)
+	}
+	wantForeman := map[string]string{
+		"contents":      "write",
+		"pull_requests": "write",
+	}
+	if fmt.Sprint(foreman.TokenPermissions) != fmt.Sprint(wantForeman) {
+		t.Fatalf("the coding-foreman permission set = %v, want exactly %v", foreman.TokenPermissions, wantForeman)
+	}
+	if foreman.RepositoryScope != "repo" {
+		t.Fatalf("the coding-foreman profile repository scope = %q, want repo", foreman.RepositoryScope)
+	}
+	if foreman.Engine != EngineOpencode {
+		t.Fatalf("coding-foreman engine = %q, want %q", foreman.Engine, EngineOpencode)
+	}
+	if foreman.JobDeadlineSeconds != 1800 || foreman.JobDeadlineSeconds > 3300 {
+		t.Fatalf("coding-foreman job_deadline_seconds = %d, want 1800 (within the 3300s token TTL)", foreman.JobDeadlineSeconds)
+	}
+	if foreman.ResourceClass != ResourceClassStandard {
+		t.Fatalf("coding-foreman resource_class = %q, want %q", foreman.ResourceClass, ResourceClassStandard)
+	}
+	if !foreman.HasDispatchScope() {
+		t.Fatalf("coding-foreman profile expected workflow:dispatch scope, got enabled_tools=%v", foreman.EnabledTools)
+	}
+
 	got, err := s.GetProfile(ctx, ProfileReview)
 	if err != nil {
 		t.Fatalf("get the review profile: %v", err)
@@ -150,7 +214,9 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	}
 
 	// An unknown profile is refused, not answered with the default.
-	if _, err := s.GetProfile(ctx, "coding-foreman"); !errors.Is(err, ErrUnknownProfile) {
+	// (every facet is seeded since v82, so the unknown case names a
+	// profile the platform does not ship.)
+	if _, err := s.GetProfile(ctx, "no-such-profile"); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("unknown profile = %v, want ErrUnknownProfile", err)
 	}
 	if _, err := s.GetProfile(ctx, ""); !errors.Is(err, ErrUnknownProfile) {

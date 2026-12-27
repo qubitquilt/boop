@@ -32,6 +32,7 @@ import {
   type CommandItem,
 } from "@boop/ui";
 import { AdminHelpDrawer } from "./admin-help-drawer";
+import { VersionFooter } from "./version-footer";
 
 type ShellControls = {
   openCommandPalette: () => void;
@@ -223,6 +224,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         }}
       >
         {children}
+        <VersionFooter label="admin" />
       </AppShell>
       <CommandPalette
         open={paletteOpen}

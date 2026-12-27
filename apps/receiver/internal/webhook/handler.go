@@ -90,7 +90,13 @@ type Config struct {
 	// createPVCForTenantRepo.
 	TenantPVCStorageClass string
 	BotLogin              string // GitHub login of the bot, used to ignore self-comments
-	DBPath                string // sqlite path; empty disables the data layer (legacy mode)
+	DBPath                string // Postgres DSN (BOOP_DATABASE_URL); empty disables the data layer. Plain paths are legacy input that RedactedDSN handles safely.
+	// Version and Commit are the receiver's build stamp, set by
+	// main.go from the -ldflags-stamped package vars (per-surface
+	// versioning). Empty (hand-built handlers in tests) falls back
+	// to dev/unknown in versionInfo.
+	Version string
+	Commit  string
 	// JobTokenSecret is the BOOP-13 HMAC secret for
 	// mintJobToken / validateJobToken. The receiver refuses
 	// to start if this is unset; main.go maps
@@ -294,6 +300,15 @@ type Config struct {
 	// a per-artifact `retention_days` integer.
 	RustFSPutTTLSeconds int
 	RustFSGetTTLSeconds int
+}
+
+// RedactedDBPath renders DBPath for a log line: scheme, host
+// (with port), and database name only, never the credentials
+// the DSN carries (BOOP-1562). The startup log emits it
+// through logDataLayerEnabled in cmd/receiver, whose
+// capture-logger test pins the emission site itself.
+func (c Config) RedactedDBPath() string {
+	return store.RedactedDSN(c.DBPath)
 }
 
 // ghClientAPI captures the GitHub client surface the webhook
@@ -797,12 +812,21 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 // check result on failure. The data layer must be enabled
 // (DB_PATH set) for this endpoint to do anything useful; a
 // disabled data layer still returns 200 because the dashboard
-// is not the receiver's critical-path surface.
+// is not the receiver's critical-path surface. Every branch's
+// body also carries the receiver's build stamp (version/commit —
+// additive and off-spec; /health is not in the OpenAPI spec).
 func (h *Handler) deepHealth(w http.ResponseWriter, r *http.Request) {
+	version, commit := h.versionInfo()
 	if h.store == nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, `{"status":"ok","data_layer":"disabled"}`)
+		buf, _ := json.Marshal(map[string]any{
+			"status":     "ok",
+			"data_layer": "disabled",
+			"version":    version,
+			"commit":     commit,
+		})
+		_, _ = w.Write(buf)
 		return
 	}
 	ok, result, err := h.store.DeepCheck()
@@ -816,7 +840,12 @@ func (h *Handler) deepHealth(w http.ResponseWriter, r *http.Request) {
 		// internals to a probe client.
 		h.logger.Warn("deepHealth: store check failed", "err", err)
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = io.WriteString(w, `{"status":"error"}`)
+		buf, _ := json.Marshal(map[string]any{
+			"status":  "error",
+			"version": version,
+			"commit":  commit,
+		})
+		_, _ = w.Write(buf)
 		return
 	}
 	stats, _ := h.store.Stats(r.Context())
@@ -851,6 +880,8 @@ func (h *Handler) deepHealth(w http.ResponseWriter, r *http.Request) {
 		"file_bytes":      stats.FileBytes,
 		"freelist_pages":  stats.FreelistCount,
 		"system_database": systemDatabase,
+		"version":         version,
+		"commit":          commit,
 	}
 	buf, _ := json.Marshal(body)
 	w.WriteHeader(httpStatus)
@@ -1210,6 +1241,11 @@ func (h *Handler) dispatchWebhookEvent(ctx context.Context, w http.ResponseWrite
 		// them in webhook_events, and route through routing_rules
 		// without touching prs.
 		h.handleIssues(ctx, w, deliveryID, installationID, tenantID, body)
+	case eventPush:
+		// BOOP-575 (#1085): a push to the base branch dispatches one
+		// learning run for the push's head commit. The handler applies
+		// the base-branch filter; every other push is acked ignored.
+		h.handlePush(ctx, w, deliveryID, installationID, tenantID, body)
 	case eventInstallation, eventInstallationRepositories:
 		// BOOP-23: per-tenant GitHub App onboarding.
 		// The slug-first resolve above already matched
@@ -2534,6 +2570,9 @@ type templateVars struct {
 	StackPlanJSON          string // #1364: capped BOOP_STACK_PLAN_JSON stamp; empty for default-branch / non-stack PRs
 	StackVectorJSON        string // #1367: canonical BOOP_STACK_VECTOR_JSON stamp; empty for non-stacked PRs
 	StackAncestorDeltaJSON string // #1367: moved ancestor before->after delta JSON; empty unless ancestor-triggered
+	CodingPlanItemJSON     string // BOOP-574: durable plan item JSON for coding runs; empty otherwise
+	ForemanSliceJSON       string // BOOP-574: foreman stage-slice inputs JSON; empty otherwise
+	LearningContextJSON    string // BOOP-575: learning context JSON; empty otherwise
 	Image                  string
 	StatusCommentID   string // GitHub comment id for live status updates (empty if none)
 	ReactionCommentID string // GitHub comment id that received the trigger reaction (empty if none)

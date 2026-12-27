@@ -28,6 +28,12 @@ import (
 	"github.com/michaelruelas/boop-receiver/skills"
 )
 
+// version is set at build time via -ldflags.
+var version = "dev"
+
+// commit is set at build time via -ldflags.
+var commit = "unknown"
+
 // The receiver's shutdown budget.
 //
 // The pod's termination grace period is 30 seconds: the Kubernetes
@@ -88,6 +94,23 @@ func enforceJSONAccept(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// registerUnauthenticatedRoutes wires the routes that must answer
+// with no session at all: liveness, the receiver's own build stamp,
+// and metrics. No session middleware and no Accept gate — the
+// consoles reach /api/version same-origin through the /api/* proxy
+// rewrites with no cookie, and cluster probers reach /health the
+// same way. Extracted from main so the registration itself (not a
+// hand-built copy in tests) is what the cmd/receiver tests pin.
+func registerUnauthenticatedRoutes(mux *http.ServeMux, h *webhook.Handler) {
+	mux.HandleFunc("GET /health", h.Health)
+	// GET /api/version is the receiver's own build stamp,
+	// unauthenticated like /health: no session middleware, so the
+	// consoles reach it same-origin through the /api/* proxy
+	// rewrites with no cookie at all.
+	mux.HandleFunc("GET /api/version", h.Version)
+	mux.HandleFunc("GET /metrics", h.Metrics)
+}
+
 // retiredOIDCEnvKeys are the BOOP-36 admin OIDC variables
 // BOOP-87 removed. They are read by nothing in this binary.
 var retiredOIDCEnvKeys = []string{
@@ -146,6 +169,16 @@ func resolveRepoMode(raw string, logger *slog.Logger) string {
 			"known_modes", webhook.RepoModeNames())
 	}
 	return webhook.ParseRepoMode(raw)
+}
+
+// logDataLayerEnabled emits the boot line naming the enabled
+// data layer. The database attribute is the redacted DSN
+// (BOOP-1562): scheme, host, and database name only, so the
+// credential in BOOP_DATABASE_URL never reaches the logs.
+// Extracted from main so the emission site itself is pinned
+// by a capture-logger test in this package.
+func logDataLayerEnabled(logger *slog.Logger, cfg webhook.Config) {
+	logger.Info("data layer enabled", "database", cfg.RedactedDBPath())
 }
 
 func main() {
@@ -210,6 +243,11 @@ func main() {
 		// comes from BOOP_DATABASE_URL; an empty value
 		// keeps the data-layer-disabled boot mode legal.
 		DBPath: os.Getenv("BOOP_DATABASE_URL"),
+		// Build stamp (per-surface versioning): the -ldflags vars
+		// above, served at GET /api/version and stamped onto the
+		// deep-health and admin system-health bodies.
+		Version: version,
+		Commit:  commit,
 		// BOOP-17: RustFS endpoint + credentials. The bucket
 		// itself is provisioned by the standalone bootstrap-bucket
 		// Job (apps/k8s/base/rustfs/bootstrap-bucket-job.yaml);
@@ -521,7 +559,7 @@ func main() {
 	if h.Store() == nil {
 		logger.Warn("data layer disabled: BOOP_DATABASE_URL is empty or could not be opened; /api/runs, /api/stats, /api/installations, and the runner POST endpoints are 503")
 	} else {
-		logger.Info("data layer enabled", "database", cfg.DBPath)
+		logDataLayerEnabled(logger, cfg)
 	}
 	// QUB-106: log the OpenRouter model the receiver is
 	// forwarding so an operator can confirm the wire-up from
@@ -596,8 +634,9 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /webhook/{slug}", h.HandleTenantWebhook)
 	mux.HandleFunc("POST /webhook/legacy", h.HandleWebhook)
-	mux.HandleFunc("GET /health", h.Health)
-	mux.HandleFunc("GET /metrics", h.Metrics)
+	// Unauthenticated routes (health, build stamp, metrics): see
+	// registerUnauthenticatedRoutes.
+	registerUnauthenticatedRoutes(mux, h)
 	// BOOP-24: session identity layer. Login starts the
 	// per-tenant App's GitHub OAuth flow; callback exchanges
 	// the code, verifies the tenant_memberships row, and
@@ -770,6 +809,10 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantThemeConfirm))))
 	mux.HandleFunc("POST /api/tenants/{id}/themes/{themeId}/archive", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantThemeArchive))))
+	// BOOP-575 (#1085): a theme's knowledge entries, tenant-readable
+	// (member role, like tickets and goals).
+	mux.HandleFunc("GET /api/tenants/{id}/themes/{themeId}/knowledge", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantThemeKnowledgeGet))))
 	// BOOP-560 (#1070): first-class tenant tickets and adoption.
 	mux.HandleFunc("GET /api/tenants/{id}/tickets", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantTicketsList))))
@@ -801,6 +844,10 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalPlanGet))))
 	mux.HandleFunc("POST /api/tenants/{id}/goals/{goalId}/plan", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantGoalPlanKickoff))))
+	// BOOP-574 (#1084): tenant approval of a grouped plan, the gate
+	// before any coder dispatch (trust envelope decision 3).
+	mux.HandleFunc("POST /api/tenants/{id}/plans/{planId}/approve", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantPlanApprove))))
 	// Unified Knowledge Hub APIs (repo learnings, mined rules, risk areas).
 	mux.HandleFunc("GET /api/tenants/{id}/knowledge/learnings", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantLearningsList))))
@@ -1070,6 +1117,12 @@ func main() {
 	mux.HandleFunc("GET /api/runs/{id}/triage-verdict", enforceJSONAccept(h.GetTriageVerdict))
 	// BOOP-572 (#1082): durable development plan keyed by run_id.
 	mux.HandleFunc("POST /api/runs/{id}/plan", h.RecordPlan)
+	mux.HandleFunc("POST /api/runs/{id}/coding-result", h.RecordCodingResult)
+	mux.HandleFunc("POST /api/runs/{id}/knowledge", h.RecordKnowledge)
+	// BOOP-574 (#1084): foreman merge records (BOOP-556 receiver half)
+	// and stage-slice results feeding the durable foreman workflow.
+	mux.HandleFunc("POST /api/runs/{id}/merge-record", h.RecordMergeRecord)
+	mux.HandleFunc("POST /api/runs/{id}/foreman-slice-result", h.RecordForemanSliceResult)
 	mux.HandleFunc("GET /api/runs/{id}/plan", enforceJSONAccept(h.GetPlan))
 	mux.HandleFunc("POST /api/runs/{id}/heartbeat", h.RecordHeartbeat)
 	// Per-lens telemetry (Phase 4's "lens is the row grain"
@@ -1354,7 +1407,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("receiver starting", "port", cfg.Port)
+		logger.Info("receiver starting", "port", cfg.Port, "receiver_version", version, "receiver_commit", commit)
 		// The boot line an operator reads to confirm how a review
 		// obtains its working tree. See repo_mode.go for the two
 		// modes.
@@ -1419,7 +1472,11 @@ func main() {
 // the health handler); the wiring between them is what this
 // exercises.
 func attachOrchestrator(ctx context.Context, h *webhook.Handler, logger *slog.Logger) (*workflow.Orchestrator, error) {
-	opts := append(workflow.ReviewOptions(h, h.Store()), workflow.DispatchOptions(nil)...)
+	// BOOP-574 (#1084): the handler is the dispatch executor (coder
+	// Job env filling + foreman handoff) and the foreman workflow's
+	// slice submitter, replacing the acceptance-only nil executor.
+	opts := append(workflow.ReviewOptions(h, h.Store()), workflow.DispatchOptions(h)...)
+	opts = append(opts, workflow.ForemanOptions(h, h.Store())...)
 	orchestrator, err := workflow.New(ctx, workflow.FromEnv(
 		os.Getenv(workflow.EnvSystemDatabaseURL),
 		os.Getenv(workflow.EnvApplicationName),

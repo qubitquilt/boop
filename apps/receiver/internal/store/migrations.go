@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 79
+const currentSchemaVersion = 82
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1444,6 +1444,33 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 79: %w", err)
 		}
 		v = 79
+	}
+	// BOOP-573 (#1083): seed the coding runner profile, add the per-plan
+	// coding cost cap and accumulated coding cost to plans, and extend the
+	// edges vocabularies with the plan_item node type and the
+	// plan_item_has_pr kind.
+	if v < 80 {
+		if err := applyBlock(ctx, db, 80, "migrateV80", migrateV80); err != nil {
+			return fmt.Errorf("migration 80: %w", err)
+		}
+		v = 80
+	}
+	// BOOP-574 (#1084): seed the coding foreman profile, add the plan
+	// approval recording and the halted plan status, and add the merge
+	// records table (the receiver half of BOOP-556).
+	if v < 81 {
+		if err := applyBlock(ctx, db, 81, "migrateV81", migrateV81); err != nil {
+			return fmt.Errorf("migration 81: %w", err)
+		}
+		v = 81
+	}
+	// BOOP-575 (#1085): seed the learning runner profile, create the
+	// knowledge entries table, and route push events to learning.
+	if v < 82 {
+		if err := applyBlock(ctx, db, 82, "migrateV82", migrateV82); err != nil {
+			return fmt.Errorf("migration 82: %w", err)
+		}
+		v = 82
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4631,5 +4658,170 @@ func migrateV79(ctx context.Context, tx *sql.Tx) error {
 	)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_plan_items_plan_pos ON plan_items(plan_id, position ASC, id ASC)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_plan_items_tenant_ticket ON plan_items(tenant_id, ticket_id)`)
+	return m.migrationError()
+}
+
+// migrateV80 (BOOP-573, #1083) seeds the coding runner profile, adds the
+// per-plan coding cost columns, and extends the edges vocabularies.
+//
+// The coding profile (trust envelope recorded 2026-12-24 in
+// docs/references/2026-12-24-coding-trust-envelope.md) narrows from the
+// existing platform App ceiling exactly as review-autofix does:
+// contents/metadata/issues/pull_requests, write where the coder must
+// act, scoped to the one repository. Its 1800s deadline stays inside
+// the 3300s installation-token TTL, so no token-refresh path exists.
+// It holds no workflow:dispatch scope.
+//
+// plans gains cost_cap_usd (nullable; NULL means record-only with no
+// dispatch refusal, and no global default amount exists anywhere) and
+// coding_cost_usd (the accumulated recorded coding cost, default 0).
+//
+// edges gains the plan_item node type and the plan_item_has_pr kind so
+// a pull request records the plan item it came from as an edge row.
+// The v76 CHECK constraints are replaced additively with wider ones.
+func migrateV80(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v80")
+	m.exec(`INSERT INTO profiles (
+			name, token_permissions, repository_scope, enabled_tools,
+			engine, job_deadline_seconds, resource_class
+		) VALUES (
+			'coding',
+			'{"contents":"write","metadata":"read","issues":"write","pull_requests":"write"}',
+			'repo', '[]'::jsonb, 'opencode', 1800, 'standard'
+		)
+		ON CONFLICT (name) DO NOTHING`)
+	m.exec(`ALTER TABLE plans ADD COLUMN IF NOT EXISTS cost_cap_usd DOUBLE PRECISION`)
+	m.exec(`ALTER TABLE plans ADD COLUMN IF NOT EXISTS coding_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0`)
+	m.exec(`ALTER TABLE edges DROP CONSTRAINT IF EXISTS edges_from_type_check`)
+	m.exec(`ALTER TABLE edges DROP CONSTRAINT IF EXISTS edges_to_type_check`)
+	m.exec(`ALTER TABLE edges DROP CONSTRAINT IF EXISTS edges_kind_check`)
+	m.exec(`ALTER TABLE edges ADD CONSTRAINT edges_from_type_check CHECK (from_type IN ('ticket', 'pr', 'commit', 'run', 'plan_item'))`)
+	m.exec(`ALTER TABLE edges ADD CONSTRAINT edges_to_type_check CHECK (to_type IN ('ticket', 'pr', 'commit', 'run', 'plan_item'))`)
+	m.exec(`ALTER TABLE edges ADD CONSTRAINT edges_kind_check CHECK (kind IN ('pr_has_review', 'pr_has_commit', 'ticket_has_pr', 'run_evaluates_commit', 'plan_item_has_pr'))`)
+	return m.migrationError()
+}
+
+// migrateV81 (BOOP-574, #1084) seeds the coding foreman profile, records
+// plan approval, widens the plan status vocabulary with `approved` and
+// `halted`, and adds the merge records table.
+//
+// The coding-foreman profile (trust envelope recorded 2026-12-24 in
+// docs/references/2026-12-24-coding-foreman-trust-envelope.md) narrows
+// from the existing platform App ceiling to contents and
+// pull_requests write, scoped to the one repository, and holds
+// workflow:dispatch scope so the foreman can dispatch coding runners
+// through the dispatch path. Its 1800s deadline stays inside the 3300s
+// installation-token TTL, like the coding profile's.
+//
+// plans gains approved_at and approved_by (the tenant approval recorded
+// before any coder dispatch; both empty until ApprovePlan lands one),
+// and its status CHECK widens additively with `approved` (the tenant
+// approved the grouped plan) and `halted` (a merge was refused by
+// branch protection; see the trust envelope decision 2).
+//
+// merge_records is the receiver half of BOOP-556: one durable row per
+// foreman merge attempt, outcome `merged` or
+// `merge_refused_by_branch_protection`.
+func migrateV81(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v81")
+	m.exec(`INSERT INTO profiles (
+			name, token_permissions, repository_scope, enabled_tools,
+			engine, job_deadline_seconds, resource_class
+		) VALUES (
+			'coding-foreman',
+			'{"contents":"write","pull_requests":"write"}',
+			'repo', '["workflow:dispatch"]'::jsonb, 'opencode', 1800, 'standard'
+		)
+		ON CONFLICT (name) DO NOTHING`)
+	m.exec(`ALTER TABLE plans ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ`)
+	m.exec(`ALTER TABLE plans ADD COLUMN IF NOT EXISTS approved_by TEXT NOT NULL DEFAULT ''`)
+	m.exec(`ALTER TABLE plans DROP CONSTRAINT IF EXISTS plans_status_check`)
+	m.exec(`ALTER TABLE plans ADD CONSTRAINT plans_status_check CHECK (status IN ('ready', 'approved', 'in_flight', 'completed', 'superseded', 'halted'))`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS merge_records (
+		id                   TEXT PRIMARY KEY,
+		tenant_id            TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		plan_id              TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+		plan_item_id         TEXT NOT NULL REFERENCES plan_items(id) ON DELETE CASCADE,
+		foreman_run_id       TEXT NOT NULL DEFAULT '',
+		goal_id              TEXT NOT NULL DEFAULT '',
+		owner                TEXT NOT NULL,
+		repo                 TEXT NOT NULL,
+		pr_number            INTEGER NOT NULL,
+		pr_url               TEXT NOT NULL DEFAULT '',
+		head_sha             TEXT NOT NULL,
+		merge_commit_sha     TEXT NOT NULL DEFAULT '',
+		verdict_outcome      TEXT NOT NULL DEFAULT '',
+		goal_thresholds_met  BOOLEAN NOT NULL DEFAULT FALSE,
+		outcome              TEXT NOT NULL
+		                     CONSTRAINT merge_records_outcome_check
+		                     CHECK (outcome IN ('merged', 'merge_refused_by_branch_protection')),
+		created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_merge_records_plan ON merge_records(plan_id, created_at ASC, id ASC)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_merge_records_tenant_item ON merge_records(tenant_id, plan_item_id, created_at DESC, id DESC)`)
+	return m.migrationError()
+}
+
+// migrateV82 (BOOP-575, #1085) seeds the learning runner profile,
+// creates the knowledge entries table, and enables the platform
+// default push -> learning routing rule.
+//
+// The learning profile reads commits, issues, and pull requests and
+// writes nothing to GitHub: contents/metadata/issues/pull_requests
+// all read, scoped to the one repository, on the light resource
+// class with a 900s deadline. It holds no workflow:dispatch scope;
+// its only writes are knowledge entries in this store (trust
+// envelope in docs/references/2026-12-24-learning-trust-envelope.md).
+//
+// knowledge_entries stores one learned thing per row with its
+// provenance: the run and the ticket-or-commit it came from, the
+// pull request when present, an attributed impact claim (empty for
+// a direct base-branch push with no PR/ticket evidence), measured
+// goal progress (empty when unmeasured), the runner confidence, and
+// when it was learned. The CHECK constraints mirror the store-level
+// recording rules in knowledge.go so the table cannot hold an entry
+// the envelope forbids. ticket_id carries no foreign key: an entry
+// keeps its provenance after the ticket row is gone.
+func migrateV82(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v82")
+	m.exec(`INSERT INTO profiles (
+			name, token_permissions, repository_scope, enabled_tools,
+			engine, job_deadline_seconds, resource_class
+		) VALUES (
+			'learning',
+			'{"contents":"read","metadata":"read","issues":"read","pull_requests":"read"}',
+			'repo', '[]'::jsonb, 'opencode', 900, 'light'
+		)
+		ON CONFLICT (name) DO NOTHING`)
+	m.exec(`INSERT INTO routing_rules (tenant_id, event_type, profile_name, enabled)
+		VALUES ('', 'push', 'learning', TRUE)
+		ON CONFLICT (tenant_id, event_type) DO NOTHING`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS knowledge_entries (
+		id             TEXT PRIMARY KEY,
+		tenant_id      TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		theme_id       TEXT NOT NULL REFERENCES themes(id) ON DELETE CASCADE,
+		run_id         TEXT NOT NULL,
+		ticket_id      TEXT NOT NULL DEFAULT '',
+		commit_sha     TEXT NOT NULL DEFAULT '',
+		pr_ref         TEXT NOT NULL DEFAULT '',
+		body           TEXT NOT NULL
+		CONSTRAINT knowledge_entries_body_check
+		CHECK (length(trim(body)) > 0),
+		impact         TEXT NOT NULL DEFAULT '',
+		goal_id        TEXT NOT NULL DEFAULT '',
+		goal_progress  TEXT NOT NULL DEFAULT '',
+		confidence     DOUBLE PRECISION NOT NULL
+		CONSTRAINT knowledge_entries_confidence_check
+		CHECK (confidence >= 0 AND confidence <= 1),
+		learned_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		CONSTRAINT knowledge_entries_attribution_check
+		CHECK (ticket_id <> '' OR commit_sha <> ''),
+		CONSTRAINT knowledge_entries_impact_evidence_check
+		CHECK (impact = '' OR ticket_id <> '' OR pr_ref <> ''),
+		CONSTRAINT knowledge_entries_goal_check
+		CHECK (goal_progress = '' OR goal_id <> '')
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_knowledge_entries_theme ON knowledge_entries(tenant_id, theme_id, learned_at DESC, id DESC)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_knowledge_entries_run ON knowledge_entries(tenant_id, run_id)`)
 	return m.migrationError()
 }

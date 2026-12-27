@@ -1,0 +1,40 @@
+{
+  "pr": {
+    "repo": "https://github.com/allan-mobley-jr/gimmes",
+    "pr_number": 468,
+    "base": "08efd0bbc34fd29de2a4077f07d24f3dc02a63b6",
+    "head": "e1477f8b3f18c1de6ff87dbca9465a7b106dc193"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "tests/unit/test_staleness.py",
+      "start_line": 137,
+      "end_line": 137,
+      "message": "The new 'volume_floor' parameter in the staleness logic correctly replaces the volume spike ratio approach. Tests do not comprehensively assert this behavior. A test checks if a volume exactly at the floor leads to a reset of the stale counter. It lacks assertion that it indeed does not count the market as stale. This can lead to undetected regressions.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/gimmes/strategy/staleness.py",
+      "start_line": 53,
+      "end_line": 53,
+      "message": "There is no documented behavior for when 'volume_floor' equals zero. If it were set to 0, any market with zero volume would trigger a non-stale state. While valid, this case needs explicit testing. It confirms that it avoids false-positive skips. It avoids skips caused by volume being below the new floor threshold.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/gimmes/strategy/staleness.py",
+      "start_line": 85,
+      "end_line": 85,
+      "message": "The code adds support for open_interest in the StalenessEntry. It adds backward compatibility for loading entries which do not have this field yet. A test verifies that old-style dicts without 'open_interest' work. It does not cover how such entries might affect future decision making. It does not cover how such entries might affect future decision making if the logic were to evolve further.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 399068,
+    "prompt_tokens": 129501,
+    "completion_tokens": 3356,
+    "total_tokens": 132857,
+    "cached_tokens": 0,
+    "cost_usd": 0.019874838
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "pr_key": "NCATSTranslator_translator-ingests_336-efb31e9c",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 218,
+  "prompt_tokens": 3498760,
+  "completion_tokens": 17342,
+  "total_tokens": 3516102,
+  "cached_tokens": 0,
+  "cost_usd": 0.530836272,
+  "time_in_ms": 561019,
+  "rows": {
+    "lens": 10,
+    "decision": 3,
+    "stage": 3
+  }
+}

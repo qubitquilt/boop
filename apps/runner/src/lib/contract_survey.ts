@@ -21,10 +21,13 @@
 // number travels furthest.
 //
 // The guard is the walkthrough's (`walkthrough_verify.ts`): every
-// file and symbol a card names must resolve in the clone. A card that
-// names a missing one is rejected. The stage is fail-open: a
-// rejected card is dropped, a card set that ends up empty is an empty
-// result, and the caller falls back. The survey never fails a run.
+// file and symbol a card names must resolve in the clone. A card
+// that names a missing path loses only that path and survives on
+// its remaining files; a card with no surviving file, or naming a
+// symbol missing from a file that exists outside the changed set,
+// is rejected. The stage is fail-open: a rejected card is dropped,
+// a card set that ends up empty is an empty result, and the caller
+// falls back. The survey never fails a run.
 //
 // The stage is NOT on the review's path yet (#1377 does the cutover).
 // Nothing here writes to the review: the cards ride on the run's
@@ -528,8 +531,9 @@ export async function runContractSurvey(
   const parsed = parseSurveyCards(text);
   const rejected = [...parsed.rejected];
   // The guard runs before the ranges: a card that names a file which
-  // is not there is rejected on that ground, not quietly narrowed to
-  // the files that happen to exist.
+  // is not there loses that path here (or is rejected when no named
+  // file survives), and the ranges below then narrow what remains
+  // to the files the change actually touched.
   const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
   const guarded = await verifyContractCards(
     parsed.cards,

@@ -96,6 +96,9 @@ import { buildRunStatsBody } from "./lib/run-stats.ts";
 import { runRetroMode } from "./lib/retro/run.ts";
 import { runTriageMode } from "./lib/triage.ts";
 import { runPlanningMode } from "./lib/planning.ts";
+import { runCodingMode } from "./lib/coding.ts";
+import { runLearningMode } from "./lib/learning.ts";
+import { runForemanMode } from "./lib/foreman.ts";
 import {
   createArtifactsRuntime,
   postRunnerArtifactsIfAny,
@@ -108,7 +111,7 @@ import type { Ctx, Deps, FetchLike, FsLike, OctokitLike, Overrides, State } from
 const execFileAsync = promisify(execFile);
 
 type RunOverrides = Overrides & Partial<Pick<Deps,
-  "fs" | "execFile" | "fetchImpl" | "spawnFn"
+  "fs" | "execFile" | "fetchImpl" | "spawnFn" | "getOctokit"
   | "sleep" | "stageMaxAttempts" | "cloneRepo" | "expertOverrides"
   // #1004: a recorded replay reaches callModel and the tool executors
   // through the shared deps bag. A caller supplies it only for a
@@ -363,6 +366,85 @@ async function runMode(env: NodeJS.ProcessEnv, overrides: RunOverrides): Promise
     return {} as State;
   }
 
+  // BOOP-575 (#1085): learning workflow mode. Selected when the Job
+  // runs under the `learning` profile or `learning` workflow name.
+  // Placed before PR review's loadConfig (like planning/coding) so
+  // commit-anchored learning Jobs do not require PR_NUMBER.
+  if (
+    env.BOOP_PROFILE === "learning" ||
+    env.BOOP_RUNNER_PROFILE === "learning" ||
+    env.BOOP_WORKFLOW_NAME === "learning"
+  ) {
+    const learningLog = makeLogger(
+      {
+        prOwner: env.BOOP_REPO_OWNER || env.PR_OWNER || "",
+        prRepo: env.BOOP_REPO_NAME || env.PR_REPO || "",
+        prNumber: 0,
+        prHeadSha: env.BOOP_REPO_SHA || env.PR_HEAD_SHA || "",
+      },
+      overrides.logWriter,
+    );
+    await runLearningMode(env, {
+      fetchImpl: overrides.fetchImpl,
+      log: learningLog.log,
+      errlog: learningLog.errlog,
+    });
+    return {} as State;
+  }
+  // BOOP-574 (#1084): coding-foreman stage-slice mode. Selected when
+  // the Job runs under the `coding-foreman` profile or workflow name;
+  // placed before PR review's loadConfig (like coding) so slice Jobs
+  // need no PR_NUMBER/PR_HEAD_SHA.
+  if (
+    env.BOOP_PROFILE === "coding-foreman" ||
+    env.BOOP_RUNNER_PROFILE === "coding-foreman" ||
+    env.BOOP_WORKFLOW_NAME === "coding-foreman"
+  ) {
+    const foremanLog = makeLogger(
+      {
+        prOwner: env.BOOP_REPO_OWNER || env.PR_OWNER || "",
+        prRepo: env.BOOP_REPO_NAME || env.PR_REPO || "",
+        prNumber: 0,
+        prHeadSha: env.BOOP_REPO_SHA || "",
+      },
+      overrides.logWriter,
+    );
+    await runForemanMode(env, {
+      fetchImpl: overrides.fetchImpl,
+      log: foremanLog.log,
+      errlog: foremanLog.errlog,
+      getOctokit: overrides.getOctokit,
+    });
+    return {} as State;
+  }
+
+  // BOOP-573 (#1083): coding workflow mode. Selected when the Job runs
+  // under the `coding` profile or `coding` workflow name. Placed before
+  // PR review's loadConfig so plan-item-anchored coding Jobs do not
+  // require PR_NUMBER / PR_HEAD_SHA while leaving default PR review
+  // untouched.
+  if (
+    env.BOOP_PROFILE === "coding" ||
+    env.BOOP_RUNNER_PROFILE === "coding" ||
+    env.BOOP_WORKFLOW_NAME === "coding"
+  ) {
+    const codingLog = makeLogger(
+      {
+        prOwner: env.BOOP_REPO_OWNER || env.PR_OWNER || "",
+        prRepo: env.BOOP_REPO_NAME || env.PR_REPO || "",
+        prNumber: 0,
+        prHeadSha: env.BOOP_REPO_SHA || "",
+      },
+      overrides.logWriter,
+    );
+    await runCodingMode(env, {
+      fetchImpl: overrides.fetchImpl,
+      log: codingLog.log,
+      errlog: codingLog.errlog,
+    });
+    return {} as State;
+  }
+
   const ctx: Ctx = loadConfig(env);
   // BOOP-551: the structural index belongs to this review alone.
   // The image pins it under the shared volume, so the override
@@ -407,6 +489,8 @@ async function runReview(
     review_number: ctx.reviewNumber,
     previous_head_sha: ctx.previousHeadSha,
     bot_login: ctx.botLogin,
+    version: ctx.boopVersion ?? "dev",
+    commit: ctx.boopCommit ?? "unknown",
     review_id: ctx.reviewId,
   });
 

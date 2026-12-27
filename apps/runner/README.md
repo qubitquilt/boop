@@ -171,8 +171,14 @@ pinned SHA-256 verifies the download.
 
 | Var | Source |
 |---|---|
-| `BOOP_GITHUB_TOKEN_PATH` | per-Job Secret (`<job-name>-github-token`); a narrowed installation token (`contents: read` for `review`, `contents: write` for `review-autofix`) mounted as a 0400 file |
-| `BOOP_PROFILE` | Job template; `review` or `review-autofix` (the facet the run identity hashes) |
+| `BOOP_GITHUB_TOKEN_PATH` | per-Job Secret (`<job-name>-github-token`); a narrowed installation token (`contents: read` for `review`, `contents: write` for `review-autofix`, `contents` + `pull_requests: write` for `coding`) mounted as a 0400 file |
+| `BOOP_PROFILE` | Job template; `review`, `review-autofix`, `triage`, `planning`, `coding`, `coding-foreman`, or `learning` (the facet the run identity hashes; `coding` selects the coding mode below, `learning` the learning mode) |
+| `BOOP_CODING_PLAN_ITEM_JSON` | coding mode; the durable plan item to implement (id, plan_id, branch, scope, definition of done) |
+| `BOOP_LEARNING_CONTEXT_JSON` | learning mode; the stamped head-commit context (commit, linked pull requests and tickets, tenant themes, linked goals with criteria, linked verdicts) built by the receiver's dispatch executor from store rows |
+| `BOOP_CODING_TEST_COMMAND` | optional; coding mode test-gate command. Unset = detected (Makefile `test` target, else npm `test`, else `go test ./...`); no detectable command fails the gate and ships nothing |
+| `BOOP_FOREMAN_SLICE_JSON` | coding-foreman mode; one stage slice's inputs (slice kind, plan, items, verdicts, goal criteria) stamped by the receiver-side foreman workflow |
+| `BOOP_DEFAULT_BRANCH` | coding mode; the pull request base branch. Unset = `PR_BASE_REF` or `main` |
+| `BOOP_PROTECTED_BRANCHES` | optional; coding mode comma-separated protected branch names the push guard refuses |
 | `PR_OWNER`, `PR_REPO`, `PR_NUMBER` | Job template |
 | `PR_HEAD_SHA`, `PR_BASE_REF` | Job template |
 | `BOOP_LLM_PROVIDER` | Job template; `openrouter` (default) or `opencode` |

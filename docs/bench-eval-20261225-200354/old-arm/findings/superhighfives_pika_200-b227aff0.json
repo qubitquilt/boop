@@ -1,0 +1,28 @@
+{
+  "pr": {
+    "repo": "https://github.com/superhighfives/pika",
+    "pr_number": 200,
+    "base": "bdda75cbeeb8cd72a2cb197f93623c3e197cf49c",
+    "head": "b227aff048155b8d2a8426b4d84bcec4504e7c01"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "Pika/Views/NavigationMenuItems.swift",
+      "start_line": 102,
+      "end_line": 102,
+      "message": "When the drawer is closed, `PaletteTabBar` is not in the view tree. No listener receives this notification, so the menu action appears to do nothing. Open the drawer before posting or handle palette creation from a persistent owner.",
+      "producer": "boop"
+    },
+    {
+      "file": "Pika/Services/Eyedroppers.swift",
+      "start_line": 289,
+      "end_line": 289,
+      "message": "Deleting a palette before the selected one leaves this index pointing at a different palette. It resets to history if the selected palette was last. Preserve the selected palette or adjust its index after removal.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 165781
+  }
+}

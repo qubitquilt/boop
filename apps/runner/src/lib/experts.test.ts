@@ -643,6 +643,42 @@ test("runExperts records a failed expert's spend as a failed telemetry row", asy
   assert.notEqual(okRow.failed, true);
 });
 
+test("a step-cap salvaged expert contributes findings marked partial, not failed", async () => {
+  // callAgent salvages a cap-exhausted session with one forced
+  // final turn and flags the result. The expert's telemetry row
+  // must carry that forward as partial: the lens contributed, so
+  // it is not in `failed`, but coverage derivation reads the mark
+  // instead of reporting the lens as fully covered.
+  const deps = {
+    callOpenRouter: async (_prompt: string, opts: { model?: string }) => ({
+      text: '{"findings": []}',
+      model: opts?.model ?? "test-model",
+      usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.001 },
+      stepCount: 27,
+      forcedFinalTurn: true,
+    }),
+    fs: {
+      readFile: async () =>
+        "# test lens\nYou are a test expert. Return JSON {findings:[]}.",
+    },
+    postStatus: async () => {},
+    env: {},
+    log: () => {},
+    errlog: () => {},
+  };
+  const { lensTelemetry, failed } = await runExperts(
+    ["silent-fallbacks"],
+    { paths: { configSrc: "/tmp" }, openrouterModel: "test-model" },
+    deps,
+  );
+  assert.deepEqual(failed, [], "a salvaged expert is not a failed expert");
+  const row = lensTelemetry.find((t) => t.lens === "silent-fallbacks");
+  assert.ok(row, "the salvaged expert's telemetry row is on the result");
+  assert.equal(row.partial, true);
+  assert.notEqual(row.failed, true);
+  assert.equal(row.stepCount, 27);
+});
+
 test("a failure without a spend stamp adds no telemetry row", async () => {
   // Bookkeeping throws (missing lens file, registry miss) never
   // reached the model; there is nothing to account for.
@@ -2577,6 +2613,41 @@ test("makeCustomExpert: the lens's own model and temperature win", async () => {
     0.15,
     "the lens temperature must beat the agents.yaml entry",
   );
+});
+
+test("makeCustomExpert: a step-cap salvaged custom lens is marked partial, not failed", async () => {
+  const deps = {
+    callOpenRouter: async (_prompt: string, opts: { model?: string }) => ({
+      text: '{"findings": []}',
+      model: opts?.model ?? "test-model",
+      usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.001 },
+      stepCount: 27,
+      forcedFinalTurn: true,
+    }),
+    fs: { readFile: async () => "contract body" },
+    postStatus: async () => {},
+    env: {},
+    log: () => {},
+    errlog: () => {},
+  };
+  const lens = {
+    name: "custom-partial",
+    prompt: "check custom invariants",
+  };
+  const { lensTelemetry, failed } = await runExperts(
+    ["custom-partial"],
+    { paths: { configSrc: "/tmp" }, openrouterModel: "test-model" } as never,
+    {
+      ...deps,
+      expertOverrides: { "custom-partial": makeCustomExpert(lens) },
+    } as never,
+  );
+  assert.deepEqual(failed, [], "a salvaged custom lens is not a failed expert");
+  const row = lensTelemetry.find((t) => t.lens === "custom-partial");
+  assert.ok(row, "the salvaged custom lens telemetry row is on the result");
+  assert.equal(row.partial, true);
+  assert.notEqual(row.failed, true);
+  assert.equal(row.stepCount, 27);
 });
 
 test("makeCustomExpert: each override falls back independently", async () => {

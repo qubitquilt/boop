@@ -1,0 +1,16 @@
+{
+  "pr_key": "scottlz0310_Mcp-Docker_29-e7705d26",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 22,
+  "prompt_tokens": 208487,
+  "completion_tokens": 3734,
+  "total_tokens": 212221,
+  "cached_tokens": 0,
+  "cost_usd": 0.03293717400000001,
+  "time_in_ms": 51129,
+  "rows": {
+    "lens": 3,
+    "decision": 2,
+    "stage": 3
+  }
+}

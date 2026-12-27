@@ -471,6 +471,40 @@ test("a card that names a missing symbol is rejected", async () => {
   assert.match(result.rejected[0]!.reason, /notACaller/);
 });
 
+test("a card naming a missing file beside its changed file survives degraded (#1565 shape)", async () => {
+  // The guard drops only the nonexistent path; the card still owns
+  // the changed range of the file that anchors it, so the run keeps
+  // its plan instead of falling back over one bad pointer.
+  const reply = JSON.stringify({
+    contracts: [
+      {
+        contract: "the review dispatch pipeline",
+        kind: "behavior",
+        files: [
+          "apps/runner/src/lib/workflow.ts",
+          "apps/runner/src/lib/ghost.ts",
+        ],
+        callers: ["apps/runner/src/lib/ghost-caller.ts::runStages"],
+        workflow: "review dispatch",
+        change: "the dispatch reads the plan",
+      },
+    ],
+  });
+  const { fn } = recordingCallOpenRouter([{ text: reply }]);
+  const result = await runContractSurvey(
+    baseCtx as unknown as Ctx,
+    makeDeps(fn, { withTools: true }) as unknown as Deps,
+    SURVEY_INPUT,
+  );
+  assert.equal(result.cards.length, 1);
+  assert.deepEqual(result.cards[0]!.files, ["apps/runner/src/lib/workflow.ts"]);
+  assert.deepEqual(result.cards[0]!.callers, []);
+  assert.deepEqual(result.cards[0]!.ranges, [
+    { path: "apps/runner/src/lib/workflow.ts", start: 11, end: 15 },
+  ]);
+  assert.deepEqual(result.rejected, []);
+});
+
 test("a card that owns no changed range is dropped", async () => {
   const reply = JSON.stringify({
     contracts: [

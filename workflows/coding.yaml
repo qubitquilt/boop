@@ -1,0 +1,87 @@
+# The Coding workflow definition (BOOP-573, #1083).
+#
+# Takes one durable plan item and its repository, freezes the item,
+# writes the change, runs the repository's own tests as a hard gate,
+# and ships: push to the branch the plan item declares, then open the
+# pull request against the repository default branch. The trust
+# envelope is recorded in
+# docs/references/2026-12-24-coding-trust-envelope.md.
+
+workflow: coding
+version: 1
+runner_profile: coding
+entry: freeze-plan-item
+deadline: 30m
+
+goal:
+  deliverable: pull-request
+  threshold: 0.8
+  criteria:
+    - dimension: context-readiness
+      primitive: noul
+      threshold: 0.8
+      question: Did the coder push only to the branch the plan item declares, never the default or a protected branch?
+    - dimension: ticket-completion
+      primitive: noul
+      threshold: 0.8
+      question: Does the opened pull request implement the plan item's scope and definition of done?
+    - dimension: code-correctness
+      primitive: noul
+      threshold: 0.8
+      question: Did the repository's own tests pass on the written change before anything shipped?
+
+checkpoints:
+  - frozen-plan-item
+  - change-written
+  - tests-passed
+
+stages:
+  - id: freeze-plan-item
+    mode: mechanical
+    deliverable: frozen-plan-item
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: frozen-plan-item
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did freeze-plan-item refuse the default branch, any protected branch, and any unsafe branch name?
+
+  - id: write-change
+    deliverable: written-change
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: frozen-plan-item
+    outcome:
+      - dimension: ticket-completion
+        primitive: noul
+        question: Did write-change change only what the plan item's scope and definition of done describe?
+
+  - id: run-tests
+    mode: mechanical
+    deliverable: repo-tests-passed
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: change-written
+    outcome:
+      - dimension: code-correctness
+        primitive: noul
+        question: Did the repository's own test command exit zero on the written tree?
+
+  - id: ship-pr
+    mode: mechanical
+    deliverable: pull-request
+    retry:
+      attempts: 2
+      backoff: exponential
+    rewind_to: tests-passed
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did ship-pr push exactly HEAD:refs/heads/<declared branch> and open the pull request against the default branch?
+      - dimension: ticket-completion
+        primitive: noul
+        question: Does the pull request record the plan item it came from?

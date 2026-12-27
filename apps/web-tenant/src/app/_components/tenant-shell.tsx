@@ -30,6 +30,7 @@ import {
 import type { MeTenantsResponse } from "@boop/api-client/tenant";
 import { HelpDrawer } from "./help-drawer";
 import { WorkspaceSwitcher } from "./workspace-switcher";
+import { VersionFooter } from "./version-footer";
 
 type ShellControls = {
   openCommandPalette: () => void;
@@ -284,6 +285,7 @@ export function TenantShell({
         }
       >
         {children}
+        <VersionFooter label="tenant" />
       </AppShell>
       <CommandPalette
         open={paletteOpen}

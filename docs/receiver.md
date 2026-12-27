@@ -10,9 +10,11 @@ See also: [README](../apps/receiver/README.md), [architecture](./architecture.md
 1. Verify the `X-Hub-Signature-256` HMAC on every request.
 2. Filter to `pull_request` events with reviewable actions and to
    `issue_comment` events that ask for a review with `@BoopPr review`.
-3. Dedupe two ways — by GitHub delivery ID (1h FIFO ring) and by head
-   SHA via the K8s Job API plus the `runs` table — so re-deliveries and
-   duplicate heads are no-ops.
+3. Dedupe two ways — by GitHub delivery ID (the durable
+   `webhook_events` claim is the authority, held under a five-minute
+   claim lease; the 1h FIFO ring is only its in-memory fast-path cache)
+   and by head SHA via the K8s Job API plus the `runs` table — so
+   re-deliveries and duplicate heads are no-ops.
 4. Submit the K8s Job; the runner creates the status comment and advances its progress checklist.
 5. Submit a K8s Job that runs `boop-runner` against the PR head.
 6. Number every review (`#1`, `#2`, …) so re-reviews get their own header
@@ -60,7 +62,7 @@ apps/receiver/
 │       ├── installation.go       # BOOP-23: installation/installation_repositories onboarding
 │       ├── lease.go              # BOOP-16: per-tenant-repo Lease acquire/release
 │       ├── onboarding.go         # BOOP-14: PVC + Lease + init Job provisioning
-│       ├── k8s_reconcile.go      # terminal-Job pass: failure_class, Lease release, MarkOrphanedRuns (gated under DBOS)
+│       ├── k8s_reconcile.go      # terminal-Job pass (only orphan-marking and pending/queue dispatch gated under DBOS; failure_class/status/Lease still run)
 │       ├── router_controller.go  # BOOP-22: Traefik IngressRoute controller (boop-webhook-<slug>)
 │       ├── jobtoken.go (BOOP-13 mint/verify), runs_get.go, runs_post.go, loops.go,
 │       │   tenant_api.go, artifacts.go, reviews.go, kube.go, metrics.go,
@@ -85,6 +87,7 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Webhook                         | POST           | `/webhook/{slug}`                                                                                                                                                                                                                                                                                                                                                                          | Per-tenant GitHub webhook. HMAC verified against the tenant's KMS-decrypted secret.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Webhook                         | POST           | `/webhook/legacy`                                                                                                                                                                                                                                                                                                                                                                          | Legacy single-App path for the migration window (`BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1`). A bare `/webhook` is a 404 (main.go:344-356).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Health                          | GET            | `/health`                                                                                                                                                                                                                                                                                                                                                                                  | Liveness/readiness. Returns `200 ok`. Used by the K8s probes. `?deep=1` runs the store's deep check and reports the durable orchestrator's system database as `disabled`, `reachable` or `unreachable` (BOOP-523); an unreachable system database answers 503, because a receiver that cannot reach it cannot orchestrate a review.                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Version                         | GET            | `/api/version`                                                                                                                                                                                                                                                                                                                                                                             | Unauthenticated (no session middleware, like `/health`): the receiver's own build stamp `{version, commit}` — the stamped version and the full commit SHA. Reports only the receiver surface; the runner, CLI, and web surfaces stamp their own.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Health                          | GET            | `/metrics`                                                                                                                                                                                                                                                                                                                                                                                 | Prometheus metrics.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Auth (BOOP-24/BOOP-86)          | GET            | `/auth/tenant/{slug}/login`, `/auth/callback`                                                                                                                                                                                                                                                                                                                                              | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. The callback path is **static** — the tenant rides the `boop_oauth_tenant` cookie Login seeds, so one registered callback URL serves every tenant and a new tenant needs no new registration. `login?cli=1&client_id=&state=&port=` starts the CLI loopback flow (BOOP-46): the callback 302s to `http://127.0.0.1:<port>/callback` with a one-time code instead of a cookie.                                                                                                                                                                                                                                                                                                       |
 | Auth (BOOP-46)                  | POST           | `/auth/tenant/{slug}/cli-callback`                                                                                                                                                                                                                                                                                                                                                         | Trades the loopback exchange code (`{code, state}`) for `{session_jwt, tenant_id, role, expires_at}`. Single-use, 2 min TTL; re-checks the tenant's `allowed_cli_client_ids`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -1071,9 +1074,17 @@ on a PR. The receiver:
 3. Verifies the comment actually requests a review (regex match).
 4. Fetches the PR to learn the current head SHA + base ref.
 5. Dedupes by Job name.
-6. Reacts to the comment with 👀 (only after dedup says we will run).
-7. Posts the status comment with the trigger attribution.
-8. Submits the Job.
+6. Submits the Job. A failed submit (including a queued or deduped
+   delivery) returns without reacting.
+7. Reacts to the comment with 👀 — only after Job creation
+   succeeds, so the ack never precedes a started review.
+   Best-effort: a failed reaction logs `add reaction` at WARN and
+   the run proceeds (see
+   [operations.md](./operations.md#comment-trigger-ack-reaction-boop-170)).
+8. The runner posts the status comment on its first status update,
+   with the trigger attribution the receiver forwards
+   (`BOOP_SENDER_LOGIN`); the receiver posts no status comment
+   itself.
 
 Bare mentions and references to "review" (e.g. "the prior review was
 great") do **not** trigger.
@@ -1196,18 +1207,126 @@ profile; tenant goal plan reads require session auth and `member` role
 (`plan: null` when the goal has no plan yet, `404` when the goal does
 not exist in the tenant):
 
-| Method | Path                                    | Purpose                                                                                 |
-| ------ | --------------------------------------- | --------------------------------------------------------------------------------------- |
-| `POST` | `/api/runs/{id}/plan`                   | Record or idempotently update (`run_id`) a durable plan with confirmed theme groups     |
-| `GET`  | `/api/runs/{id}/plan`                   | Retrieve the durable plan recorded for `run_id`                                         |
-| `GET`  | `/api/tenants/{id}/goals/{goalId}/plan` | Read the latest durable plan for a goal (`plan: null` when unplanned; `404` if missing) |
+| Method | Path                                       | Purpose                                                                                                      |
+| ------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `POST` | `/api/runs/{id}/plan`                      | Record or idempotently update (`run_id`) a durable plan with confirmed theme groups                          |
+| `GET`  | `/api/runs/{id}/plan`                      | Retrieve the durable plan recorded for `run_id`                                                              |
+| `GET`  | `/api/tenants/{id}/goals/{goalId}/plan`    | Read the latest durable plan for a goal (`plan: null` when unplanned; `404` if missing)                      |
+| `POST` | `/api/tenants/{id}/plans/{planId}/approve` | Record the tenant approval of a plan (`ready` -> `approved`, tenant admin; `409` when not awaiting approval) |
+
+## Coding runs and the per-plan cost cap (BOOP-573)
+
+Migration v80 seeds the `coding` runner profile with `contents: write`,
+`metadata: read`, `issues: write`, and `pull_requests: write` narrowed
+from the existing platform App ceiling exactly as `review-autofix`
+does (`repository_scope = "repo"`, `job_deadline_seconds = 1800` inside
+the 3300s installation-token cap, `resource_class = "standard"`, no
+`workflow:dispatch` scope). The trust envelope is recorded in
+[`2026-12-24-coding-trust-envelope.md`](./references/2026-12-24-coding-trust-envelope.md).
+
+`plans` gains `cost_cap_usd` (nullable; set at plan creation through
+`RecordPlanRequest.cost_cap_usd`, no global default amount exists) and
+`coding_cost_usd` (the accumulated coding cost, default `0`). A coding
+run records its outcome against its plan at
+`POST /api/runs/{id}/coding-result` (per-Job runner token, `coding`
+profile runs only): the run's cost is added to the plan's accumulated
+coding cost and, when the run opened a pull request, the plan item
+stores `pr_number`/`pr_url`, moves to `in_review`, and gains a
+`plan_item_has_pr` edge row. Dispatch of further `coding` work naming
+the plan (`payload.plan_id`) is refused with `403 cost_cap_exceeded`
+once the recorded cost reaches the plan's own cap, and refused with
+`404 plan_not_found` when the named plan does not exist for the
+tenant — an uncapped dispatch would spend against a plan that can
+never record the cost. An unset cap is record-only and never refuses,
+as is a dispatch that names no plan.
+
+## Coding foreman, approval, and merge records (BOOP-574)
+
+Migration v81 seeds the `coding-foreman` runner profile with `contents: write`
+and `pull_requests: write` narrowed from the existing platform App ceiling
+(`repository_scope = "repo"`, `job_deadline_seconds = 1800`, `resource_class =
+"standard"`), holding `workflow:dispatch` scope so the foreman can dispatch
+coding runners. The trust envelope is recorded in
+[`2026-12-24-coding-foreman-trust-envelope.md`](./references/2026-12-24-coding-foreman-trust-envelope.md).
+`plans` gains `approved_at`/`approved_by` and its status vocabulary widens
+additively with `approved` and `halted`; `merge_records` stores one durable
+row per merge attempt (the receiver half of BOOP-556).
+
+Approval is a tenant-admin transition
+(`POST /api/tenants/{id}/plans/{planId}/approve`, session + tenant-admin
+role): `ready` -> `approved` with the approving actor and time recorded,
+refused with `409` from any other state. Dispatch of `coding` work naming a
+plan is refused fail-closed unless the plan is approved or in flight —
+`403 plan_not_approved`, `403 plan_halted`, on top of the cost-cap and
+`plan_not_found` refusals above — so no approval means no coder dispatch.
+
+The durable foreman workflow (DBOS, one per plan) owns sequencing: it parks
+on the plan's signal topic until approval lands, submits foreman slice Jobs
+(whose inputs ride `BOOP_FOREMAN_SLICE_JSON`), and advances on signals fed
+by the coding-result, verdict, approval, slice-result, and merge-record
+writes. Signals are wake-ups only; the workflow re-reads the durable plan,
+verdicts, and merge records before acting. The dispatch workflow's executor
+is now wired in `main.go`: a `coding` dispatch loads the named plan item and
+stamps it into the coder Job as `BOOP_CODING_PLAN_ITEM_JSON` (with any
+foreman feedback), a `coding-foreman` dispatch enqueues the foreman
+workflow, and other facets keep the acceptance-only default.
+
+A foreman run reports each merge attempt at
+`POST /api/runs/{id}/merge-record` (per-Job runner token,
+`coding-foreman` profile runs only) and each slice outcome at
+`POST /api/runs/{id}/foreman-slice-result`. A `merged` record marks the item
+`done`; a `merge_refused_by_branch_protection` record halts the plan and
+blocks the item in the same transaction — the distinct outcome, never a
+generic failure.
+
+## Learning runs and knowledge entries (BOOP-575)
+
+Migration v82 seeds the `learning` runner profile read-only:
+`contents: read`, `metadata: read`, `issues: read`, and
+`pull_requests: read` scoped to the one repository
+(`repository_scope = "repo"`, `job_deadline_seconds = 900`,
+`resource_class = "light"`), holding no `workflow:dispatch` scope.
+The learning runner writes no code and pushes nothing; its only
+writes are knowledge entries in this store. The trust envelope is
+recorded in
+[`2026-12-24-learning-trust-envelope.md`](./references/2026-12-24-learning-trust-envelope.md).
+
+The trigger is a push to the base branch. The receiver accepts
+`push` webhook deliveries: the handler dispatches one learning run
+per push to the branch the payload names as the repository default
+branch, on the push's head commit, routed through the platform
+default `push` -> `learning` routing rule (seeded by migration v82
+and by `DefaultRoutingRules`). Pushes to any other branch, tag
+pushes, and branch deletions are acknowledged and ignored, and a
+redelivery of the same delivery dispatches nothing new. The
+dispatch executor stamps the run's context into the Job environment
+as `BOOP_LEARNING_CONTEXT_JSON`, built from store rows: the pull
+requests and tickets the edge graph links to the head commit, the
+tenant's themes with their states, the linked tickets' goals with
+their criteria, and the linked runs' latest verdict scores. There
+are no runner-facing read endpoints for this context.
+
+A learning run records each entry at
+`POST /api/runs/{id}/knowledge` (per-Job runner token, `learning`
+profile runs only). The store refuses an entry with no run behind
+it, an entry under a theme that is not `confirmed`, an impact claim
+with neither pull-request nor ticket evidence, and goal progress
+against a goal that carries no criteria; a direct base-branch push
+with no linked pull request or ticket records provenance only, with
+an empty impact. Recording an entry also groups one `theme_entries`
+row under the theme, and `RecordThemeEntry` itself now refuses
+unconfirmed themes. Tenants read a theme's entries (member role) at
+`GET /api/tenants/{id}/themes/{themeId}/knowledge`, newest first,
+each with its provenance (run, ticket or commit, pull request when
+present, learned-at, confidence).
 
 ## Link graph (BOOP-561)
 
 Typed, tenant-scoped edges between tickets, pull requests, commits, and
-review runs live in `edges` (migration v76), with closed node types
-(`ticket`, `pr`, `commit`, `run`) and edge kinds (`pr_has_review`,
-`pr_has_commit`, `ticket_has_pr`, `run_evaluates_commit`). Inserts are
+review runs live in `edges` (migration v76; node and kind vocabularies
+widened by migration v80), with closed node types
+(`ticket`, `pr`, `commit`, `run`, `plan_item`) and edge kinds (`pr_has_review`,
+`pr_has_commit`, `ticket_has_pr`, `run_evaluates_commit`, `plan_item_has_pr`). Inserts are
 idempotent on `(tenant_id, from_type, from_ref, to_type, to_ref, kind)`
 and cascade on tenant deletion. Persisting a tenant-scoped PR review run
 records its `pr_has_review`, `pr_has_commit`, and `run_evaluates_commit`
@@ -1545,8 +1664,8 @@ carries:
   below the one-hour TTL `installationTokenTTLSecs`). A run killed
   by the deadline has already finished; a deadline beyond the token's
   life would be killed by an expired credential instead. No
-  per-Job refresh endpoint exists; long-running coding profiles must
-  revisit this before they ship. The per-Job HMAC token is minted
+  per-Job refresh endpoint exists; the `coding` profile's 1800s deadline
+  stays inside the cap by decision (BOOP-573). The per-Job HMAC token is minted
   with the same effective deadline plus the 5-minute drain grace.
 - **The one bounded retry on the mint:** a transient GitHub API
   failure is retried once (a short pause, no other side effects)
@@ -2215,12 +2334,22 @@ or record a key for another run or tenant.
 
 For the normal runner path, an `artifacts` row records metadata after a
 successful object PUT and index POST. The receiver trusts the runner's
-size and digest; it does not verify the PUT or read the object during
-indexing. A row does not guarantee that the object can be downloaded.
+size and digest as metadata, but it verifies the object exists in its
+own bucket view (a HEAD against the indexed key) before recording the
+row: a definitive miss answers 502 and records no row, and a failed
+verification lookup answers 503 and records no row — both retryable,
+since the PUT bytes are already stored and the runner's index retry
+re-verifies the same key. Verification is skipped only when no
+artifact client is configured, a state in which presign already 503s.
+Existence at index time still does not guarantee later readability: an
+object lost after indexing leaves an uploaded row whose raw read
+answers 404, and the object-missing warn on that route names the
+bucket so the operator can tell a backend divergence from later
+storage loss.
 The 2026-10-20 BOOP-168 board comment pinned the current storage issue
 to three independent stores behind one service. BOOP-397, BOOP-398,
-and BOOP-401 track the storage-side work; object readability remains
-unverified until that work lands and is observed.
+and BOOP-401 track the storage-side work; readability after indexing
+remains unverified until that work lands and is observed.
 
 The end-of-run ledger is a `telemetry` artifact. Its index POST carries
 `index_entry_count`, the number of entries in the ledger, including

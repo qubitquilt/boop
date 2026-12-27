@@ -34,6 +34,8 @@ import { parseAlsoFlaggedRow, parseFindingsRow } from "./table_row.ts";
 import { preExistingStampedIds } from "./preexisting.ts";
 import { ancestorAttributedIds } from "./stack_ownership.ts";
 import { stripLeadingChars, stripTrailingChars } from "./strings.ts";
+import { packetProducedAnswer } from "./reading_coverage.ts";
+import { lensContributed } from "./lens_telemetry.ts";
 import type { Finding, Review, State } from "../types.ts";
 
 export type { ReviewVerdict };
@@ -223,6 +225,9 @@ export type ReviewCoverageInput = Pick<
   | "classifierDegraded"
   | "selectionDegradedReason"
   | "severityClaimDegraded"
+  | "packetResults"
+  | "coverageReport"
+  | "lensTelemetry"
 >;
 
 // openBlockingCount is the one owner of "how many blockers are open".
@@ -310,14 +315,33 @@ function carriedBlockingFindings<
 // the narrator's CONFIDENCE line: that line is a model guess, and the
 // badge has to reflect what the run actually covered.
 //
-//   failed   the narrator fell back, no chunk ran, or an expert failed
-//            and nothing was reported back (the QUB-1 contract: an
-//            audit with no findings and a hole in it is never an
-//            approval)
-//   partial  an expert failed but findings came back, a chunk failed or
-//            was never reached, the change set was not chunked, or
+//   failed   the narrator fell back, no chunk ran, an expert failed
+//            and nothing was reported back, or a packet went
+//            unanswered and nothing was reported back (the QUB-1
+//            contract: an audit with no findings and a hole in it
+//            is never an approval)
+//   partial  an expert failed but findings came back, a packet went
+//            unanswered but findings came back, owned ranges went
+//            unread, a chunk failed or was never reached, the
+//            change set was not chunked, an expert's answer came
+//            from the step-cap forced final turn, or
 //            classification/selection degraded
 //   complete none of the above
+//
+// Packet input (decision B + partial-read (i)): a unit is unanswered
+// when its packet produced no usable answer — failed, malformed, a
+// non-empty reason, or no record at all — judged by the one
+// definition in reading_coverage.ts (`packetProducedAnswer`), plus
+// the coverage report's units, whose `answered` flag is that same
+// predicate applied per plan packet (it also catches a packet with
+// no record). Malformed packets are deliberately NOT promoted into
+// `failedExperts`; they count here and only here. Unread owned
+// ranges (`coverageReport.unreadRanges`) cap an otherwise answered
+// run at partial. Both fields are absent on fallback/no-plan runs,
+// where this derivation is exactly the pre-packet one. The narrate
+// stage builds `coverageReport` before `writeNarrateMergeSignal`
+// runs, and the summary stage derives after narrate, so both call
+// sites read the same packet facts.
 export function deriveReviewCoverage(state: ReviewCoverageInput): ReviewCoverage {
   if (state.narrateFailed) return "failed";
   const failedExperts = state.failedExperts?.length ?? 0;
@@ -328,6 +352,17 @@ export function deriveReviewCoverage(state: ReviewCoverageInput): ReviewCoverage
     (f) => f?.kind !== "non-issue",
   ).length;
   if (failedExperts > 0 && reportedFindings === 0) return "failed";
+  // B: an unanswered packet is a hole in the audit, exactly as a
+  // failed expert is — failed when nothing was reported back,
+  // partial when findings came back. `failedExperts` is untouched:
+  // malformed packets never enter it (packet dispatch maps only
+  // thrown pool failures there).
+  const unansweredPacket =
+    (state.packetResults || []).some(
+      (result) => !packetProducedAnswer(result),
+    ) ||
+    (state.coverageReport?.units || []).some((unit) => !unit.answered);
+  if (unansweredPacket && reportedFindings === 0) return "failed";
   const chunks = state.chunkCoverage;
   if (chunks && "skipped" in chunks) return "partial";
   if (chunks) {
@@ -342,6 +377,18 @@ export function deriveReviewCoverage(state: ReviewCoverageInput): ReviewCoverage
   }
   if (
     failedExperts > 0 ||
+    unansweredPacket ||
+    // B+(i): answered-but-incomplete — owned ranges no unit read cap
+    // the run at partial (medium/commented), never an approval.
+    // Absent on fallback runs, where the length reads as 0.
+    (state.coverageReport?.unreadRanges?.length ?? 0) > 0 ||
+    // A lens salvaged by the step-cap forced final turn answered
+    // from the findings reached before the cap. It contributed, so
+    // it is not a failed expert — but its coverage is partial by
+    // construction and must not read as a clean complete pass.
+    (state.lensTelemetry || []).some(
+      (row) => lensContributed(row) && row.partial === true,
+    ) ||
     state.classifierDegraded ||
     state.selectionDegradedReason ||
     // BOOP-80: the TL;DR severity gate could not reconcile a claim with

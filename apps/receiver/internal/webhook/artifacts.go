@@ -272,10 +272,22 @@ func (h *Handler) PresignUpload(w http.ResponseWriter, r *http.Request) {
 
 // IndexArtifact records the artifact in the
 // artifacts table after the PUT completed. The
-// sha256 / size bytes come from the runner; the
-// receiver does not verify them (the bucket's
-// `mc stat` would catch a mismatch on the next
-// run-detail load).
+// sha256 / size bytes come from the runner and are
+// trusted as metadata, but the object itself is
+// verified before the row is recorded: a runner that
+// indexed a key the receiver's bucket view does not
+// have (PUT lost, or PUT and read landing on
+// different backends) used to leave an Uploaded=true
+// row for bytes nobody can read, which surfaced
+// weeks later as a lying LOGS badge and a 404 on the
+// raw route. Now a definitive miss records no row
+// and answers 502, and a failed verification lookup
+// answers 503 — both fail closed and retryable: the
+// PUT bytes are already stored, so the runner's
+// index retry re-verifies the same key. Verification
+// is skipped only when no artifact client is
+// configured, a state in which presign already 503s,
+// so no legitimate index can arrive.
 func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 	jobName := r.PathValue("id")
 	if !h.checkJobToken(r, jobName) {
@@ -309,6 +321,24 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 	}
 	if !artifactKeyBelongsToRun(key, run, jobName) {
 		http.Error(w, "key does not belong to this run", http.StatusForbidden)
+		return
+	}
+	// Verify-after-upload (see the handler doc): never record
+	// Uploaded=true for an object this bucket view cannot see.
+	exists, verified, err := h.verifyUploadedObject(
+		r.Context(),
+		key,
+		jobName,
+		"artifact index verify",
+		"artifact index object missing after upload",
+		"kind", req.Kind,
+	)
+	switch {
+	case err != nil:
+		http.Error(w, "artifact verification unavailable", http.StatusServiceUnavailable)
+		return
+	case verified && !exists:
+		http.Error(w, "artifact object not found after upload", http.StatusBadGateway)
 		return
 	}
 	retention, err := h.resolveBlobRetention(r.Context(), run, req.RetentionDays)
@@ -354,6 +384,34 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// verifyUploadedObject stats key in the configured artifact bucket and
+// logs structured warn fields (run, extraAttrs..., key, bucket, plus err
+// on failure) when verification fails or the object is definitively absent.
+// It returns (exists, verified, err): verified is false only when no
+// artifact client is configured (verification skipped), so callers can
+// distinguish "not checked" from "bucket confirmed present". Callers keep
+// their own HTTP status mapping (IndexArtifact: 503/502;
+// AdminRunLogs: mint-anyway/404).
+func (h *Handler) verifyUploadedObject(ctx context.Context, key, runID, errMsg, missingMsg string, extraAttrs ...any) (exists, verified bool, err error) {
+	if h.artifactsClient == nil || !h.artifactsClient.Configured() {
+		return true, false, nil
+	}
+	_, exists, err = h.artifactsClient.Stat(ctx, key)
+	if err == nil && exists {
+		return true, true, nil
+	}
+	args := make([]any, 0, 6+len(extraAttrs))
+	args = append(args, "run", runID)
+	args = append(args, extraAttrs...)
+	args = append(args, "key", key, "bucket", h.artifactsClient.Bucket())
+	if err != nil {
+		h.logger.Warn(errMsg, append(args, "err", err)...)
+		return false, true, err
+	}
+	h.logger.Warn(missingMsg, args...)
+	return false, true, nil
 }
 
 // persistPRSummary parses the runner's structured summary

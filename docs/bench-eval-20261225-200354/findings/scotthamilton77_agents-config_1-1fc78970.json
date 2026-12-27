@@ -1,0 +1,54 @@
+{
+  "pr": {
+    "repo": "https://github.com/scotthamilton77/agents-config",
+    "pr_number": 1,
+    "base": "3776d9195827d79efec978fb900573f3a5a53339",
+    "head": "1fc789709ae044579908fed58c8c14638d0db095"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "scripts/install.sh",
+      "start_line": 1,
+      "end_line": 1,
+      "message": "The install.sh script manages several distinct concerns. Bash version checking, tool detection, template synchronization, directory syncing, settings merging, and summary reporting are all within a single large function. This creates a complex monolithic process that changes for different reasons. For example, adding new tools requires modifying the detection logic. Changing sync strategies affects the directory handling. The function lacks modularization to isolate these concerns.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/user/.agents/INSTRUCTIONS.md.template",
+      "start_line": 1,
+      "end_line": 1,
+      "message": "The INSTRUCTIONS.md.template file contains both high-level policy and tactical operational constraints. The policy defines the fundamental boundaries of acceptable behavior. The operational constraints define specific rules for execution. These belong in different layers. Architectural laws belong in the root instruction definitions. Operational rules belong in domain-specific contexts. Merging them creates a single document that cannot be easily composed or reused.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/user/.claude/CLAUDE-EXTENSIONS.md.template",
+      "start_line": 1,
+      "end_line": 1,
+      "message": "[mixed-responsibilities] The CLAUDE-EXTENSIONS.md.template mixes two very different responsibilities: workflow delegation requirements (mandatory steps for complex work) and Git commit syntax handling (workarounds for heredoc limitations). These serve different audiences (team coordination vs. platform constraints) and should be separated for clarity and maintainability.",
+      "producer": "boop"
+    },
+    {
+      "file": "scripts/install.sh",
+      "start_line": 108,
+      "end_line": 108,
+      "message": "The main loop that iterates over tools. The numerous nested conditionals in `sync_directory`, `sync_templates`, and `sync_settings_file` functions create a tangled control flow. This obscures the primary responsibility of the script. The complexity increases particularly around tool-specific handling, validation logic, and state management through associative arrays.",
+      "producer": "boop"
+    },
+    {
+      "file": "scripts/install.sh",
+      "start_line": 235,
+      "end_line": 235,
+      "message": "The conditional checks for file existence, hash comparisons, and diff operations result in deeply nested code. This mixes logical branches with action logic. It reduces readability and makes it difficult to follow execution paths. This nesting obscures intent and makes future modifications risky.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 507694,
+    "prompt_tokens": 1483095,
+    "completion_tokens": 10270,
+    "total_tokens": 1493365,
+    "cached_tokens": 0,
+    "cost_usd": 0.22382574599999996
+  }
+}

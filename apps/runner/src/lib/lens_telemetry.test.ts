@@ -74,3 +74,18 @@ test("summing a row into a failed row keeps the mark until a run clears it", () 
   sumTelemetryInto(existing, row());
   assert.notEqual(existing.failed, true);
 });
+
+test("lensContributed rejects nullish rows", () => {
+  assert.equal(lensContributed(undefined), false);
+  assert.equal(lensContributed(null), false);
+});
+
+test("the partial mark is an OR: folding a partial row keeps partial set", () => {
+  const normal = row();
+  sumTelemetryInto(normal, row({ partial: true }));
+  assert.equal(normal.partial, true);
+
+  const partial = row({ partial: true });
+  sumTelemetryInto(partial, row());
+  assert.equal(partial.partial, true);
+});

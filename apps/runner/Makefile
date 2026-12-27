@@ -29,7 +29,7 @@ build:
 
 build-local-cli:
 	@mkdir -p $(dir $(LOCAL_CLI_BIN))
-	bun scripts/build-local-cli.ts
+	BOOP_VERSION=$$(git -C ../.. describe --tags --always --dirty 2>/dev/null || echo dev) bun scripts/build-local-cli.ts
 
 install-local-cli: build-local-cli
 	@mkdir -p $(BINDIR)
@@ -50,8 +50,12 @@ tui-smoke:
 local-run:
 	bun run local-run
 
+# The three copies of this command (here, package.json "test", and
+# package.json "test:coverage") must stay in step, --import included:
+# the sonar config check compares everything after --no-warnings (and,
+# for the coverage copy, after its last reporter flag).
 test:
-	node --test --experimental-strip-types --no-warnings src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts src/local-cli/*.test.ts scripts/*.test.ts
+	node --test --experimental-strip-types --no-warnings --import ./scripts/test-env-scrub.mjs src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts src/local-cli/*.test.ts scripts/*.test.ts
 
 test-node:
 	npm test

@@ -698,3 +698,143 @@ test("the planning workflow definition declares its profile, theme criterion, ch
     ["freeze-inputs", "theme-match", "plan-items", "report-plan"],
   );
 });
+test("the coding-foreman workflow definition declares its profile, enough-context criterion, checkpoints, and stages", () => {
+  const file = path.join(WORKFLOWS_DIR, "coding-foreman.yaml");
+  const doc = parseYaml(readFileSync(file, "utf8")) as {
+    workflow: string;
+    runner_profile: string;
+    entry: string;
+    deadline: string;
+    checkpoints: string[];
+    dispatch?: Array<{ workflow: string; profile: string }>;
+    goal: {
+      deliverable: string;
+      criteria: Array<{ dimension: string; question: string }>;
+    };
+    stages: Array<{ id: string }>;
+  };
+  assert.deepEqual(validateDefinition(doc, "coding-foreman.yaml"), []);
+  assert.equal(doc.workflow, "coding-foreman");
+  assert.equal(doc.runner_profile, "coding-foreman");
+  assert.equal(doc.entry, "confirm-context");
+  assert.equal(doc.deadline, "30m");
+  assert.equal(doc.goal.deliverable, "merged-plan");
+  assert.ok(doc.goal.criteria.length >= 2);
+  assert.ok(
+    doc.goal.criteria.some((c) =>
+      /tenant-approved plan whose every item names a confirmed theme/i.test(
+        c.question,
+      ),
+    ),
+    "expected a machine-checkable enough-context goal criterion",
+  );
+  assert.ok(doc.checkpoints.includes("confirmed-context"));
+  assert.deepEqual(doc.dispatch, [
+    { workflow: "coding", profile: "coding" },
+  ]);
+  assert.deepEqual(
+    doc.stages.map((s) => s.id),
+    [
+      "confirm-context",
+      "group-and-dispatch",
+      "assess-acceptance",
+      "merge-or-iterate",
+    ],
+  );
+});
+
+test("the coding workflow definition declares its profile, goal, checkpoints, stage-level rewinds, and stages", () => {
+  const file = path.join(WORKFLOWS_DIR, "coding.yaml");
+  const doc = parseYaml(readFileSync(file, "utf8")) as {
+    workflow: string;
+    runner_profile: string;
+    entry: string;
+    deadline: string;
+    checkpoints: string[];
+    goal: {
+      deliverable: string;
+      criteria: Array<{ dimension: string; question: string }>;
+    };
+    stages: Array<{ id: string; rewind_to?: string }>;
+  };
+  assert.deepEqual(validateDefinition(doc, "coding.yaml"), []);
+  assert.equal(doc.workflow, "coding");
+  assert.equal(doc.runner_profile, "coding");
+  assert.equal(doc.entry, "freeze-plan-item");
+  assert.equal(doc.deadline, "30m");
+  assert.equal(doc.goal.deliverable, "pull-request");
+  assert.ok(doc.goal.criteria.length >= 2);
+  assert.ok(
+    doc.goal.criteria.some((c) =>
+      /push only to the branch the plan item declares/i.test(c.question),
+    ),
+    "expected a machine-checkable criterion pinning pushes to the declared branch",
+  );
+  assert.ok(doc.checkpoints.includes("frozen-plan-item"));
+  assert.deepEqual(
+    doc.stages.map((s) => s.id),
+    ["freeze-plan-item", "write-change", "run-tests", "ship-pr"],
+  );
+  // `rewind_to` is a stage-level field (#1541): nested inside
+  // `retry` it would fail the strict retry schema above, and a
+  // target naming no checkpoint fails the checkpoint rule. Pin the
+  // four targets so neither regression ships silently.
+  assert.deepEqual(
+    doc.stages.map((s) => [s.id, s.rewind_to]),
+    [
+      ["freeze-plan-item", "frozen-plan-item"],
+      ["write-change", "frozen-plan-item"],
+      ["run-tests", "change-written"],
+      ["ship-pr", "tests-passed"],
+    ],
+  );
+});
+
+test("the learning workflow definition declares its profile, entry, goal, checkpoints, and stages", () => {
+  const file = path.join(WORKFLOWS_DIR, "learning.yaml");
+  const bytes = readFileSync(file, "utf8");
+  const doc = parseYaml(bytes) as {
+    workflow: string;
+    runner_profile: string;
+    entry: string;
+    deadline: string;
+    checkpoints: string[];
+    goal: {
+      deliverable: string;
+      criteria: Array<{ dimension: string; question: string }>;
+    };
+    stages: Array<{ id: string }>;
+  };
+  assert.deepEqual(validateDefinition(doc, "learning.yaml"), []);
+  assert.equal(doc.workflow, "learning");
+  assert.equal(doc.runner_profile, "learning");
+  assert.equal(doc.entry, "freeze-commit");
+  assert.equal(doc.deadline, "15m");
+  assert.equal(doc.goal.deliverable, "knowledge-entry");
+  assert.ok(doc.goal.criteria.length >= 2);
+  assert.ok(
+    doc.goal.criteria.some((c) => /confirmed theme/i.test(c.question)),
+    "expected a goal criterion requiring provenance under a confirmed theme",
+  );
+  assert.ok(
+    doc.goal.criteria.some((c) => /attributed/i.test(c.question)),
+    "expected a goal criterion requiring attributed impact claims",
+  );
+  assert.ok(doc.checkpoints.includes("frozen-commit"));
+  assert.deepEqual(
+    doc.stages.map((s) => s.id),
+    [
+      "freeze-commit",
+      "gather-context",
+      "assess-impact",
+      "goal-progress",
+      "record-knowledge",
+    ],
+  );
+  // The trigger is a push to the base branch. Definitions carry no
+  // trigger field (routing is the routing table's job), so the
+  // contract pins the trigger where the definition states it: its
+  // header names the push trigger and the base-branch filter.
+  assert.match(bytes, /push to the repository's base branch/i);
+  assert.match(bytes, /learning run per push/i);
+});

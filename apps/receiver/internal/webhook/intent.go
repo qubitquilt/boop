@@ -78,6 +78,24 @@ type ReviewIntent struct {
 	// SHA delta when a descendant review is re-enqueued after an ancestor
 	// synchronize (#1367).
 	StackAncestorDeltaJSON string `json:"stack_ancestor_delta_json,omitempty"`
+	// CodingPlanItemJSON carries the durable plan item a coding run
+	// implements (BOOP-574, #1084), stamped verbatim as
+	// BOOP_CODING_PLAN_ITEM_JSON. Empty for every other profile; the
+	// dispatch executor builds it from the plan item the dispatch
+	// payload names.
+	CodingPlanItemJSON string `json:"coding_plan_item_json,omitempty"`
+	// ForemanSliceJSON carries one coding-foreman stage slice's
+	// inputs (BOOP-574, #1084), stamped verbatim as
+	// BOOP_FOREMAN_SLICE_JSON. Empty for every other profile; the
+	// receiver-side foreman workflow builds it per slice.
+	ForemanSliceJSON string `json:"foreman_slice_json,omitempty"`
+	// LearningContextJSON carries the head commit's learning
+	// context (BOOP-575, #1085): linked pull requests and tickets,
+	// tenant themes, linked goals with criteria, and linked runs'
+	// verdicts, built from store rows by the dispatch executor and
+	// stamped verbatim as BOOP_LEARNING_CONTEXT_JSON. Empty for
+	// every other profile.
+	LearningContextJSON string `json:"learning_context_json,omitempty"`
 	// Profile is the runner profile's name (BOOP-538). It is also
 	// the facet the run identity hashes (BOOP-522), so one axis says
 	// both what runs and what the run is called.

@@ -526,6 +526,80 @@ test("Q3 2026: narrate's partial-failure synthesis projects findings with path:l
   assert.equal(state.review.confidence, "low");
 });
 
+test("narrator permanent 402 synthesizes a partial review carrying the findings (regression: reviewed-nothing)", async () => {
+  // Regression: a permanent 402 (statusCode 402 + a body naming
+  // openrouter_credits — the credits-exhausted shape
+  // isPermanent402 classifies, distinct from a transient
+  // in_flight_budget 402) used to rethrow out of the narrate
+  // catch, discarding findings the experts already produced and
+  // posting nothing. Now the call layer's first-attempt failure
+  // converges on the same buildNarratorFailureReview synthesis
+  // as every other narrator failure: findings ship as inlines,
+  // the summary names the credit exhaustion and says it is not
+  // an approval, confidence is low, and narrateFailed is set.
+  // The full sub-workflow runs (not just the narrate stage) so a
+  // downstream stage rethrowing the same 402 would fail here.
+  const findings = [
+    { id: "F-1", expert: "error-handling", severity: "follow-up", title: "Sanitize the SDK error text", body: "Sanitize the error before it reaches the PR surface.", path: "apps/runner/src/lib/experts.ts", line: 779 },
+    { id: "F-2", expert: "error-handling", severity: "follow-up", title: "Abortable retry backoff", body: "Race the sleep against the AbortSignal so the call fails promptly on timeout.", path: "apps/runner/src/lib/openrouter/sdk.ts", line: 195 },
+  ];
+  const permanent402 = Object.assign(
+    new Error(
+      'OpenRouter completion failed (402): {"error":{"message":"insufficient credits","limit_source":"openrouter_credits"}}',
+    ),
+    {
+      statusCode: 402,
+      errorBody:
+        '{"error":{"message":"insufficient credits","limit_source":"openrouter_credits"}}',
+    },
+  );
+  assert.equal(isPermanent402(permanent402), true, "fixture must be the permanent-402 shape");
+  const deps = recordingDeps({
+    callOpenRouter: async () => {
+      throw permanent402;
+    },
+  });
+  const ctx = { ...fakeCtx, skipSkill: true, openrouterModel: "minimax/minimax-m3" };
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    providerApiKey: "fake",
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    ctx,
+    deps,
+    {
+      pickExperts: () => ["error-handling"],
+      runExperts: async () => ({ findings, lensTelemetry: [], failed: [] }),
+      // The walkthrough already succeeded in the scenario this
+      // pins (credits ran out mid-run, at the narrator): stub it
+      // so the throwing callOpenRouter is first consumed by the
+      // narrator, not by the walkthrough's own fail-fast guard.
+      generateWalkthrough: async () => ({
+        walkthrough: "real walkthrough body",
+        telemetry: null,
+      }),
+      // NO runNarrator override: the real narrator path runs.
+    },
+    state,
+  );
+  assert.equal(state.parseFailed, undefined, "synthesized review must NOT set parseFailed");
+  assert.ok(state.review, "state.review must be set after synthesis on a permanent 402");
+  assert.equal(state.review.inlineComments.length, 2, "both findings carry into inline comments");
+  assert.match(state.review.summary, /not an approval/i);
+  assert.match(state.review.summary, /openrouter_credits|insufficient credits/);
+  assert.equal(state.review.confidence, "low");
+  assert.equal(state.narrateFailed, true);
+  const synthLog = deps.calls.errlog.find(
+    (c) => c.stage === "narrate" && /permanent 402/.test(c.msg),
+  );
+  assert.ok(synthLog, "expected the permanent-402 synthesis errlog");
+  assert.equal(synthLog.extra.permanent402, true);
+  assert.equal(synthLog.extra.findingCount, 2);
+});
+
 test("Q3 2026: narrate's existing override path is unchanged when runNarrator is provided (parse-failure stays parse-failure)", async () => {
   // The new parse-failure guard fires only on the
   // defaultRunNarrator path. Tests / future narrators

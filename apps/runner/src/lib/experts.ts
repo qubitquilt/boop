@@ -66,7 +66,7 @@ import { defaultRankedForType } from "./classify.ts";
 import { renderChunkScope } from "./chunking.ts";
 import { DEFAULT_EXPERT_CONCURRENCY, DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import { MIN_CALL_CEILING_MS, remainingBudgetMs } from "./budget.ts";
-import { lensContributed, sumTelemetryInto } from "./lens_telemetry.ts";
+import { lensContributed, sumTelemetryInto, telemetryFromCallResult } from "./lens_telemetry.ts";
 import { decideSeverities, screenUnparsedFindings } from "./decisions/backstops.ts";
 import type {
   Ctx,
@@ -263,24 +263,7 @@ export function makeCustomExpert(lens: CustomLens): ExpertFn {
     if (blocks.verification) {
       findings = await verifyFindings(findings, ctx, deps);
     }
-    const u = callResult?.usage || {};
-    const telemetry: LensTelemetry | null = callResult
-      ? {
-          lens: name,
-          model: callResult.model || ctx.openrouterModel || "",
-          provider: "openrouter",
-          inputTokens: (u["prompt_tokens"] as number) ?? 0,
-          outputTokens: (u["completion_tokens"] as number) ?? 0,
-          reasoningTokens: (u["reasoning_tokens"] as number) ?? 0,
-          cacheReadTokens: (u["cached_tokens"] as number) ?? 0,
-          cacheWriteTokens: 0,
-          costUsd: (u["cost"] as number) ?? 0,
-          stepCount:
-            typeof callResult.stepCount === "number" && callResult.stepCount > 0
-              ? callResult.stepCount
-              : 1,
-        }
-      : null;
+    const telemetry = telemetryFromCallResult(name, callResult, ctx.openrouterModel);
     return { findings, telemetry };
   };
 }
@@ -801,24 +784,7 @@ async function defaultExpert(
   if (blocks.verification) {
     findings = await verifyFindings(findings, ctx, deps);
   }
-  const u = callResult?.usage || {};
-  const telemetry: LensTelemetry | null = callResult
-    ? {
-        lens: name,
-        model: callResult.model || ctx.openrouterModel || "",
-        provider: "openrouter",
-        inputTokens: (u["prompt_tokens"] as number) ?? 0,
-        outputTokens: (u["completion_tokens"] as number) ?? 0,
-        reasoningTokens: (u["reasoning_tokens"] as number) ?? 0,
-        cacheReadTokens: (u["cached_tokens"] as number) ?? 0,
-        cacheWriteTokens: 0,
-        costUsd: (u["cost"] as number) ?? 0,
-        stepCount:
-          typeof callResult.stepCount === "number" && callResult.stepCount > 0
-            ? callResult.stepCount
-            : 1,
-      }
-    : null;
+  const telemetry = telemetryFromCallResult(name, callResult, ctx.openrouterModel);
   return { findings, telemetry };
 }
 
@@ -1551,6 +1517,7 @@ export async function runExperts(
               cacheWriteTokens: t.cacheWriteTokens ?? 0,
               costUsd: t.costUsd ?? 0,
               stepCount: t.stepCount ?? 1,
+              ...(t.partial === true ? { partial: true } : {}),
               // BOOP-372: the expert's spend belongs to the
               // dispatch stage.
               stage: "dispatch",

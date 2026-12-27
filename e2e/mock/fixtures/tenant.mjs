@@ -12,6 +12,14 @@ export const ME_TENANTS = {
   tenants: [{ id: "acme", slug: "acme", role: "admin" }],
 };
 
+// GET /api/version: the receiver's build stamp. Fixed test
+// values — the mock stands in for a receiver image built from
+// this stamp.
+export const RECEIVER_VERSION = {
+  version: "9.9.9-e2e",
+  commit: "e2e0000000000000000000000000000000000001",
+};
+
 export const SKILLS = { skills: [] };
 
 // BOOP-341: the tenant skills screen. `quota` drives the lens ceiling
@@ -987,6 +995,7 @@ export function tenantReportFixture(dimension) {
   switch (dimension) {
     case "by-model":
       return {
+        dimension,
         bucket: "day",
         from,
         to,
@@ -994,6 +1003,7 @@ export function tenantReportFixture(dimension) {
       };
     case "by-skill":
       return {
+        dimension,
         bucket: "day",
         from,
         to,
@@ -1003,6 +1013,7 @@ export function tenantReportFixture(dimension) {
     // line reads 0, as it does against the real receiver.
     case "by-user":
       return {
+        dimension,
         bucket: "day",
         from,
         to,
@@ -1010,6 +1021,7 @@ export function tenantReportFixture(dimension) {
       };
     case "by-repo":
       return {
+        dimension,
         bucket: "day",
         from,
         to,

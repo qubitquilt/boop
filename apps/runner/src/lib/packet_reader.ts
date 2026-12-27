@@ -37,6 +37,7 @@ import { looksLikeDiffRefusal } from "./walkthrough.ts";
 import { renderRuleBlock, selectRuleBindings } from "./rules/rules.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import { normalizeSeverity, readSkillBody, runExperts } from "./experts.ts";
+import { telemetryFromCallResult } from "./lens_telemetry.ts";
 import {
   DEFAULT_BUNDLE_QUESTION,
   SHARED_CONTRACT_MOUNT,
@@ -847,24 +848,11 @@ export function makePacketExpert(
       malformed: parsed.malformed,
       reason: parsed.reason,
     });
-    const usage = callResult?.usage || {};
-    const telemetry: LensTelemetry | null = callResult
-      ? {
-          lens: packetLensName(packet.index),
-          model: callResult.model || ctx.openrouterModel || "",
-          provider: "openrouter",
-          inputTokens: (usage["prompt_tokens"] as number) ?? 0,
-          outputTokens: (usage["completion_tokens"] as number) ?? 0,
-          reasoningTokens: (usage["reasoning_tokens"] as number) ?? 0,
-          cacheReadTokens: (usage["cached_tokens"] as number) ?? 0,
-          cacheWriteTokens: 0,
-          costUsd: (usage["cost"] as number) ?? 0,
-          stepCount:
-            typeof callResult.stepCount === "number" && callResult.stepCount > 0
-              ? callResult.stepCount
-              : 1,
-        }
-      : null;
+    const telemetry = telemetryFromCallResult(
+      packetLensName(packet.index),
+      callResult,
+      ctx.openrouterModel,
+    );
     return { findings: parsed.answer.findings, telemetry };
   };
 }

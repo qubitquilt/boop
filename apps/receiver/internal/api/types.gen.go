@@ -135,6 +135,12 @@ const (
 	MemberRoleRequestRoleMember MemberRoleRequestRole = "member"
 )
 
+// Defines values for MergeRecordOutcome.
+const (
+	MergeRecordOutcomeMergeRefusedByBranchProtection MergeRecordOutcome = "merge_refused_by_branch_protection"
+	MergeRecordOutcomeMerged                         MergeRecordOutcome = "merged"
+)
+
 // Defines values for OnboardTenantRepoResponseOnboardingState.
 const (
 	OnboardTenantRepoResponseOnboardingStateFailed       OnboardTenantRepoResponseOnboardingState = "failed"
@@ -163,7 +169,9 @@ const (
 
 // Defines values for PlanStatus.
 const (
+	PlanStatusApproved   PlanStatus = "approved"
 	PlanStatusCompleted  PlanStatus = "completed"
+	PlanStatusHalted     PlanStatus = "halted"
 	PlanStatusInFlight   PlanStatus = "in_flight"
 	PlanStatusReady      PlanStatus = "ready"
 	PlanStatusSuperseded PlanStatus = "superseded"
@@ -188,10 +196,36 @@ const (
 	Review         ProviderSlot = "review"
 )
 
+// Defines values for RecordMergeRequestOutcome.
+const (
+	RecordMergeRequestOutcomeMergeRefusedByBranchProtection RecordMergeRequestOutcome = "merge_refused_by_branch_protection"
+	RecordMergeRequestOutcomeMerged                         RecordMergeRequestOutcome = "merged"
+)
+
 // Defines values for RecordVerdictRequestOutcome.
 const (
 	RecordVerdictRequestOutcomeMet    RecordVerdictRequestOutcome = "met"
 	RecordVerdictRequestOutcomeNotMet RecordVerdictRequestOutcome = "not_met"
+)
+
+// Defines values for ReportByModelDimension.
+const (
+	ReportByModelDimensionByModel ReportByModelDimension = "by-model"
+)
+
+// Defines values for ReportByRepoDimension.
+const (
+	ReportByRepoDimensionByRepo ReportByRepoDimension = "by-repo"
+)
+
+// Defines values for ReportBySkillDimension.
+const (
+	BySkill ReportBySkillDimension = "by-skill"
+)
+
+// Defines values for ReportByUserDimension.
+const (
+	ByUser ReportByUserDimension = "by-user"
 )
 
 // Defines values for ReviewFeedbackCategory.
@@ -1078,14 +1112,20 @@ type AdminSecretRotationResponse struct {
 // AdminSystemHealthResponse The /system page's data (BOOP-140). All sections computed live; nothing persisted.
 type AdminSystemHealthResponse struct {
 	// AnalysisConditions Analysis conditions from run_stats over 30d (BOOP-134); zero-valued when nothing has reported.
-	AnalysisConditions SystemHealthAnalysis    `json:"analysis_conditions"`
-	Fleet              []SystemHealthFleetRow  `json:"fleet"`
-	GeneratedAt        time.Time               `json:"generated_at"`
-	Now                SystemHealthNow         `json:"now"`
-	Performance        SystemHealthPerformance `json:"performance"`
+	AnalysisConditions SystemHealthAnalysis `json:"analysis_conditions"`
+
+	// Commit The full commit SHA the receiver image was built from (see GET /api/version).
+	Commit      string                  `json:"commit"`
+	Fleet       []SystemHealthFleetRow  `json:"fleet"`
+	GeneratedAt time.Time               `json:"generated_at"`
+	Now         SystemHealthNow         `json:"now"`
+	Performance SystemHealthPerformance `json:"performance"`
 
 	// StuckRuns The stuck run rows themselves (reconciler's orphan grace).
 	StuckRuns []AdminRun `json:"stuck_runs"`
+
+	// Version The receiver's build stamp version (see GET /api/version).
+	Version string `json:"version"`
 }
 
 // AdminTelemetry The run's aggregate telemetry row (the telemetry store table), full admin slice.
@@ -1260,6 +1300,20 @@ type CLICallbackResponse struct {
 // CLICallbackResponseRole defines model for CLICallbackResponse.Role.
 type CLICallbackResponseRole string
 
+// CodingResultRequest One coding run's outcome reported against its plan (BOOP-573,
+// #1083). The recorded cost is added to the plan's accumulated
+// coding cost; a positive pr_number also records the pull
+// request on the plan item and its plan_item_has_pr edge row.
+type CodingResultRequest struct {
+	CostUsd    *float32 `json:"cost_usd,omitempty"`
+	Owner      *string  `json:"owner,omitempty"`
+	PlanId     string   `json:"plan_id"`
+	PlanItemId string   `json:"plan_item_id"`
+	PrNumber   *int     `json:"pr_number,omitempty"`
+	PrUrl      *string  `json:"pr_url,omitempty"`
+	Repo       *string  `json:"repo,omitempty"`
+}
+
 // CreateGoalRequest defines model for CreateGoalRequest.
 type CreateGoalRequest struct {
 	Criteria     *[]GoalCriterionInput `json:"criteria,omitempty"`
@@ -1377,6 +1431,14 @@ type FixPromptSummary struct {
 	Verdict *string `json:"verdict,omitempty"`
 }
 
+// ForemanSliceResultRequest One coding-foreman stage slice's reported outcome (BOOP-574,
+// #1084), consumed by the durable foreman workflow.
+type ForemanSliceResultRequest struct {
+	Outcome string `json:"outcome"`
+	PlanId  string `json:"plan_id"`
+	Slice   string `json:"slice"`
+}
+
 // Goal A tenant-authored goal with optional initiative, why statement,
 // deadline, tenant-controlled state, and zero or more acceptance
 // criteria (BOOP-551).
@@ -1452,6 +1514,27 @@ type KickoffPlanResponse struct {
 
 // KickoffPlanResponseStatus defines model for KickoffPlanResponse.Status.
 type KickoffPlanResponseStatus string
+
+// KnowledgeEntry One thing the learning runner learned about a confirmed theme, with
+// provenance (BOOP-575, #1085): the run it came from, the ticket or
+// commit it came from (and the pull request when present), when it
+// was learned, and the runner's confidence. Impact and goal progress
+// are recorded only when measured with evidence; otherwise empty.
+type KnowledgeEntry struct {
+	Body         string    `json:"body"`
+	CommitSha    *string   `json:"commit_sha,omitempty"`
+	Confidence   float32   `json:"confidence"`
+	GoalId       *string   `json:"goal_id,omitempty"`
+	GoalProgress *string   `json:"goal_progress,omitempty"`
+	Id           string    `json:"id"`
+	Impact       *string   `json:"impact,omitempty"`
+	LearnedAt    time.Time `json:"learned_at"`
+	PrRef        *string   `json:"pr_ref,omitempty"`
+	RunId        string    `json:"run_id"`
+	TenantId     string    `json:"tenant_id"`
+	ThemeId      string    `json:"theme_id"`
+	TicketId     *string   `json:"ticket_id,omitempty"`
+}
 
 // KpiBlock defines model for KpiBlock.
 type KpiBlock struct {
@@ -1529,6 +1612,30 @@ type MemberRoleRequest struct {
 
 // MemberRoleRequestRole defines model for MemberRoleRequest.Role.
 type MemberRoleRequestRole string
+
+// MergeRecord One durable coding-foreman merge attempt, the receiver half of
+// BOOP-556 (BOOP-574, #1084).
+type MergeRecord struct {
+	CreatedAt         time.Time          `json:"created_at"`
+	ForemanRunId      *string            `json:"foreman_run_id,omitempty"`
+	GoalId            *string            `json:"goal_id,omitempty"`
+	GoalThresholdsMet *bool              `json:"goal_thresholds_met,omitempty"`
+	HeadSha           string             `json:"head_sha"`
+	Id                string             `json:"id"`
+	MergeCommitSha    *string            `json:"merge_commit_sha,omitempty"`
+	Outcome           MergeRecordOutcome `json:"outcome"`
+	Owner             string             `json:"owner"`
+	PlanId            string             `json:"plan_id"`
+	PlanItemId        string             `json:"plan_item_id"`
+	PrNumber          int                `json:"pr_number"`
+	PrUrl             *string            `json:"pr_url,omitempty"`
+	Repo              string             `json:"repo"`
+	TenantId          string             `json:"tenant_id"`
+	VerdictOutcome    *string            `json:"verdict_outcome,omitempty"`
+}
+
+// MergeRecordOutcome defines model for MergeRecord.Outcome.
+type MergeRecordOutcome string
 
 // MinedRule defines model for MinedRule.
 type MinedRule struct {
@@ -1646,6 +1753,10 @@ type PersonaTierMin string
 // carrying confirmed theme groups, ordered items, frozen input
 // coordinates, and any unconfirmed theme proposals (BOOP-572).
 type Plan struct {
+	ApprovedAt        *time.Time          `json:"approved_at,omitempty"`
+	ApprovedBy        *string             `json:"approved_by,omitempty"`
+	CodingCostUsd     *float32            `json:"coding_cost_usd,omitempty"`
+	CostCapUsd        *float32            `json:"cost_cap_usd,omitempty"`
 	CreatedAt         time.Time           `json:"created_at"`
 	GoalId            string              `json:"goal_id"`
 	Id                string              `json:"id"`
@@ -1656,7 +1767,7 @@ type Plan struct {
 	ProposedThemes    []PlanProposedTheme `json:"proposed_themes"`
 	RunId             string              `json:"run_id"`
 
-	// Status Closed lifecycle state for a durable development plan (BOOP-572).
+	// Status Closed lifecycle state for a durable development plan (BOOP-572; approved and halted added by BOOP-574,
 	Status      PlanStatus       `json:"status"`
 	ThemeGroups []PlanThemeGroup `json:"theme_groups"`
 	UpdatedAt   time.Time        `json:"updated_at"`
@@ -1702,7 +1813,7 @@ type PlanProposedTheme struct {
 	Title       string  `json:"title"`
 }
 
-// PlanStatus Closed lifecycle state for a durable development plan (BOOP-572).
+// PlanStatus Closed lifecycle state for a durable development plan (BOOP-572; approved and halted added by BOOP-574,
 type PlanStatus string
 
 // PlanThemeGroup Plan items grouped under one confirmed tenant theme (BOOP-572).
@@ -1768,6 +1879,39 @@ type PutTenantRoutingRequest struct {
 	Enabled bool `json:"enabled"`
 }
 
+// RecordKnowledgeEntryRequest defines model for RecordKnowledgeEntryRequest.
+type RecordKnowledgeEntryRequest struct {
+	Body         string  `json:"body"`
+	CommitSha    *string `json:"commit_sha,omitempty"`
+	Confidence   float32 `json:"confidence"`
+	GoalId       *string `json:"goal_id,omitempty"`
+	GoalProgress *string `json:"goal_progress,omitempty"`
+	Impact       *string `json:"impact,omitempty"`
+	PrRef        *string `json:"pr_ref,omitempty"`
+	ThemeId      string  `json:"theme_id"`
+	TicketId     *string `json:"ticket_id,omitempty"`
+}
+
+// RecordMergeRequest One merge attempt reported by a coding-foreman run (BOOP-574,
+// #1084). `merged` requires `merge_commit_sha`.
+type RecordMergeRequest struct {
+	GoalId            *string                   `json:"goal_id,omitempty"`
+	GoalThresholdsMet *bool                     `json:"goal_thresholds_met,omitempty"`
+	HeadSha           string                    `json:"head_sha"`
+	MergeCommitSha    *string                   `json:"merge_commit_sha,omitempty"`
+	Outcome           RecordMergeRequestOutcome `json:"outcome"`
+	Owner             string                    `json:"owner"`
+	PlanId            string                    `json:"plan_id"`
+	PlanItemId        string                    `json:"plan_item_id"`
+	PrNumber          int                       `json:"pr_number"`
+	PrUrl             *string                   `json:"pr_url,omitempty"`
+	Repo              string                    `json:"repo"`
+	VerdictOutcome    *string                   `json:"verdict_outcome,omitempty"`
+}
+
+// RecordMergeRequestOutcome defines model for RecordMergeRequest.Outcome.
+type RecordMergeRequestOutcome string
+
 // RecordPlanItemInput defines model for RecordPlanItemInput.
 type RecordPlanItemInput struct {
 	Branch           *string `json:"branch,omitempty"`
@@ -1786,6 +1930,7 @@ type RecordPlanItemInput struct {
 
 // RecordPlanRequest defines model for RecordPlanRequest.
 type RecordPlanRequest struct {
+	CostCapUsd        *float32               `json:"cost_cap_usd,omitempty"`
 	GoalId            string                 `json:"goal_id"`
 	InputRepoRef      *string                `json:"input_repo_ref,omitempty"`
 	InputRepoSha      *string                `json:"input_repo_sha,omitempty"`
@@ -1793,7 +1938,7 @@ type RecordPlanRequest struct {
 	Items             *[]RecordPlanItemInput `json:"items,omitempty"`
 	ProposedThemes    *[]PlanProposedTheme   `json:"proposed_themes,omitempty"`
 
-	// Status Closed lifecycle state for a durable development plan (BOOP-572).
+	// Status Closed lifecycle state for a durable development plan (BOOP-572; approved and halted added by BOOP-574,
 	Status *PlanStatus `json:"status,omitempty"`
 }
 
@@ -1838,56 +1983,72 @@ type RepoLearning struct {
 
 // ReportByModel defines model for ReportByModel.
 type ReportByModel struct {
-	Bucket  *Bucket `json:"bucket,omitempty"`
-	Buckets *[]struct {
-		BucketStart *time.Time `json:"bucket_start,omitempty"`
-		CostUsd     *float32   `json:"cost_usd,omitempty"`
-		Model       *string    `json:"model,omitempty"`
-		Runs        *int       `json:"runs,omitempty"`
-	} `json:"buckets,omitempty"`
-	From *time.Time `json:"from,omitempty"`
-	To   *time.Time `json:"to,omitempty"`
+	Bucket  Bucket `json:"bucket"`
+	Buckets []struct {
+		BucketStart time.Time `json:"bucket_start"`
+		CostUsd     float32   `json:"cost_usd"`
+		Model       string    `json:"model"`
+		Runs        int       `json:"runs"`
+	} `json:"buckets"`
+	Dimension ReportByModelDimension `json:"dimension"`
+	From      time.Time              `json:"from"`
+	To        time.Time              `json:"to"`
 }
+
+// ReportByModelDimension defines model for ReportByModel.Dimension.
+type ReportByModelDimension string
 
 // ReportByRepo defines model for ReportByRepo.
 type ReportByRepo struct {
-	Bucket  *Bucket `json:"bucket,omitempty"`
-	Buckets *[]struct {
-		BucketStart *time.Time `json:"bucket_start,omitempty"`
-		CostUsd     *float32   `json:"cost_usd,omitempty"`
-		Owner       *string    `json:"owner,omitempty"`
-		Repo        *string    `json:"repo,omitempty"`
-		Runs        *int       `json:"runs,omitempty"`
-	} `json:"buckets,omitempty"`
-	From *time.Time `json:"from,omitempty"`
-	To   *time.Time `json:"to,omitempty"`
+	Bucket  Bucket `json:"bucket"`
+	Buckets []struct {
+		BucketStart time.Time `json:"bucket_start"`
+		CostUsd     float32   `json:"cost_usd"`
+		Owner       string    `json:"owner"`
+		Repo        string    `json:"repo"`
+		Runs        int       `json:"runs"`
+	} `json:"buckets"`
+	Dimension ReportByRepoDimension `json:"dimension"`
+	From      time.Time             `json:"from"`
+	To        time.Time             `json:"to"`
 }
+
+// ReportByRepoDimension defines model for ReportByRepo.Dimension.
+type ReportByRepoDimension string
 
 // ReportBySkill defines model for ReportBySkill.
 type ReportBySkill struct {
-	Bucket  *Bucket `json:"bucket,omitempty"`
-	Buckets *[]struct {
-		BucketStart *time.Time `json:"bucket_start,omitempty"`
-		CostUsd     *float32   `json:"cost_usd,omitempty"`
-		Runs        *int       `json:"runs,omitempty"`
-		Skill       *string    `json:"skill,omitempty"`
-	} `json:"buckets,omitempty"`
-	From *time.Time `json:"from,omitempty"`
-	To   *time.Time `json:"to,omitempty"`
+	Bucket  Bucket `json:"bucket"`
+	Buckets []struct {
+		BucketStart time.Time `json:"bucket_start"`
+		CostUsd     float32   `json:"cost_usd"`
+		Runs        int       `json:"runs"`
+		Skill       string    `json:"skill"`
+	} `json:"buckets"`
+	Dimension ReportBySkillDimension `json:"dimension"`
+	From      time.Time              `json:"from"`
+	To        time.Time              `json:"to"`
 }
+
+// ReportBySkillDimension defines model for ReportBySkill.Dimension.
+type ReportBySkillDimension string
 
 // ReportByUser defines model for ReportByUser.
 type ReportByUser struct {
-	Bucket  *Bucket `json:"bucket,omitempty"`
-	Buckets *[]struct {
-		BucketStart *time.Time `json:"bucket_start,omitempty"`
-		Login       *string    `json:"login,omitempty"`
-		Runs        *int       `json:"runs,omitempty"`
-		UserId      *int       `json:"user_id,omitempty"`
-	} `json:"buckets,omitempty"`
-	From *time.Time `json:"from,omitempty"`
-	To   *time.Time `json:"to,omitempty"`
+	Bucket  Bucket `json:"bucket"`
+	Buckets []struct {
+		BucketStart time.Time `json:"bucket_start"`
+		Login       *string   `json:"login,omitempty"`
+		Runs        int       `json:"runs"`
+		UserId      int       `json:"user_id"`
+	} `json:"buckets"`
+	Dimension ReportByUserDimension `json:"dimension"`
+	From      time.Time             `json:"from"`
+	To        time.Time             `json:"to"`
 }
+
+// ReportByUserDimension defines model for ReportByUser.Dimension.
+type ReportByUserDimension string
 
 // RerunPreviewResponse defines model for RerunPreviewResponse.
 type RerunPreviewResponse struct {
@@ -3317,6 +3478,11 @@ type TenantThemeCreateRequest struct {
 	Title       string  `json:"title"`
 }
 
+// TenantThemeKnowledgeResponse defines model for TenantThemeKnowledgeResponse.
+type TenantThemeKnowledgeResponse struct {
+	Entries []KnowledgeEntry `json:"entries"`
+}
+
 // TenantThemeRenameRequest defines model for TenantThemeRenameRequest.
 type TenantThemeRenameRequest struct {
 	Title string `json:"title"`
@@ -3533,6 +3699,15 @@ type UpdateInitiativeRequest struct {
 	// ParentId Optional top-level parent initiative id; pass empty string to move to top level.
 	ParentId *string `json:"parent_id,omitempty"`
 	Title    *string `json:"title,omitempty"`
+}
+
+// VersionResponse The receiver's own build stamp (per-surface versioning). Only the receiver surface's stamp — never the runner's, the CLI's, or the web surfaces'.
+type VersionResponse struct {
+	// Commit The full commit SHA the receiver image was built from (unknown when unstamped).
+	Commit string `json:"commit"`
+
+	// Version The stamped version (a release tag without its leading v, a dev-<shortsha> build stamp, or dev).
+	Version string `json:"version"`
 }
 
 // WorkflowDispatchError defines model for WorkflowDispatchError.
@@ -3967,6 +4142,9 @@ type OnboardTenantRepoJSONRequestBody = OnboardTenantRepoRequest
 // PatchTierJSONRequestBody defines body for PatchTier for application/json ContentType.
 type PatchTierJSONRequestBody PatchTierJSONBody
 
+// RecordCodingResultJSONRequestBody defines body for RecordCodingResult for application/json ContentType.
+type RecordCodingResultJSONRequestBody = CodingResultRequest
+
 // DispatchRunWorkflowJSONRequestBody defines body for DispatchRunWorkflow for application/json ContentType.
 type DispatchRunWorkflowJSONRequestBody = WorkflowDispatchRequest
 
@@ -3976,8 +4154,17 @@ type AppendRunEventsJSONRequestBody = RunEventsRequest
 // RecordRunnerFindingsJSONRequestBody defines body for RecordRunnerFindings for application/json ContentType.
 type RecordRunnerFindingsJSONRequestBody RecordRunnerFindingsJSONBody
 
+// RecordForemanSliceResultJSONRequestBody defines body for RecordForemanSliceResult for application/json ContentType.
+type RecordForemanSliceResultJSONRequestBody = ForemanSliceResultRequest
+
+// RecordRunKnowledgeJSONRequestBody defines body for RecordRunKnowledge for application/json ContentType.
+type RecordRunKnowledgeJSONRequestBody = RecordKnowledgeEntryRequest
+
 // RecordRunManifestJSONRequestBody defines body for RecordRunManifest for application/json ContentType.
 type RecordRunManifestJSONRequestBody = RunManifestRecord
+
+// RecordMergeRecordJSONRequestBody defines body for RecordMergeRecord for application/json ContentType.
+type RecordMergeRecordJSONRequestBody = RecordMergeRequest
 
 // RecordRunModelCallJSONRequestBody defines body for RecordRunModelCall for application/json ContentType.
 type RecordRunModelCallJSONRequestBody = RunModelCallRecord

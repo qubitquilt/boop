@@ -1,0 +1,16 @@
+{
+  "pr_key": "konturio_disaster-ninja-fe_1230-d169e9da",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 10,
+  "prompt_tokens": 40769,
+  "completion_tokens": 866,
+  "total_tokens": 41635,
+  "cached_tokens": 0,
+  "cost_usd": 0.006423546,
+  "time_in_ms": 12402,
+  "rows": {
+    "lens": 1,
+    "decision": 2,
+    "stage": 3
+  }
+}

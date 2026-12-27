@@ -15,7 +15,7 @@ import {
   unanchoredBullet,
   writeNarrateMergeSignal,
 } from "./summary_format.ts";
-import type { Finding, State } from "../types.ts";
+import type { Finding, PacketResult, State } from "../types.ts";
 
 function finding(partial: Partial<Finding>): Finding {
   return {
@@ -582,6 +582,16 @@ test("deriveReviewCoverage: each recorded gap is partial, a missing run is faile
     deriveReviewCoverage({ ...clean, severityClaimDegraded: true } as State),
     "partial",
   );
+  // A lens salvaged by the step-cap forced final turn contributed
+  // partial findings; the run must not read as complete coverage.
+  assert.equal(
+    deriveReviewCoverage({
+      ...clean,
+      findings: [finding({ severity: "optional" })],
+      lensTelemetry: [{ lens: "x", partial: true }],
+    } as unknown as State),
+    "partial",
+  );
   assert.equal(
     deriveReviewCoverage({
       ...clean,
@@ -684,6 +694,205 @@ test("deriveReviewCoverage: each recorded gap is partial, a missing run is faile
       failedExperts: [{ name: "x", err: new Error("boom") }],
     } as unknown as State),
     "failed",
+  );
+});
+
+test("deriveReviewCoverage: packet coverage caps the signal (B + partial-read (i))", () => {
+  // Decision B+(i): packet/coverage input mirrors classifierDegraded.
+  // An unanswered unit (failed, malformed, or reason-bearing packet,
+  // judged by reading_coverage's packetProducedAnswer) with nothing
+  // reported is failed; with findings reported it is partial.
+  // Unread owned ranges alone cap an answered run at partial.
+  // failedExperts semantics are unchanged (see the dispatch-stage
+  // pin in packet_reader.test.ts).
+  const emptyAnswer = {
+    findings: [],
+    verdict: "clear",
+    rangesRead: [],
+    unverified: [],
+    nonIssues: [],
+  } as PacketResult["answer"];
+  const packet = (
+    index: number,
+    over: Partial<PacketResult> = {},
+  ): PacketResult => ({
+    index,
+    answer: emptyAnswer,
+    malformed: false,
+    failed: false,
+    reason: "",
+    telemetry: null,
+    ...over,
+  });
+  const unread = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      path: `src/f${i}.ts`,
+      start: 1,
+      end: 2,
+    }));
+  const signal = (state: State) => {
+    const coverage = deriveReviewCoverage(state);
+    const confidence = computeReviewConfidence({
+      coverage,
+      openBlocking: openBlockingCount(
+        state.findings || [],
+        [],
+        NO_EXCLUSIONS,
+      ),
+    });
+    return {
+      coverage,
+      confidence,
+      verdict: computeReviewVerdict({
+        findings: state.findings || [],
+        carried: [],
+        excludeIds: NO_EXCLUSIONS,
+        confidence,
+      }),
+    };
+  };
+
+  // (a) #1556 shape: the sole packet is malformed, nothing was
+  // reported, and 63 owned ranges went unread. The malformed packet
+  // is not in failedExperts, yet the audit did not run: failed.
+  const shape1556 = {
+    findings: [],
+    failedExperts: [],
+    packetResults: [
+      packet(0, { malformed: true, reason: "reply was not JSON" }),
+    ],
+    coverageReport: { unreadRanges: unread(63) },
+  } as unknown as State;
+  assert.deepEqual(signal(shape1556), {
+    coverage: "failed",
+    confidence: "low",
+    verdict: "changes-requested",
+  });
+
+  // (b) #1547 shape: one packet threw (it alone lands in
+  // failedExperts), three are malformed, but a non-blocking finding
+  // came back and ranges went unread: partial, never approved.
+  const shape1547 = {
+    findings: [finding({ severity: "optional" })],
+    failedExperts: [{ name: "packet:0", err: new Error("boom") }],
+    packetResults: [
+      packet(0, { failed: true, reason: "the model refused the call" }),
+      packet(1, { malformed: true, reason: "reply was not JSON" }),
+      packet(2, { malformed: true, reason: "reply was not JSON" }),
+      packet(3, { malformed: true, reason: "reply was not JSON" }),
+    ],
+    coverageReport: { unreadRanges: unread(4) },
+  } as unknown as State;
+  assert.deepEqual(signal(shape1547), {
+    coverage: "partial",
+    confidence: "medium",
+    verdict: "commented",
+  });
+
+  // (c) Partial-read (i): every packet answered, but owned ranges
+  // went unread and a finding came back — capped at partial, never
+  // approved. Unread alone never fails an answered run, even with
+  // nothing reported.
+  const answeredIncomplete = {
+    findings: [finding({ severity: "optional" })],
+    failedExperts: [],
+    packetResults: [packet(0), packet(1)],
+    coverageReport: { unreadRanges: unread(2) },
+  } as unknown as State;
+  assert.deepEqual(signal(answeredIncomplete), {
+    coverage: "partial",
+    confidence: "medium",
+    verdict: "commented",
+  });
+  assert.equal(
+    deriveReviewCoverage({
+      findings: [],
+      packetResults: [packet(0)],
+      coverageReport: { unreadRanges: unread(1) },
+    } as unknown as State),
+    "partial",
+  );
+
+  // Unanswered with findings reported is partial (B's else branch),
+  // and a non-issue does not rescue it (not reported work).
+  assert.equal(
+    deriveReviewCoverage({
+      findings: [finding({ severity: "follow-up" })],
+      packetResults: [packet(0, { reason: "the packet produced no answer" })],
+      coverageReport: { unreadRanges: [] },
+    } as unknown as State),
+    "partial",
+  );
+  assert.equal(
+    deriveReviewCoverage({
+      findings: [finding({ kind: "non-issue" })],
+      packetResults: [packet(0, { malformed: true, reason: "not JSON" })],
+      coverageReport: { unreadRanges: [] },
+    } as unknown as State),
+    "failed",
+  );
+
+  // A unit with no packet record is unanswered via the coverage
+  // report's units (the same predicate, applied per plan packet).
+  assert.equal(
+    deriveReviewCoverage({
+      findings: [],
+      coverageReport: { units: [{ answered: false }], unreadRanges: [] },
+    } as unknown as State),
+    "failed",
+  );
+  assert.equal(
+    deriveReviewCoverage({
+      findings: [finding({ severity: "optional" })],
+      coverageReport: { units: [{ answered: false }], unreadRanges: [] },
+    } as unknown as State),
+    "partial",
+  );
+
+  // narrateFailed still dominates every packet shape.
+  assert.equal(
+    deriveReviewCoverage({
+      ...answeredIncomplete,
+      narrateFailed: true,
+    } as unknown as State),
+    "failed",
+  );
+
+  // (d) Clean regression: all answered, nothing unread, no findings.
+  const cleanPackets = {
+    findings: [],
+    failedExperts: [],
+    packetResults: [packet(0), packet(1)],
+    coverageReport: { units: [{ answered: true }, { answered: true }], unreadRanges: [] },
+  } as unknown as State;
+  assert.deepEqual(signal(cleanPackets), {
+    coverage: "complete",
+    confidence: "high",
+    verdict: "approved",
+  });
+
+  // (e) Fallback regression: packet fields absent (fallback/no-plan
+  // runs), so the pre-packet derivation is unchanged.
+  assert.equal(
+    deriveReviewCoverage({ findings: [] } as unknown as State),
+    "complete",
+  );
+  assert.equal(
+    deriveReviewCoverage({
+      findings: [],
+      packetResults: undefined,
+      coverageReport: undefined,
+      classifierDegraded: true,
+    } as unknown as State),
+    "partial",
+  );
+  assert.equal(
+    deriveReviewCoverage({
+      findings: [],
+      packetResults: undefined,
+      coverageReport: undefined,
+    } as unknown as State),
+    "complete",
   );
 });
 

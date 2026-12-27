@@ -61,6 +61,7 @@ var ErrUnknownTheme = errors.New("store: unknown theme")
 // into the list without the tenant ever proposing it again.
 var ErrThemeNotProposed = errors.New("store: theme is not proposed")
 
+
 // Theme is one product area.
 type Theme struct {
 	// ID is the theme's id. It is the identity the work grouped
@@ -337,10 +338,18 @@ func (s *Store) updateTheme(ctx context.Context, tenantID, id, title, state, des
 //
 // The entry carries the theme's name at the moment, so a later rename
 // does not rewrite the record of what the work was grouped under.
+//
+// Only a confirmed theme holds entries (BOOP-575, #1085): a theme in
+// any other state is refused with ErrThemeNotConfirmed, so neither
+// the foreman nor the learning runner can accumulate under a theme
+// the tenant has not confirmed.
 func (s *Store) RecordThemeEntry(ctx context.Context, tenantID, themeID string) (ThemeEntry, error) {
 	theme, err := s.GetTheme(ctx, tenantID, themeID)
 	if err != nil {
 		return ThemeEntry{}, err
+	}
+	if theme.State != ThemeStateConfirmed {
+		return ThemeEntry{}, fmt.Errorf("%w: theme %s is %s", ErrThemeNotConfirmed, theme.ID, theme.State)
 	}
 	entry := ThemeEntry{
 		ID:           uuid.NewString(),

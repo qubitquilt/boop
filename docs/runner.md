@@ -69,7 +69,12 @@ boot, and the three bundle readers answer from it —
 contract may be assigned) and `bundleSkills` (what a packet
 dispatches). A bundle the resolved set does not include cannot be
 assigned to a contract, and a bundle the runner's catalog does not
-have cannot be dispatched.
+have cannot be dispatched. If the receiver cannot resolve or marshal
+that set, it logs a Warn (`packet set resolution failed; runner
+defaults apply`, or `packet set marshal failed; runner defaults
+apply`) and sends no `BOOP_PACKET_SET_JSON`; the runner then leaves
+the menu unbound, so the static catalog is the menu — a degradation,
+not a failed webhook or a failed run.
 
 The menu is the BUNDLE menu. The tenant's resolved skill set
 (`BOOP_SKILLS_JSON`) is the SKILL menu, and the fallback's dispatch
@@ -93,8 +98,11 @@ that ran, the question(s) each one answered, the changed ranges and
 deletions no unit read, and every concern no unit could settle. A review
 whose plan fell back says so in the same section, so the report never
 implies the plan covered the change. The report is computed once per
-run, rides the narrate prompt as a coverage gap, never blocks a post,
-and cannot fire twice. See [Published coverage
+run, rides the narrate prompt as a coverage gap, does not block a
+post, and cannot fire twice — but its facts are not inert:
+unanswered units and unread ranges cap confidence and verdict
+through the merge signal (see [The merge signal](#the-merge-signal-confidence-and-verdict)).
+See [Published coverage
 (BOOP-1379)](#published-coverage-boop-1379).
 
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
@@ -740,7 +748,9 @@ its closing token are recorded, never posted.
 - `lib/summary_format.ts` owns the signal. `deriveReviewCoverage(state)`
   reads what the run recorded (`narrateFailed`, `chunkCoverage`,
   `failedExperts`, `classifierDegraded` — the routing was guessed
-  rather than planned — and `selectionDegradedReason`) and
+  rather than planned — `selectionDegradedReason`,
+  `severityClaimDegraded`, and the packet/coverage facts
+  `packetResults` + `coverageReport`) and
   returns `complete`, `partial`, or `failed`. `signalBlockers(state)`
   returns the ids the pre-existing gate demoted and the carried
   blockers that are not the same concern as a demoted finding (same
@@ -756,7 +766,19 @@ its closing token are recorded, never posted.
   open. It is `medium` when coverage is partial. Otherwise it is `high`.
   A failed expert or chunk with substantive findings is partial. A
   failed expert with no substantive findings is failed, because the
-  audit did not run. A low confidence is never an approval (QUB-1), and
+  audit did not run. Packet coverage follows the same rule, judged
+  by `packetProducedAnswer` in `lib/reading_coverage.ts` (the one
+  definition of "answered"): an unanswered unit — failed, malformed,
+  reason-bearing, or missing — with no substantive findings is
+  `failed`, and with findings is `partial`. Malformed packets are
+  never promoted into `failedExperts`; they count only here. Owned
+  ranges no unit read (`coverageReport.unreadRanges`) cap an
+  otherwise answered run at `partial`, never `failed` on their own.
+  Precedence: `narrateFailed` first, then the no-findings failures
+  (failed expert, unanswered packet), then the existing chunk
+  failures, then the partial conditions. Absent packet fields
+  (fallback/no-plan runs) leave the derivation unchanged. A low
+  confidence is never an approval (QUB-1), and
   a medium one comments rather than approves.
 - A finding the pre-existing gate stamped (BOOP-471) does not hold the
   verdict. The gate already moved it to the labeled note and withheld
@@ -960,7 +982,9 @@ paths no read tool touched. Generated files are exempt, so a repo that
 re-admits one through an include rule is never nudged for it. When
 paths remain, the nudge is appended to the narrator's coverage-gap
 list once, asking the TL;DR to name the gap rather than imply full
-coverage. It never blocks a post, and it cannot fire twice in a run.
+coverage. The nudge itself neither blocks a post nor moves the
+verdict (the published report's unit/range facts below do the
+capping), and it cannot fire twice in a run.
 `lib/reading_coverage.ts` holds the pure tracker and renderer; the
 tool instrumentation lives in `lib/tools.ts`.
 
@@ -992,9 +1016,16 @@ that answered `incomplete`, or that raised an unverified concern, has
 read only what it declared: the gap is the point.
 
 The report rides the narrate prompt as a coverage gap, so the TL;DR
-leads with what the review could not cover. It never blocks a post, and
-it cannot fire twice: the report is computed once and kept on the
-state, and the summary stage's section is appended once.
+leads with what the review could not cover. It does not block a
+post, and it cannot fire twice: the report is computed once and
+kept on the state, and the summary stage's section is appended
+once. Its unanswered units and unread ranges do cap the merge
+signal, though: `deriveReviewCoverage` reads them (with
+`packetResults`, through `packetProducedAnswer`) at both the
+narrate-side write and the summary derivation, so a hole in the
+plan's answers is never a clean high-confidence approval. The
+report is built at narrate time, before the narrate-side write,
+so both derivations read the same facts.
 
 The **Review coverage** section is runner-owned: every line is a fact
 the run computed, never a narrator claim. `lib/summary_reconcile.ts`
@@ -1559,11 +1590,10 @@ apps/runner/
 └── Makefile                        # install / typecheck / build / test / docker
 ```
 
-The suite holds 158 `*.test.ts` files — 140 under `src/`, 18 under
+The suite holds 202 `*.test.ts` files — 176 under `src/`, 26 under
 `scripts/` (see [Tests](#tests)). One sibling test per module is
-the pattern, with two known gaps: `src/lib/prompt_parts.ts` and
-`src/lib/slots.ts` have no sibling test yet (their coverage is
-indirect only).
+the pattern for most modules; `prompt_parts.ts` and `slots.ts`
+now carry dedicated siblings too (#1121).
 
 QUB-136: every `.mjs` is now `.ts`. `tsc` compiles `src/` to
 `dist/`, which the runtime image executes via
@@ -2398,7 +2428,16 @@ Each call keeps the envelope the stages were built around:
    the session with no text at all, and the run then reports an empty
    answer instead of a review. The adapter's budget watchdog reads the
    session's spend before each request and forces the same final
-   no-tools turn once cost or tokens cross the cap.
+   no-tools turn once cost or tokens cross the cap. When that final
+   turn still ends empty (step cap or budget), the adapter forces one
+   more no-tools turn in the same session asking the model to
+   summarize the findings reached so far, within the call's timeout
+   budget, and marks the returned result `forcedFinalTurn`: the
+   answer is partial by construction, expert telemetry carries
+   `partial: true` for it, and review coverage derivation reports the
+   run as partial rather than complete. If that turn also ends empty,
+   the call throws the same named empty-answer error and the expert
+   still counts as failed.
 5. **Timeout.** `AbortSignal.timeout(timeoutMs)` bounds
    `session.wait`; on timeout the adapter calls `session.interrupt`,
    and the error keeps the `TimeoutError` name so the orchestrator's
@@ -2451,10 +2490,14 @@ line of defence, policies deny `plugin.use`, `mcp.use`, `skill.use`,
 
 - **Permanent 402** (`limit_source: openrouter_credits`) fails on the
   first attempt. The wrapped error keeps the body, and the degradation
-  consumers (walkthrough placeholder, narrator partial-failure
-  synthesis) re-detect it via `isPermanent402()` /
-  `rethrowIfPermanent402()`, which stamp `nonRetryable` so the stage
-  retry helper skips the remaining attempts (QUB-91).
+  consumers re-detect it via `isPermanent402()`: the walkthrough
+  rethrows it via `rethrowIfPermanent402()` (which stamps
+  `nonRetryable` so the stage retry helper skips the remaining
+  attempts, QUB-91), while the narrator converges on the same
+  partial-failure synthesis as any other narrator failure — the
+  call already failed on its first attempt, and the synthesized
+  review is local prose over findings the experts already produced,
+  labelled not-an-approval at confidence `low`.
 - **Transient 402** (`in_flight_budget_exhausted`) keeps the boop-214
   cascade resilience through the adapter's retry loop, bounded by
   `BOOP_OPENROUTER_RETRY_WINDOW_MS` (0 disables it).
@@ -2858,6 +2901,117 @@ runner executes the four stages declared in `workflows/planning.yaml`
    via `postDevelopmentPlan` and dispatches downstream `coding-foreman`
    through `POST /api/runs/{id}/dispatch` only when persistence
    succeeded and confirmed items exist.
+
+### The coding workflow (`workflows/coding.yaml`, BOOP-573)
+
+When invoked under the `coding` profile (`BOOP_PROFILE=coding`,
+`BOOP_RUNNER_PROFILE=coding`, or `BOOP_WORKFLOW_NAME=coding`), the
+runner executes the four stages declared in `workflows/coding.yaml`
+(`apps/runner/src/lib/coding.ts`), taking one plan item from
+`BOOP_CODING_PLAN_ITEM_JSON`. The trust envelope is recorded in
+[`2026-12-24-coding-trust-envelope.md`](./references/2026-12-24-coding-trust-envelope.md).
+
+1. `freeze-plan-item` — validates the plan item and the branch policy:
+   the declared branch must be a safe branch name and must not be the
+   repository default branch (`BOOP_DEFAULT_BRANCH`, defaulting to
+   `PR_BASE_REF` or `main`) or a protected branch
+   (`BOOP_PROTECTED_BRANCHES`). A refusal stops the run before the
+   writer spends anything.
+2. `write-change` — one tool-enabled model call (the fixer tool
+   surface) writes the change the item's scope and definition of done
+   describe; its recorded cost accumulates into the run's cost.
+3. `run-tests` — the hard gate: the repository's own test command
+   (`BOOP_CODING_TEST_COMMAND`, else detected: a Makefile `test`
+   target, else an npm `test` script, else `go test ./...`) runs on
+   the written tree. A failure — or no detectable test command —
+   ships nothing.
+4. `ship-pr` — commits the tree and pushes exactly
+   `HEAD:refs/heads/<declared branch>` (the `fixPushRefspec` guard),
+   opens the pull request against the default branch with the
+   narrowed coding token, and records the outcome (cost plus PR
+   coordinates) against the plan at
+   `POST /api/runs/{id}/coding-result` via `postCodingResult`. The
+   receiver stores the PR on the plan item, moves it to `in_review`,
+   and writes its `plan_item_has_pr` edge row; failed gates record
+   cost only.
+
+### The coding foreman workflow (`workflows/coding-foreman.yaml`, BOOP-574)
+
+When invoked under the `coding-foreman` profile (`BOOP_PROFILE=coding-foreman`,
+`BOOP_RUNNER_PROFILE=coding-foreman`, or `BOOP_WORKFLOW_NAME=coding-foreman`),
+the runner executes one stage slice of the definition in
+`workflows/coding-foreman.yaml` (`apps/runner/src/lib/foreman.ts`), taking its
+inputs from `BOOP_FOREMAN_SLICE_JSON`. The receiver-side durable foreman
+workflow owns the plan's sequencing and submits slices one at a time; each
+slice reports its outcome at `POST /api/runs/{id}/foreman-slice-result`. The
+trust envelope is recorded in
+[`2026-12-24-coding-foreman-trust-envelope.md`](./references/2026-12-24-coding-foreman-trust-envelope.md).
+
+1. `confirm-context` (mechanical) — the enough-context gate: the plan must
+   be tenant-approved (`approved` or `in_flight`) and every item must name a
+   confirmed theme, a branch, a scope, and a definition of done. Short of
+   that the slice reports `no_context` and dispatches nothing.
+2. `group-and-dispatch` (mechanical) — groups items by theme and dispatches
+   exactly one coding runner per item through
+   `POST /api/runs/{id}/dispatch` (`workflow_dispatch.ts`), carrying
+   `payload.plan_id`/`payload.plan_item_id`. The receiver's dispatch
+   executor stamps the item into the coder Job's environment; the foreman
+   never builds a coding Job.
+3. `assess-acceptance` (mechanical) — for each pull request, requires both
+   the review verdict (`met`) and every goal criterion at its tenant
+   threshold against that verdict's dimension scores. A dimension with no
+   verdict score fails closed.
+4. `merge-or-iterate` (mechanical) — merges at acceptance with a direct
+   REST merge call (merge-commit method, no admin bypass, only while the
+   PR head equals the reviewed head) under the foreman profile's narrowed
+   token, and records the attempt at `POST /api/runs/{id}/merge-record`. A
+   branch-protection refusal (HTTP 405) records the distinct
+   `merge_refused_by_branch_protection` outcome and halts the plan.
+   Otherwise it dispatches a fix coder carrying the review feedback in the
+   plan-item JSON (the coder prompt gains a feedback section, and its ship
+   stage reuses the item's already-open pull request). Coders that failed
+   before opening a PR retry the same way.
+
+### The learning workflow (`workflows/learning.yaml`, BOOP-575)
+
+When invoked under the `learning` profile (`BOOP_PROFILE=learning`,
+`BOOP_RUNNER_PROFILE=learning`, or `BOOP_WORKFLOW_NAME=learning`),
+the runner executes the definition in `workflows/learning.yaml`
+(`apps/runner/src/lib/learning.ts`), taking its inputs from
+`BOOP_LEARNING_CONTEXT_JSON` — the head commit, its linked pull
+requests and tickets, the tenant's themes, the linked goals with
+their criteria, and the linked runs' verdict scores, stamped by the
+receiver's dispatch executor from store rows. The stages are:
+
+1. `freeze-commit` (mechanical) — freezes the head commit and
+   refuses a head that is not on the base branch or carries no
+   commit SHA, before any other work.
+2. `gather-context` — dedupes the linked pull requests and tickets
+   and records which evidence the impact stage may cite.
+3. `assess-impact` — identifies the business and product impact of
+   the change attributed to pull-request or ticket evidence. A
+   direct push with neither records provenance only; an
+   unattributed claim is never recorded.
+4. `goal-progress` — measures progress against the linked goal's
+   criteria from the latest linked verdict's dimension scores, and
+   omits goal progress entirely when there is no goal, no criteria,
+   or no measurable verdict.
+5. `record-knowledge` (mechanical) — resolves the theme (the linked
+   ticket's adopted theme wins; otherwise confirmed themes are
+   token-matched, and only a confirmed theme holds entries),
+   validates the attribution floor (a run behind the entry, a
+   ticket or a commit behind it, a confidence in `[0, 1]`), and
+   posts each entry to `POST /api/runs/{id}/knowledge` via
+   `postKnowledgeEntry`. The default entry builder composes the
+   entry deterministically from the gathered context; an injected
+   builder may replace it, and every builder's output passes the
+   same validation first.
+
+The trigger is a push to the base branch (see
+[`docs/receiver.md`](./receiver.md) "Learning runs and knowledge
+entries"); the GitHub App's push-event subscription is an
+App-side setting outside this repository and is unconfirmed at the
+time of writing (see the trust envelope).
 
 ## Prompt construction (`buildBoopPrompt`)
 
@@ -4290,9 +4444,10 @@ install/typecheck/build tool.
 See [QUB-10](https://linear.app/qubit-quilt/issue/QUB-10/convert-runner-to-using-bun)
 for the Bun rationale.
 
-Tests are granular — 79 `*.test.ts` files (69 under `src/`, 10 under
-`scripts/`), one per module under `src/lib/` except `prompt_parts.ts`
-and `slots.ts`, which have no sibling test yet. Beyond the
+Tests are granular — 202 `*.test.ts` files (176 under `src/`, 26 under
+`scripts/`). One sibling test per module is the pattern for most
+modules under `src/lib/`; `prompt_parts.ts` and `slots.ts` now
+carry dedicated siblings too (#1121). Beyond the
 long-standing `config` / `log` /
 `security` / `git` / `tokenade_index` / `ste-lint*` / `index` suites, the
 notable ones:
@@ -4642,12 +4797,18 @@ excludes that path because the kubelet overlays it at runtime.
   fires, the abort-class error surfaces, `postStatus("failed", …
 exceeded X-min timeout")`, Job exits 1 (when the timeout hits a
   non-narrate call the stage retry machinery sees the same shape).
-- **Narrator SDK throws (4xx / 5xx, HTTP402 budget, network).**
+- **Narrator SDK throws (4xx / 5xx, HTTP402 budget — transient or
+  permanent/`openrouter_credits` — network).**
   `narrateSubStage` catches and synthesizes a partial-failure
   review from the experts' findings (`buildNarratorFailureReview`):
   the findings ship as inlines + summary rows, the summary names
-  the failure mode, confidence is `low`. The pre-fix behaviour
-  (empty review → summary gate rejects → nothing posted) is gone.
+  the failure mode (including the credit-exhaustion body on a
+  permanent 402) and says it is not an approval, confidence is
+  `low`, and `narrateFailed` keeps the merge signal off the
+  synthesized review. A permanent 402 fails the narrator call on
+  its first attempt only; the synthesis is local and makes no
+  further model call. The pre-fix behaviour (empty review →
+  summary gate rejects → nothing posted) is gone.
 - **Narrator returns no usable text.** `strictFinalResponse: true`
   makes the SDK throw on empty output, and a clean return that
   `parseReviewOutput` cannot extract a block from is rethrown as a
@@ -4719,7 +4880,9 @@ reader recovers, the number of lines lost and how many records were left
 unterminated. The stderr notes are asynchronous and best effort, so a
 stalled stderr cannot block the run. The first line of every review Job
 is `{"stage":"start","msg":"boop runner starting",…}`; if it is
-missing, the image is not the fixed build.
+missing, the image is not the fixed build. The line also carries the build
+stamp as `version` / `commit` (the image-baked `BOOP_VERSION` /
+`BOOP_COMMIT`; `dev` / `unknown` when unstamped).
 Common stages: `start`, `auth`, `clone`, `lfs`, `setup`,
 `runner-budget`, `agents_config`, `skills`, `state`, `resume`,
 `abort`, `retry`, `gate`, `walkthrough`, `pr-narrative`,

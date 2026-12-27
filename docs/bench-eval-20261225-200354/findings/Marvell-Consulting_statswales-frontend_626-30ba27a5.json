@@ -1,0 +1,47 @@
+{
+  "pr": {
+    "repo": "https://github.com/Marvell-Consulting/statswales-frontend",
+    "pr_number": 626,
+    "base": "c1707c79a5a947cf7c6912af3ad00848c42a28e0",
+    "head": "30ba27a5f20318f12fe74f26059d8b62d62874e9"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "src/consumer/services/consumer-api.ts",
+      "start_line": 227,
+      "end_line": 227,
+      "message": "[mixed-responsibilities] The `ConsumerApi` class in `src/consumer/services/consumer-api.ts` is responsible for both constructing API requests using `fetch` and managing the language parameter. The `downloadPublishedData` and `downloadPublishedPivotData` methods demonstrate this mixed responsibility: they construct URLSearchParams for query parameters while also passing language separately via the `lang` property in fetch options. This creates potential issues with separation of concerns because the request construction involves both URL query management and fetch options handling at the same layer. It's hard to test or modify language-specific behavior without touching the core fetch construction.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/publisher/services/publisher-api.ts",
+      "start_line": 931,
+      "end_line": 931,
+      "message": "[mixed-responsibilities] The `PublisherApi` class in `src/publisher/services/publisher-api.ts` similarly handles both API request construction and language parameter management. The `downloadDatasetPreview` method demonstrates this mixed responsibility by both constructing query parameters via `URLSearchParams` and sending language separately in the `lang` property of fetch options. This suggests the implementation is trying to maintain backward compatibility with existing systems, but this dual role complicates testing and maintenance.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/consumer/services/consumer-api.ts",
+      "start_line": 227,
+      "end_line": 227,
+      "message": "The language parameter is being passed both in the query string via `URLSearchParams` and as a direct property to `this.fetch()`. The `lang` parameter is now passed as a new direct property in the fetch call. The URLSearchParams only includes 'format'. This creates a duplicate handling of the language parameter. It gets sent twice. Once as a URL query parameter. Once via the Accept-Language header. The correct behavior should send it properly as either a query parameter or header. Not both.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/publisher/services/publisher-api.ts",
+      "start_line": 931,
+      "end_line": 931,
+      "message": "Same issue exists in the PublisherApi class. The language parameter that was previously included in URLSearchParams is removed. Now it is being passed as a direct fetch parameter. This leads to inconsistent implementation. The language header and query parameter handling logic in the base fetch method is likely duplicated or incorrectly handled. It potentially causes the language parameter to be sent incorrectly or not at all. Depending on server-side requirements. Both APIs should consistently handle language parameters in one way. Not duplicating functionality.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 533630,
+    "prompt_tokens": 1970971,
+    "completion_tokens": 9072,
+    "total_tokens": 1980043,
+    "cached_tokens": 0,
+    "cost_usd": 0.29820489000000006
+  }
+}

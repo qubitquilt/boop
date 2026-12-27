@@ -21,7 +21,9 @@
 #     plain text {error: ...} for the legacy http.Error
 #     paths; both are the Error model here.
 #   - Auth is the boop_session cookie (BOOP-24) on every
-#     route except the auth entry points themselves.
+#     route except the auth entry points themselves and
+#     GET /api/version, which reports only the receiver's own
+#     build stamp (like the out-of-spec GET /health probe).
 
 openapi: "3.1.0"
 info:
@@ -54,6 +56,8 @@ tags:
     description: "The /api/admin/* surface — platform-admin gated (BOOP-25): metrics + audit + billing + tenant management (BOOP-32)."
   - name: runner
     description: Per-job token gated runner endpoints.
+  - name: meta
+    description: Receiver surface identity — the running receiver's own build stamp. Answers with no session cookie, like the /health probe.
 paths:
   /api/runs/{id}/events:
     post:
@@ -338,6 +342,139 @@ paths:
         "404": { description: Plan not found. }
         "500": { description: Store error. }
         "503": { description: Data layer disabled. }
+  /api/runs/{id}/coding-result:
+    post:
+      tags: [runner]
+      operationId: recordCodingResult
+      summary: Record a coding run's outcome (cost and pull request) against its plan.
+      description: |
+        Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+        restricted to runs executing under the `coding` profile. Adds the
+        run's cost to the plan's accumulated coding cost and, when a pull
+        request was opened, records it on the plan item with a
+        plan_item_has_pr edge row (BOOP-573, #1083).
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CodingResultRequest" }
+      responses:
+        "200":
+          description: Updated durable development plan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { description: Invalid job token. }
+        "403": { description: Run profile is not coding. }
+        "404": { description: Plan or plan item not found. }
+        "413": { description: Request body exceeds 64 KiB. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
+  /api/runs/{id}/merge-record:
+    post:
+      tags: [runner]
+      operationId: recordMergeRecord
+      summary: Record one coding-foreman merge attempt against its plan.
+      description: |
+        Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+        restricted to runs executing under the `coding-foreman` profile.
+        Records the receiver half of BOOP-556 (BOOP-574, #1084): a merged
+        attempt marks the plan item done; a
+        `merge_refused_by_branch_protection` attempt halts the plan and
+        blocks the item (trust envelope decision 2).
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordMergeRequest" }
+      responses:
+        "200":
+          description: The recorded merge attempt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MergeRecord" }
+        "202": { description: Run not yet persisted. }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { description: Invalid job token. }
+        "403": { description: Run profile is not coding-foreman. }
+        "404": { description: Plan or plan item not found. }
+        "413": { description: Request body exceeds 64 KiB. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
+  /api/runs/{id}/knowledge:
+    post:
+      tags: [runner]
+      operationId: recordRunKnowledge
+      summary: Record one knowledge entry a learning run learned under a confirmed theme.
+      description: |
+        Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+        restricted to runs executing under the `learning` profile (BOOP-575,
+        #1085). The entry must carry its provenance: the run it came from
+        (this run), a ticket or a commit, and the pull request when present.
+        An impact claim needs pull-request or ticket evidence, goal progress
+        is recorded only against a goal carrying criteria, and only a
+        confirmed theme holds entries. Refusals are 404 (unknown
+        theme/ticket/goal), 409 (theme not confirmed), or 422 (invalid entry).
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordKnowledgeEntryRequest" }
+      responses:
+        "200":
+          description: The recorded knowledge entry.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeEntry" }
+        "202": { description: Run not yet persisted. }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { description: Invalid job token. }
+        "403": { description: Run profile is not learning. }
+        "404": { description: "Theme, ticket, or goal not found." }
+        "409": { description: Theme is not confirmed. }
+        "413": { description: Request body exceeds 64 KiB. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { description: Data layer disabled. }
+  /api/runs/{id}/foreman-slice-result:
+    post:
+      tags: [runner]
+      operationId: recordForemanSliceResult
+      summary: Report one coding-foreman stage slice's outcome to the durable foreman workflow.
+      description: |
+        Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+        restricted to runs executing under the `coding-foreman` profile
+        (BOOP-574, #1084). The report wakes the plan's foreman workflow with
+        the outcome (`dispatched`, `merged`, `iterating`, `no_context`,
+        `halted`, `blocked:<code>`, or `failed`); the workflow re-reads the
+        durable plan before acting.
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ForemanSliceResultRequest" }
+      responses:
+        "200": { description: Outcome recorded; the foreman workflow was signalled. }
+        "202": { description: Run not yet persisted; retry the report. }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { description: Invalid job token. }
+        "403": { description: Run profile is not coding-foreman. }
+        "404": { description: Plan not found. }
+        "413": { description: Request body exceeds 64 KiB. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
   /api/runs/{id}/dispatch:
     post:
       tags: [runner]
@@ -349,7 +486,11 @@ paths:
         the calling run's profile (`profiles.enabled_tools`). Idempotent on
         deterministic workflow identity: retrying the same dispatch request
         returns the same `workflow_id` and `run_id` with `202 Accepted`
-        without starting a duplicate workflow.
+        without starting a duplicate workflow. A coding dispatch naming a
+        plan (`payload.plan_id`) additionally fails closed unless the plan
+        exists (`plan_not_found`), is tenant-approved and not halted
+        (`plan_not_approved`, `plan_halted`), and is under its coding cost
+        cap (`cost_cap_exceeded`).
       security: [{ runnerToken: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -380,7 +521,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/WorkflowDispatchError" }
         "404":
-          description: Calling run not found.
+          description: Calling run not found, or a coding dispatch naming an unknown plan (`plan_not_found`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WorkflowDispatchError" }
@@ -605,6 +746,29 @@ paths:
               schema: { type: string }
         "503":
           description: Admin SSO not configured.
+          content:
+            text/plain:
+              schema: { type: string }
+  /api/version:
+    get:
+      tags: [meta]
+      operationId: getVersion
+      summary: |
+        The receiver's own build stamp: the version and full commit
+        SHA stamped at image build time. Unauthenticated by design —
+        like GET /health, it answers with no session cookie; the
+        consoles read it same-origin through the /api/* proxy
+        rewrites. It reports only the receiver surface's stamp,
+        never the runner's, the CLI's, or the web surfaces'.
+      security: []
+      responses:
+        "200":
+          description: The receiver's version and commit.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VersionResponse" }
+        "405":
+          description: Method not allowed (GET only).
           content:
             text/plain:
               schema: { type: string }
@@ -1344,6 +1508,27 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/themes/{themeId}/knowledge:
+    get:
+      tags: [tenant]
+      operationId: listTenantThemeKnowledge
+      summary: |
+        The knowledge entries recorded under one theme (BOOP-575; tenant
+        member), newest first, each with its provenance: the run and the
+        ticket or commit it came from.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: themeId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: The theme's knowledge entries, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantThemeKnowledgeResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/tickets:
     get:
       tags: [tenant]
@@ -1683,6 +1868,31 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/plans/{planId}/approve:
+    post:
+      tags: [tenant]
+      operationId: approveTenantPlan
+      summary: |
+        Approve a grouped development plan (BOOP-574; tenant admin). Records
+        the approving actor and time on the plan (`ready` -> `approved`) and
+        wakes the plan's foreman workflow. No coder dispatch happens before
+        this transition; a plan that is not awaiting approval is refused
+        with 409.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: planId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: The approved durable development plan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantGoalPlanResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Plan is not awaiting approval. }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/knowledge/learnings:
     get:
@@ -2069,6 +2279,13 @@ paths:
           content:
             application/json:
               schema:
+                discriminator:
+                  propertyName: dimension
+                  mapping:
+                    by-model: "#/components/schemas/ReportByModel"
+                    by-skill: "#/components/schemas/ReportBySkill"
+                    by-user: "#/components/schemas/ReportByUser"
+                    by-repo: "#/components/schemas/ReportByRepo"
                 oneOf:
                   - { $ref: "#/components/schemas/ReportByModel" }
                   - { $ref: "#/components/schemas/ReportBySkill" }
@@ -2479,6 +2696,13 @@ paths:
           content:
             application/json:
               schema:
+                discriminator:
+                  propertyName: dimension
+                  mapping:
+                    by-model: "#/components/schemas/ReportByModel"
+                    by-skill: "#/components/schemas/ReportBySkill"
+                    by-user: "#/components/schemas/ReportByUser"
+                    by-repo: "#/components/schemas/ReportByRepo"
                 oneOf:
                   - { $ref: "#/components/schemas/ReportByModel" }
                   - { $ref: "#/components/schemas/ReportBySkill" }
@@ -4513,7 +4737,9 @@ components:
         active_members: { type: integer }
     ReportByModel:
       type: object
+      required: [dimension, bucket, from, to, buckets]
       properties:
+        dimension: { type: string, enum: [by-model] }
         bucket: { $ref: "#/components/schemas/Bucket" }
         from: { type: string, format: date-time }
         to: { type: string, format: date-time }
@@ -4521,6 +4747,8 @@ components:
           type: array
           items:
             type: object
+            required: [bucket_start, model, runs, cost_usd]
+            additionalProperties: false
             properties:
               bucket_start: { type: string, format: date-time }
               model: { type: string }
@@ -4528,7 +4756,9 @@ components:
               cost_usd: { type: number }
     ReportBySkill:
       type: object
+      required: [dimension, bucket, from, to, buckets]
       properties:
+        dimension: { type: string, enum: [by-skill] }
         bucket: { $ref: "#/components/schemas/Bucket" }
         from: { type: string, format: date-time }
         to: { type: string, format: date-time }
@@ -4536,6 +4766,8 @@ components:
           type: array
           items:
             type: object
+            required: [bucket_start, skill, runs, cost_usd]
+            additionalProperties: false
             properties:
               bucket_start: { type: string, format: date-time }
               skill: { type: string }
@@ -4543,7 +4775,9 @@ components:
               cost_usd: { type: number }
     ReportByUser:
       type: object
+      required: [dimension, bucket, from, to, buckets]
       properties:
+        dimension: { type: string, enum: [by-user] }
         bucket: { $ref: "#/components/schemas/Bucket" }
         from: { type: string, format: date-time }
         to: { type: string, format: date-time }
@@ -4551,6 +4785,8 @@ components:
           type: array
           items:
             type: object
+            required: [bucket_start, user_id, runs]
+            additionalProperties: false
             properties:
               bucket_start: { type: string, format: date-time }
               user_id: { type: integer }
@@ -4558,7 +4794,9 @@ components:
               runs: { type: integer }
     ReportByRepo:
       type: object
+      required: [dimension, bucket, from, to, buckets]
       properties:
+        dimension: { type: string, enum: [by-repo] }
         bucket: { $ref: "#/components/schemas/Bucket" }
         from: { type: string, format: date-time }
         to: { type: string, format: date-time }
@@ -4566,6 +4804,8 @@ components:
           type: array
           items:
             type: object
+            required: [bucket_start, owner, repo, runs, cost_usd]
+            additionalProperties: false
             properties:
               bucket_start: { type: string, format: date-time }
               owner: { type: string }
@@ -5862,9 +6102,16 @@ components:
       description: The 409 body — the run has not finished, so there is no persisted log yet.
       properties:
         reason: { type: string, enum: [run_still_running] }
+    VersionResponse:
+      type: object
+      required: [version, commit]
+      description: The receiver's own build stamp (per-surface versioning). Only the receiver surface's stamp — never the runner's, the CLI's, or the web surfaces'.
+      properties:
+        version: { type: string, description: "The stamped version (a release tag without its leading v, a dev-<shortsha> build stamp, or dev)." }
+        commit: { type: string, description: "The full commit SHA the receiver image was built from (unknown when unstamped)." }
     AdminSystemHealthResponse:
       type: object
-      required: [now, performance, analysis_conditions, fleet, stuck_runs, generated_at]
+      required: [now, performance, analysis_conditions, fleet, stuck_runs, generated_at, version, commit]
       description: The /system page's data (BOOP-140). All sections computed live; nothing persisted.
       properties:
         now: { $ref: "#/components/schemas/SystemHealthNow" }
@@ -5878,6 +6125,8 @@ components:
           description: The stuck run rows themselves (reconciler's orphan grace).
           items: { $ref: "#/components/schemas/AdminRun" }
         generated_at: { type: string, format: date-time }
+        version: { type: string, description: "The receiver's build stamp version (see GET /api/version)." }
+        commit: { type: string, description: "The full commit SHA the receiver image was built from (see GET /api/version)." }
     SystemHealthNow:
       type: object
       required: [pending_runs, running_runs, runs_last_hour, stuck_runs]
@@ -5996,6 +6245,48 @@ components:
       required: [themes]
       properties:
         themes: { type: array, items: { $ref: "#/components/schemas/Theme" } }
+    KnowledgeEntry:
+      type: object
+      required: [id, tenant_id, theme_id, run_id, body, confidence, learned_at]
+      description: |
+        One thing the learning runner learned about a confirmed theme, with
+        provenance (BOOP-575, #1085): the run it came from, the ticket or
+        commit it came from (and the pull request when present), when it
+        was learned, and the runner's confidence. Impact and goal progress
+        are recorded only when measured with evidence; otherwise empty.
+      properties:
+        id: { type: string }
+        tenant_id: { type: string }
+        theme_id: { type: string }
+        run_id: { type: string }
+        ticket_id: { type: string }
+        commit_sha: { type: string }
+        pr_ref: { type: string }
+        body: { type: string }
+        impact: { type: string }
+        goal_id: { type: string }
+        goal_progress: { type: string }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        learned_at: { type: string, format: date-time }
+    RecordKnowledgeEntryRequest:
+      type: object
+      additionalProperties: false
+      required: [theme_id, body, confidence]
+      properties:
+        theme_id: { type: string, minLength: 1 }
+        ticket_id: { type: string }
+        commit_sha: { type: string }
+        pr_ref: { type: string }
+        body: { type: string, minLength: 1 }
+        impact: { type: string }
+        goal_id: { type: string }
+        goal_progress: { type: string }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+    TenantThemeKnowledgeResponse:
+      type: object
+      required: [entries]
+      properties:
+        entries: { type: array, items: { $ref: "#/components/schemas/KnowledgeEntry" } }
     TenantThemeCreateRequest:
       type: object
       additionalProperties: false
@@ -6376,8 +6667,8 @@ components:
           items: { $ref: "#/components/schemas/Goal" }
     PlanStatus:
       type: string
-      enum: [ready, in_flight, completed, superseded]
-      description: Closed lifecycle state for a durable development plan (BOOP-572).
+      enum: [ready, approved, in_flight, completed, superseded, halted]
+      description: Closed lifecycle state for a durable development plan (BOOP-572; approved and halted added by BOOP-574, #1084).
     PlanItemState:
       type: string
       enum: [planned, in_flight, in_review, done, blocked]
@@ -6481,6 +6772,10 @@ components:
         proposed_themes:
           type: array
           items: { $ref: "#/components/schemas/PlanProposedTheme" }
+        cost_cap_usd: { type: number, minimum: 0 }
+        coding_cost_usd: { type: number }
+        approved_at: { type: string, format: date-time }
+        approved_by: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     RecordPlanItemInput:
@@ -6514,6 +6809,82 @@ components:
         proposed_themes:
           type: array
           items: { $ref: "#/components/schemas/PlanProposedTheme" }
+        cost_cap_usd: { type: number, minimum: 0 }
+    CodingResultRequest:
+      type: object
+      additionalProperties: false
+      required: [plan_id, plan_item_id]
+      description: |
+        One coding run's outcome reported against its plan (BOOP-573,
+        #1083). The recorded cost is added to the plan's accumulated
+        coding cost; a positive pr_number also records the pull
+        request on the plan item and its plan_item_has_pr edge row.
+      properties:
+        plan_id: { type: string, minLength: 1 }
+        plan_item_id: { type: string, minLength: 1 }
+        owner: { type: string }
+        repo: { type: string }
+        pr_number: { type: integer, minimum: 0 }
+        pr_url: { type: string }
+        cost_usd: { type: number, minimum: 0 }
+    MergeRecord:
+      type: object
+      required: [id, tenant_id, plan_id, plan_item_id, owner, repo, pr_number, head_sha, outcome, created_at]
+      description: |
+        One durable coding-foreman merge attempt, the receiver half of
+        BOOP-556 (BOOP-574, #1084).
+      properties:
+        id: { type: string }
+        tenant_id: { type: string }
+        plan_id: { type: string }
+        plan_item_id: { type: string }
+        foreman_run_id: { type: string }
+        goal_id: { type: string }
+        owner: { type: string }
+        repo: { type: string }
+        pr_number: { type: integer }
+        pr_url: { type: string }
+        head_sha: { type: string }
+        merge_commit_sha: { type: string }
+        verdict_outcome: { type: string }
+        goal_thresholds_met: { type: boolean }
+        outcome:
+          type: string
+          enum: [merged, merge_refused_by_branch_protection]
+        created_at: { type: string, format: date-time }
+    RecordMergeRequest:
+      type: object
+      additionalProperties: false
+      required: [plan_id, plan_item_id, owner, repo, pr_number, head_sha, outcome]
+      description: |
+        One merge attempt reported by a coding-foreman run (BOOP-574,
+        #1084). `merged` requires `merge_commit_sha`.
+      properties:
+        plan_id: { type: string, minLength: 1 }
+        plan_item_id: { type: string, minLength: 1 }
+        goal_id: { type: string }
+        owner: { type: string, minLength: 1 }
+        repo: { type: string, minLength: 1 }
+        pr_number: { type: integer, minimum: 1 }
+        pr_url: { type: string }
+        head_sha: { type: string, minLength: 1 }
+        merge_commit_sha: { type: string }
+        verdict_outcome: { type: string }
+        goal_thresholds_met: { type: boolean }
+        outcome:
+          type: string
+          enum: [merged, merge_refused_by_branch_protection]
+    ForemanSliceResultRequest:
+      type: object
+      additionalProperties: false
+      required: [plan_id, slice, outcome]
+      description: |
+        One coding-foreman stage slice's reported outcome (BOOP-574,
+        #1084), consumed by the durable foreman workflow.
+      properties:
+        plan_id: { type: string, minLength: 1 }
+        slice: { type: string, minLength: 1 }
+        outcome: { type: string, minLength: 1 }
     TenantGoalPlanResponse:
       type: object
       description: |

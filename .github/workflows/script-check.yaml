@@ -10,6 +10,21 @@ on:
       # the job it edits — every other workflow here watches its own
       # file for the same reason.
       - '.github/workflows/script-check.yaml'
+      # BOOP-378: release.yaml is the consumer of the release scripts;
+      # a change to it should rerun their contract tests too.
+      - '.github/workflows/release.yaml'
+      # sync-image-digests.yaml carries the release gate test-sync-gate.sh
+      # extracts; a change to it should rerun that contract test too.
+      - '.github/workflows/sync-image-digests.yaml'
+      # The six build workflows each carry a hand-copied version-stamp
+      # step; test-release-stamp.sh pins the copies to each other, so a
+      # change to any build workflow should rerun it.
+      - '.github/workflows/build-receiver.yaml'
+      - '.github/workflows/build-runner.yaml'
+      - '.github/workflows/build-cli.yaml'
+      - '.github/workflows/build-web-admin.yaml'
+      - '.github/workflows/build-web-tenant.yaml'
+      - '.github/workflows/build-web-site.yaml'
   push:
     branches: [main]
     paths:
@@ -17,6 +32,14 @@ on:
       - 'apps/k8s/base/rustfs/bootstrap-bucket-job.yaml'
       - 'apps/k8s/base/rustfs/tests/**'
       - '.github/workflows/script-check.yaml'
+      - '.github/workflows/release.yaml'
+      - '.github/workflows/sync-image-digests.yaml'
+      - '.github/workflows/build-receiver.yaml'
+      - '.github/workflows/build-runner.yaml'
+      - '.github/workflows/build-cli.yaml'
+      - '.github/workflows/build-web-admin.yaml'
+      - '.github/workflows/build-web-tenant.yaml'
+      - '.github/workflows/build-web-site.yaml'
 permissions:
   contents: read
 
@@ -74,6 +97,12 @@ jobs:
         run: bash .github/scripts/test-aee-gate-check.sh
       - name: commit-digest-sync contract test
         run: bash .github/scripts/test-commit-digest-sync.sh
+      - name: release-notes contract test
+        run: bash .github/scripts/test-release-notes.sh
+      - name: sync gate contract test
+        run: bash .github/scripts/test-sync-gate.sh
+      - name: release stamp contract test
+        run: bash .github/scripts/test-release-stamp.sh
       - name: shellcheck
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
@@ -86,3 +115,6 @@ jobs:
           shellcheck .github/scripts/sonarqube-normalize-coverage.sh .github/scripts/test-sonarqube-normalize-coverage.sh
           shellcheck .github/scripts/aee-gate-check.sh .github/scripts/test-aee-gate-check.sh
           shellcheck .github/scripts/commit-digest-sync.sh .github/scripts/test-commit-digest-sync.sh
+          shellcheck .github/scripts/release-notes.sh .github/scripts/test-release-notes.sh
+          shellcheck .github/scripts/test-sync-gate.sh
+          shellcheck .github/scripts/test-release-stamp.sh

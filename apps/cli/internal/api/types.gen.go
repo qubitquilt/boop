@@ -90,6 +90,22 @@ const (
 	CLICallbackResponseRoleMember CLICallbackResponseRole = "member"
 )
 
+// Defines values for CriterionDimension.
+const (
+	ChangeClarity    CriterionDimension = "change-clarity"
+	CodeCorrectness  CriterionDimension = "code-correctness"
+	ContextReadiness CriterionDimension = "context-readiness"
+	FindingSeverity  CriterionDimension = "finding-severity"
+	ReviewCoverage   CriterionDimension = "review-coverage"
+	TicketCompletion CriterionDimension = "ticket-completion"
+)
+
+// Defines values for DimensionVerdictSource.
+const (
+	Deterministic DimensionVerdictSource = "deterministic"
+	Jev           DimensionVerdictSource = "jev"
+)
+
 // Defines values for FeedbackRequestCategory.
 const (
 	FeedbackRequestCategoryMissed   FeedbackRequestCategory = "missed"
@@ -99,10 +115,30 @@ const (
 	FeedbackRequestCategoryWrong    FeedbackRequestCategory = "wrong"
 )
 
+// Defines values for GoalState.
+const (
+	GoalStateAbandoned GoalState = "abandoned"
+	GoalStateActive    GoalState = "active"
+	GoalStateBlocked   GoalState = "blocked"
+	GoalStateDraft     GoalState = "draft"
+	GoalStateMet       GoalState = "met"
+)
+
+// Defines values for KickoffPlanResponseStatus.
+const (
+	KickoffPlanResponseStatusQueued KickoffPlanResponseStatus = "queued"
+)
+
 // Defines values for MemberRoleRequestRole.
 const (
 	MemberRoleRequestRoleAdmin  MemberRoleRequestRole = "admin"
 	MemberRoleRequestRoleMember MemberRoleRequestRole = "member"
+)
+
+// Defines values for MergeRecordOutcome.
+const (
+	MergeRecordOutcomeMergeRefusedByBranchProtection MergeRecordOutcome = "merge_refused_by_branch_protection"
+	MergeRecordOutcomeMerged                         MergeRecordOutcome = "merged"
 )
 
 // Defines values for OnboardTenantRepoResponseOnboardingState.
@@ -122,6 +158,25 @@ const (
 	PersonaTierMinTeam       PersonaTierMin = "team"
 )
 
+// Defines values for PlanItemState.
+const (
+	PlanItemStateBlocked  PlanItemState = "blocked"
+	PlanItemStateDone     PlanItemState = "done"
+	PlanItemStateInFlight PlanItemState = "in_flight"
+	PlanItemStateInReview PlanItemState = "in_review"
+	PlanItemStatePlanned  PlanItemState = "planned"
+)
+
+// Defines values for PlanStatus.
+const (
+	PlanStatusApproved   PlanStatus = "approved"
+	PlanStatusCompleted  PlanStatus = "completed"
+	PlanStatusHalted     PlanStatus = "halted"
+	PlanStatusInFlight   PlanStatus = "in_flight"
+	PlanStatusReady      PlanStatus = "ready"
+	PlanStatusSuperseded PlanStatus = "superseded"
+)
+
 // Defines values for ProviderKind.
 const (
 	ProviderKindCustom     ProviderKind = "custom"
@@ -139,6 +194,38 @@ const (
 const (
 	Classification ProviderSlot = "classification"
 	Review         ProviderSlot = "review"
+)
+
+// Defines values for RecordMergeRequestOutcome.
+const (
+	RecordMergeRequestOutcomeMergeRefusedByBranchProtection RecordMergeRequestOutcome = "merge_refused_by_branch_protection"
+	RecordMergeRequestOutcomeMerged                         RecordMergeRequestOutcome = "merged"
+)
+
+// Defines values for RecordVerdictRequestOutcome.
+const (
+	RecordVerdictRequestOutcomeMet    RecordVerdictRequestOutcome = "met"
+	RecordVerdictRequestOutcomeNotMet RecordVerdictRequestOutcome = "not_met"
+)
+
+// Defines values for ReportByModelDimension.
+const (
+	ReportByModelDimensionByModel ReportByModelDimension = "by-model"
+)
+
+// Defines values for ReportByRepoDimension.
+const (
+	ReportByRepoDimensionByRepo ReportByRepoDimension = "by-repo"
+)
+
+// Defines values for ReportBySkillDimension.
+const (
+	BySkill ReportBySkillDimension = "by-skill"
+)
+
+// Defines values for ReportByUserDimension.
+const (
+	ByUser ReportByUserDimension = "by-user"
 )
 
 // Defines values for ReviewFeedbackCategory.
@@ -197,6 +284,15 @@ const (
 	RunEventInputStatusUnknown  RunEventInputStatus = "unknown"
 )
 
+// Defines values for RunLifecycleWaypointState.
+const (
+	RunLifecycleWaypointStateCanceled  RunLifecycleWaypointState = "canceled"
+	RunLifecycleWaypointStateCompleted RunLifecycleWaypointState = "completed"
+	RunLifecycleWaypointStateCurrent   RunLifecycleWaypointState = "current"
+	RunLifecycleWaypointStateFailed    RunLifecycleWaypointState = "failed"
+	RunLifecycleWaypointStatePending   RunLifecycleWaypointState = "pending"
+)
+
 // Defines values for RunManifestKind.
 const (
 	RunManifestKindConfiguration RunManifestKind = "configuration"
@@ -236,6 +332,12 @@ const (
 	RunStatusSucceeded RunStatus = "succeeded"
 )
 
+// Defines values for RunVerdictOutcome.
+const (
+	RunVerdictOutcomeMet    RunVerdictOutcome = "met"
+	RunVerdictOutcomeNotMet RunVerdictOutcome = "not_met"
+)
+
 // Defines values for RunnerFindingKind.
 const (
 	RunnerFindingKindNonIssue RunnerFindingKind = "non-issue"
@@ -244,6 +346,12 @@ const (
 // Defines values for RunnerPriorFindingKind.
 const (
 	RunnerPriorFindingKindNonIssue RunnerPriorFindingKind = "non-issue"
+)
+
+// Defines values for RunnerProfileTokenPermissions.
+const (
+	Read  RunnerProfileTokenPermissions = "read"
+	Write RunnerProfileTokenPermissions = "write"
 )
 
 // Defines values for SecretKind.
@@ -406,6 +514,24 @@ const (
 	Proposed  ThemeState = "proposed"
 )
 
+// Defines values for TicketSource.
+const (
+	Authored    TicketSource = "authored"
+	GithubIssue TicketSource = "github_issue"
+	LinearIssue TicketSource = "linear_issue"
+)
+
+// Defines values for TicketState.
+const (
+	TicketStateClosed   TicketState = "closed"
+	TicketStateDone     TicketState = "done"
+	TicketStateInReview TicketState = "in_review"
+	TicketStateNew      TicketState = "new"
+	TicketStateNotRun   TicketState = "not_run"
+	TicketStatePlanned  TicketState = "planned"
+	TicketStateTriaged  TicketState = "triaged"
+)
+
 // Defines values for TierPacketQuotaTier.
 const (
 	TierPacketQuotaTierEnterprise TierPacketQuotaTier = "enterprise"
@@ -416,11 +542,17 @@ const (
 
 // Defines values for TrackedPRReviewStatus.
 const (
-	TrackedPRReviewStatusFailed   TrackedPRReviewStatus = "failed"
-	TrackedPRReviewStatusInFlight TrackedPRReviewStatus = "in_flight"
-	TrackedPRReviewStatusNone     TrackedPRReviewStatus = "none"
-	TrackedPRReviewStatusReviewed TrackedPRReviewStatus = "reviewed"
-	TrackedPRReviewStatusSkipped  TrackedPRReviewStatus = "skipped"
+	Failed   TrackedPRReviewStatus = "failed"
+	InFlight TrackedPRReviewStatus = "in_flight"
+	None     TrackedPRReviewStatus = "none"
+	Reviewed TrackedPRReviewStatus = "reviewed"
+	Skipped  TrackedPRReviewStatus = "skipped"
+)
+
+// Defines values for TriageOutcome.
+const (
+	TriageOutcomeNotRun  TriageOutcome = "not_run"
+	TriageOutcomeTriaged TriageOutcome = "triaged"
 )
 
 // Defines values for GetPlatformByTenantParamsSort.
@@ -722,9 +854,12 @@ type AdminRun struct {
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 
 	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
-	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
-	Error        *string    `json:"error,omitempty"`
-	FailureClass *string    `json:"failure_class,omitempty"`
+	EnqueuedAt *time.Time `json:"enqueued_at,omitempty"`
+	Error      *string    `json:"error,omitempty"`
+
+	// Facet Runner profile name (facet) that executed this run. Defaults to "review" when absent.
+	Facet        *string `json:"facet,omitempty"`
+	FailureClass *string `json:"failure_class,omitempty"`
 
 	// Id The run id — the K8s Job name.
 	Id              string     `json:"id"`
@@ -739,6 +874,14 @@ type AdminRun struct {
 	Repo         string  `json:"repo"`
 	ReviewNumber int     `json:"review_number"`
 
+	// StackVector Canonical JSON stack vector the review was computed against (#1367). Absent for non-stacked PRs.
+	StackVector *string `json:"stack_vector,omitempty"`
+
+	// Stale True when an ancestor PR in stack_vector moved after this review was computed (#1367).
+	Stale       *bool      `json:"stale,omitempty"`
+	StaleAt     *time.Time `json:"stale_at,omitempty"`
+	StaleReason *string    `json:"stale_reason,omitempty"`
+
 	// StartedAt Absent while the run is queued.
 	StartedAt      *time.Time `json:"started_at,omitempty"`
 	Status         RunStatus  `json:"status"`
@@ -747,6 +890,22 @@ type AdminRun struct {
 	// TenantId Absent on legacy pre-BOOP-10 rows.
 	TenantId  *string   `json:"tenant_id,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// AdminRunLifecycleResponse defines model for AdminRunLifecycleResponse.
+type AdminRunLifecycleResponse struct {
+	RunId     string                      `json:"run_id"`
+	Status    RunStatus                   `json:"status"`
+	Waypoints []AdminRunLifecycleWaypoint `json:"waypoints"`
+}
+
+// AdminRunLifecycleWaypoint defines model for AdminRunLifecycleWaypoint.
+type AdminRunLifecycleWaypoint struct {
+	At      *time.Time                `json:"at,omitempty"`
+	Key     string                    `json:"key"`
+	Label   string                    `json:"label"`
+	Payload *map[string]interface{}   `json:"payload,omitempty"`
+	State   RunLifecycleWaypointState `json:"state"`
 }
 
 // AdminRunLogsConflict The 409 body — the run has not finished, so there is no persisted log yet.
@@ -781,9 +940,12 @@ type AdminRunRow struct {
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 
 	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
-	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
-	Error        *string    `json:"error,omitempty"`
-	FailureClass *string    `json:"failure_class,omitempty"`
+	EnqueuedAt *time.Time `json:"enqueued_at,omitempty"`
+	Error      *string    `json:"error,omitempty"`
+
+	// Facet Runner profile name (facet) that executed this run. Defaults to "review" when absent.
+	Facet        *string `json:"facet,omitempty"`
+	FailureClass *string `json:"failure_class,omitempty"`
 
 	// Id The run id — the K8s Job name.
 	Id              string     `json:"id"`
@@ -797,6 +959,14 @@ type AdminRunRow struct {
 	Reason       *string `json:"reason,omitempty"`
 	Repo         string  `json:"repo"`
 	ReviewNumber int     `json:"review_number"`
+
+	// StackVector Canonical JSON stack vector the review was computed against (#1367). Absent for non-stacked PRs.
+	StackVector *string `json:"stack_vector,omitempty"`
+
+	// Stale True when an ancestor PR in stack_vector moved after this review was computed (#1367).
+	Stale       *bool      `json:"stale,omitempty"`
+	StaleAt     *time.Time `json:"stale_at,omitempty"`
+	StaleReason *string    `json:"stale_reason,omitempty"`
 
 	// StartedAt Absent while the run is queued.
 	StartedAt      *time.Time `json:"started_at,omitempty"`
@@ -839,9 +1009,12 @@ type AdminRunWithDiagnostics struct {
 	EndedAt    *time.Time   `json:"ended_at,omitempty"`
 
 	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
-	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
-	Error        *string    `json:"error,omitempty"`
-	FailureClass *string    `json:"failure_class,omitempty"`
+	EnqueuedAt *time.Time `json:"enqueued_at,omitempty"`
+	Error      *string    `json:"error,omitempty"`
+
+	// Facet Runner profile name (facet) that executed this run. Defaults to "review" when absent.
+	Facet        *string `json:"facet,omitempty"`
+	FailureClass *string `json:"failure_class,omitempty"`
 
 	// Id The run id — the K8s Job name.
 	Id              string     `json:"id"`
@@ -876,8 +1049,16 @@ type AdminRunWithDiagnostics struct {
 	Repo         string  `json:"repo"`
 	ReviewNumber int     `json:"review_number"`
 
+	// StackVector Canonical JSON stack vector the review was computed against (#1367). Absent for non-stacked PRs.
+	StackVector *string `json:"stack_vector,omitempty"`
+
 	// Stages Receiver-stamped stage rows, ordered by started_at. meta is an opaque JSON string.
 	Stages []RunStage `json:"stages"`
+
+	// Stale True when an ancestor PR in stack_vector moved after this review was computed (#1367).
+	Stale       *bool      `json:"stale,omitempty"`
+	StaleAt     *time.Time `json:"stale_at,omitempty"`
+	StaleReason *string    `json:"stale_reason,omitempty"`
 
 	// StartedAt Absent while the run is queued.
 	StartedAt *time.Time `json:"started_at,omitempty"`
@@ -931,14 +1112,20 @@ type AdminSecretRotationResponse struct {
 // AdminSystemHealthResponse The /system page's data (BOOP-140). All sections computed live; nothing persisted.
 type AdminSystemHealthResponse struct {
 	// AnalysisConditions Analysis conditions from run_stats over 30d (BOOP-134); zero-valued when nothing has reported.
-	AnalysisConditions SystemHealthAnalysis    `json:"analysis_conditions"`
-	Fleet              []SystemHealthFleetRow  `json:"fleet"`
-	GeneratedAt        time.Time               `json:"generated_at"`
-	Now                SystemHealthNow         `json:"now"`
-	Performance        SystemHealthPerformance `json:"performance"`
+	AnalysisConditions SystemHealthAnalysis `json:"analysis_conditions"`
+
+	// Commit The full commit SHA the receiver image was built from (see GET /api/version).
+	Commit      string                  `json:"commit"`
+	Fleet       []SystemHealthFleetRow  `json:"fleet"`
+	GeneratedAt time.Time               `json:"generated_at"`
+	Now         SystemHealthNow         `json:"now"`
+	Performance SystemHealthPerformance `json:"performance"`
 
 	// StuckRuns The stuck run rows themselves (reconciler's orphan grace).
 	StuckRuns []AdminRun `json:"stuck_runs"`
+
+	// Version The receiver's build stamp version (see GET /api/version).
+	Version string `json:"version"`
 }
 
 // AdminTelemetry The run's aggregate telemetry row (the telemetry store table), full admin slice.
@@ -1113,6 +1300,74 @@ type CLICallbackResponse struct {
 // CLICallbackResponseRole defines model for CLICallbackResponse.Role.
 type CLICallbackResponseRole string
 
+// CodingResultRequest One coding run's outcome reported against its plan (BOOP-573,
+// #1083). The recorded cost is added to the plan's accumulated
+// coding cost; a positive pr_number also records the pull
+// request on the plan item and its plan_item_has_pr edge row.
+type CodingResultRequest struct {
+	CostUsd    *float32 `json:"cost_usd,omitempty"`
+	Owner      *string  `json:"owner,omitempty"`
+	PlanId     string   `json:"plan_id"`
+	PlanItemId string   `json:"plan_item_id"`
+	PrNumber   *int     `json:"pr_number,omitempty"`
+	PrUrl      *string  `json:"pr_url,omitempty"`
+	Repo       *string  `json:"repo,omitempty"`
+}
+
+// CreateGoalRequest defines model for CreateGoalRequest.
+type CreateGoalRequest struct {
+	Criteria     *[]GoalCriterionInput `json:"criteria,omitempty"`
+	Deadline     *time.Time            `json:"deadline,omitempty"`
+	InitiativeId *string               `json:"initiative_id,omitempty"`
+
+	// State Closed tenant-controlled lifecycle state for a goal (BOOP-551). The
+	// console never sets met or abandoned on its own.
+	State *GoalState `json:"state,omitempty"`
+	Title string     `json:"title"`
+	Why   *string    `json:"why,omitempty"`
+}
+
+// CreateInitiativeRequest defines model for CreateInitiativeRequest.
+type CreateInitiativeRequest struct {
+	Description *string `json:"description,omitempty"`
+
+	// ParentId Optional top-level parent initiative id (one level of nesting max).
+	ParentId *string `json:"parent_id,omitempty"`
+	Title    string  `json:"title"`
+}
+
+// CreateTicketRequest defines model for CreateTicketRequest.
+type CreateTicketRequest struct {
+	Body    *string `json:"body,omitempty"`
+	GoalId  *string `json:"goal_id,omitempty"`
+	Owner   *string `json:"owner,omitempty"`
+	Repo    *string `json:"repo,omitempty"`
+	ThemeId *string `json:"theme_id,omitempty"`
+	Title   string  `json:"title"`
+}
+
+// CriterionDimension Closed platform-fixed criterion evaluation dimension (BOOP-552,
+// BOOP-551). Mirrors apps/runner/src/lib/decisions/criteria.ts and
+// docs/design/styleguide.md §7.4.
+type CriterionDimension string
+
+// CriterionThreshold Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+type CriterionThreshold = float32
+
+// DimensionVerdict defines model for DimensionVerdict.
+type DimensionVerdict struct {
+	Met    bool                    `json:"met"`
+	Reason *string                 `json:"reason,omitempty"`
+	Score  float32                 `json:"score"`
+	Source *DimensionVerdictSource `json:"source,omitempty"`
+
+	// Threshold Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+	Threshold *CriterionThreshold `json:"threshold,omitempty"`
+}
+
+// DimensionVerdictSource defines model for DimensionVerdict.Source.
+type DimensionVerdictSource string
+
 // FeatureFlag defines model for FeatureFlag.
 type FeatureFlag struct {
 	Enabled bool   `json:"enabled"`
@@ -1174,6 +1429,111 @@ type FixPromptSummary struct {
 	// RunId The run that produced the summary.
 	RunId   string  `json:"run_id"`
 	Verdict *string `json:"verdict,omitempty"`
+}
+
+// ForemanSliceResultRequest One coding-foreman stage slice's reported outcome (BOOP-574,
+// #1084), consumed by the durable foreman workflow.
+type ForemanSliceResultRequest struct {
+	Outcome string `json:"outcome"`
+	PlanId  string `json:"plan_id"`
+	Slice   string `json:"slice"`
+}
+
+// Goal A tenant-authored goal with optional initiative, why statement,
+// deadline, tenant-controlled state, and zero or more acceptance
+// criteria (BOOP-551).
+type Goal struct {
+	CreatedAt    time.Time       `json:"created_at"`
+	Criteria     []GoalCriterion `json:"criteria"`
+	Deadline     *time.Time      `json:"deadline,omitempty"`
+	Id           string          `json:"id"`
+	InitiativeId *string         `json:"initiative_id,omitempty"`
+
+	// State Closed tenant-controlled lifecycle state for a goal (BOOP-551). The
+	// console never sets met or abandoned on its own.
+	State     GoalState `json:"state"`
+	Title     string    `json:"title"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Why       string    `json:"why"`
+}
+
+// GoalCriterion One machine-checkable acceptance criterion attached to a goal
+// (BOOP-551). Each dimension appears at most once per goal.
+type GoalCriterion struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Dimension Closed platform-fixed criterion evaluation dimension (BOOP-552,
+	// BOOP-551). Mirrors apps/runner/src/lib/decisions/criteria.ts and
+	// docs/design/styleguide.md §7.4.
+	Dimension CriterionDimension `json:"dimension"`
+	Id        string             `json:"id"`
+	Position  int                `json:"position"`
+	Question  string             `json:"question"`
+
+	// Threshold Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+	Threshold CriterionThreshold `json:"threshold"`
+	UpdatedAt time.Time          `json:"updated_at"`
+}
+
+// GoalCriterionInput defines model for GoalCriterionInput.
+type GoalCriterionInput struct {
+	// Dimension Closed platform-fixed criterion evaluation dimension (BOOP-552,
+	// BOOP-551). Mirrors apps/runner/src/lib/decisions/criteria.ts and
+	// docs/design/styleguide.md §7.4.
+	Dimension CriterionDimension `json:"dimension"`
+	Question  string             `json:"question"`
+
+	// Threshold Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+	Threshold *CriterionThreshold `json:"threshold,omitempty"`
+}
+
+// GoalState Closed tenant-controlled lifecycle state for a goal (BOOP-551). The
+// console never sets met or abandoned on its own.
+type GoalState string
+
+// Initiative A tenant-owned initiative that groups goals (BOOP-551). Supports at
+// most one level of nesting via optional parent_id.
+type Initiative struct {
+	CreatedAt   time.Time `json:"created_at"`
+	Description string    `json:"description"`
+	Id          string    `json:"id"`
+
+	// ParentId Optional top-level parent initiative id.
+	ParentId  *string   `json:"parent_id,omitempty"`
+	Title     string    `json:"title"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// KickoffPlanResponse defines model for KickoffPlanResponse.
+type KickoffPlanResponse struct {
+	GoalId     string                    `json:"goal_id"`
+	RunId      string                    `json:"run_id"`
+	Status     KickoffPlanResponseStatus `json:"status"`
+	WorkflowId string                    `json:"workflow_id"`
+}
+
+// KickoffPlanResponseStatus defines model for KickoffPlanResponse.Status.
+type KickoffPlanResponseStatus string
+
+// KnowledgeEntry One thing the learning runner learned about a confirmed theme, with
+// provenance (BOOP-575, #1085): the run it came from, the ticket or
+// commit it came from (and the pull request when present), when it
+// was learned, and the runner's confidence. Impact and goal progress
+// are recorded only when measured with evidence; otherwise empty.
+type KnowledgeEntry struct {
+	Body         string    `json:"body"`
+	CommitSha    *string   `json:"commit_sha,omitempty"`
+	Confidence   float32   `json:"confidence"`
+	GoalId       *string   `json:"goal_id,omitempty"`
+	GoalProgress *string   `json:"goal_progress,omitempty"`
+	Id           string    `json:"id"`
+	Impact       *string   `json:"impact,omitempty"`
+	LearnedAt    time.Time `json:"learned_at"`
+	PrRef        *string   `json:"pr_ref,omitempty"`
+	RunId        string    `json:"run_id"`
+	TenantId     string    `json:"tenant_id"`
+	ThemeId      string    `json:"theme_id"`
+	TicketId     *string   `json:"ticket_id,omitempty"`
 }
 
 // KpiBlock defines model for KpiBlock.
@@ -1253,6 +1613,43 @@ type MemberRoleRequest struct {
 // MemberRoleRequestRole defines model for MemberRoleRequest.Role.
 type MemberRoleRequestRole string
 
+// MergeRecord One durable coding-foreman merge attempt, the receiver half of
+// BOOP-556 (BOOP-574, #1084).
+type MergeRecord struct {
+	CreatedAt         time.Time          `json:"created_at"`
+	ForemanRunId      *string            `json:"foreman_run_id,omitempty"`
+	GoalId            *string            `json:"goal_id,omitempty"`
+	GoalThresholdsMet *bool              `json:"goal_thresholds_met,omitempty"`
+	HeadSha           string             `json:"head_sha"`
+	Id                string             `json:"id"`
+	MergeCommitSha    *string            `json:"merge_commit_sha,omitempty"`
+	Outcome           MergeRecordOutcome `json:"outcome"`
+	Owner             string             `json:"owner"`
+	PlanId            string             `json:"plan_id"`
+	PlanItemId        string             `json:"plan_item_id"`
+	PrNumber          int                `json:"pr_number"`
+	PrUrl             *string            `json:"pr_url,omitempty"`
+	Repo              string             `json:"repo"`
+	TenantId          string             `json:"tenant_id"`
+	VerdictOutcome    *string            `json:"verdict_outcome,omitempty"`
+}
+
+// MergeRecordOutcome defines model for MergeRecord.Outcome.
+type MergeRecordOutcome string
+
+// MinedRule defines model for MinedRule.
+type MinedRule struct {
+	Approved   bool       `json:"approved"`
+	ApprovedAt *time.Time `json:"approved_at,omitempty"`
+	ApprovedBy string     `json:"approved_by"`
+	Confidence float64    `json:"confidence"`
+	CreatedAt  time.Time  `json:"created_at"`
+	Id         int64      `json:"id"`
+	RuleBody   string     `json:"rule_body"`
+	SourcePrs  []int      `json:"source_prs"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+}
+
 // ModelTestRequest defines model for ModelTestRequest.
 type ModelTestRequest struct {
 	// Model The OpenRouter model id (for example anthropic/claude-3.5-sonnet).
@@ -1274,6 +1671,9 @@ type OnDemandReviewResponse struct {
 
 	// Status queued (first review accepted), rerun (BOOP-126: a completed SHA deliberately re-reviewed as a lineage re-run), duplicate (409 body: the SHA already has a run), or the reset reason on 429.
 	Status *string `json:"status,omitempty"`
+
+	// WorkflowId Durable orchestrator workflow id when BOOP_ORCHESTRATOR_DBOS is enabled (BOOP-526). Omitted when the orchestrator is off.
+	WorkflowId *string `json:"workflow_id,omitempty"`
 }
 
 // OnboardTenantRepoRequest defines model for OnboardTenantRepoRequest.
@@ -1349,11 +1749,79 @@ type Persona struct {
 // PersonaTierMin defines model for Persona.TierMin.
 type PersonaTierMin string
 
+// Plan A durable development plan stored against a run and linked to a goal,
+// carrying confirmed theme groups, ordered items, frozen input
+// coordinates, and any unconfirmed theme proposals (BOOP-572).
+type Plan struct {
+	ApprovedAt        *time.Time          `json:"approved_at,omitempty"`
+	ApprovedBy        *string             `json:"approved_by,omitempty"`
+	CodingCostUsd     *float32            `json:"coding_cost_usd,omitempty"`
+	CostCapUsd        *float32            `json:"cost_cap_usd,omitempty"`
+	CreatedAt         time.Time           `json:"created_at"`
+	GoalId            string              `json:"goal_id"`
+	Id                string              `json:"id"`
+	InputRepoRef      string              `json:"input_repo_ref"`
+	InputRepoSha      string              `json:"input_repo_sha"`
+	InputTicketDigest string              `json:"input_ticket_digest"`
+	Items             []PlanItem          `json:"items"`
+	ProposedThemes    []PlanProposedTheme `json:"proposed_themes"`
+	RunId             string              `json:"run_id"`
+
+	// Status Closed lifecycle state for a durable development plan (BOOP-572; approved and halted added by BOOP-574,
+	Status      PlanStatus       `json:"status"`
+	ThemeGroups []PlanThemeGroup `json:"theme_groups"`
+	UpdatedAt   time.Time        `json:"updated_at"`
+}
+
+// PlanItem One unit of work inside a durable development plan: its confirmed theme,
+// ticket, branch, pull request link, scope, definition of done, and state
+// (BOOP-572).
+type PlanItem struct {
+	Branch           string    `json:"branch"`
+	CreatedAt        time.Time `json:"created_at"`
+	DefinitionOfDone string    `json:"definition_of_done"`
+	Id               string    `json:"id"`
+	PlanId           string    `json:"plan_id"`
+	Position         int       `json:"position"`
+	PrNumber         int       `json:"pr_number"`
+	PrUrl            string    `json:"pr_url"`
+	Scope            string    `json:"scope"`
+
+	// State Closed lifecycle state for one plan item (BOOP-572).
+	State     PlanItemState `json:"state"`
+	ThemeId   string        `json:"theme_id"`
+	TicketId  string        `json:"ticket_id"`
+	Title     string        `json:"title"`
+	UpdatedAt time.Time     `json:"updated_at"`
+}
+
+// PlanItemState Closed lifecycle state for one plan item (BOOP-572).
+type PlanItemState string
+
 // PlanLimits defines model for PlanLimits.
 type PlanLimits struct {
 	MonthlyReviewLimit int    `json:"monthly_review_limit"`
 	PriorityClass      string `json:"priority_class"`
 	StorageQuotaGb     int    `json:"storage_quota_gb"`
+}
+
+// PlanProposedTheme A theme proposal surfaced by the planner that requires tenant
+// confirmation before it can group plan items (BOOP-572).
+type PlanProposedTheme struct {
+	Description *string `json:"description,omitempty"`
+	ThemeId     *string `json:"theme_id,omitempty"`
+	Title       string  `json:"title"`
+}
+
+// PlanStatus Closed lifecycle state for a durable development plan (BOOP-572; approved and halted added by BOOP-574,
+type PlanStatus string
+
+// PlanThemeGroup Plan items grouped under one confirmed tenant theme (BOOP-572).
+type PlanThemeGroup struct {
+	Description string     `json:"description"`
+	Items       []PlanItem `json:"items"`
+	ThemeId     string     `json:"theme_id"`
+	Title       string     `json:"title"`
 }
 
 // PlatformAdmin defines model for PlatformAdmin.
@@ -1386,6 +1854,11 @@ type PlatformAuditResponse struct {
 	NextCursor *string              `json:"next_cursor,omitempty"`
 }
 
+// ProfilesResponse defines model for ProfilesResponse.
+type ProfilesResponse struct {
+	Profiles []RunnerProfile `json:"profiles"`
+}
+
 // ProviderKind defines model for ProviderKind.
 type ProviderKind string
 
@@ -1395,58 +1868,187 @@ type ProviderProtocol string
 // ProviderSlot defines model for ProviderSlot.
 type ProviderSlot string
 
+// PutRepoLearningRequest defines model for PutRepoLearningRequest.
+type PutRepoLearningRequest struct {
+	Body             string `json:"body"`
+	ExpectedRevision *int64 `json:"expected_revision,omitempty"`
+}
+
+// PutTenantRoutingRequest defines model for PutTenantRoutingRequest.
+type PutTenantRoutingRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
+// RecordKnowledgeEntryRequest defines model for RecordKnowledgeEntryRequest.
+type RecordKnowledgeEntryRequest struct {
+	Body         string  `json:"body"`
+	CommitSha    *string `json:"commit_sha,omitempty"`
+	Confidence   float32 `json:"confidence"`
+	GoalId       *string `json:"goal_id,omitempty"`
+	GoalProgress *string `json:"goal_progress,omitempty"`
+	Impact       *string `json:"impact,omitempty"`
+	PrRef        *string `json:"pr_ref,omitempty"`
+	ThemeId      string  `json:"theme_id"`
+	TicketId     *string `json:"ticket_id,omitempty"`
+}
+
+// RecordMergeRequest One merge attempt reported by a coding-foreman run (BOOP-574,
+// #1084). `merged` requires `merge_commit_sha`.
+type RecordMergeRequest struct {
+	GoalId            *string                   `json:"goal_id,omitempty"`
+	GoalThresholdsMet *bool                     `json:"goal_thresholds_met,omitempty"`
+	HeadSha           string                    `json:"head_sha"`
+	MergeCommitSha    *string                   `json:"merge_commit_sha,omitempty"`
+	Outcome           RecordMergeRequestOutcome `json:"outcome"`
+	Owner             string                    `json:"owner"`
+	PlanId            string                    `json:"plan_id"`
+	PlanItemId        string                    `json:"plan_item_id"`
+	PrNumber          int                       `json:"pr_number"`
+	PrUrl             *string                   `json:"pr_url,omitempty"`
+	Repo              string                    `json:"repo"`
+	VerdictOutcome    *string                   `json:"verdict_outcome,omitempty"`
+}
+
+// RecordMergeRequestOutcome defines model for RecordMergeRequest.Outcome.
+type RecordMergeRequestOutcome string
+
+// RecordPlanItemInput defines model for RecordPlanItemInput.
+type RecordPlanItemInput struct {
+	Branch           *string `json:"branch,omitempty"`
+	DefinitionOfDone string  `json:"definition_of_done"`
+	Id               *string `json:"id,omitempty"`
+	PrNumber         *int    `json:"pr_number,omitempty"`
+	PrUrl            *string `json:"pr_url,omitempty"`
+	Scope            string  `json:"scope"`
+
+	// State Closed lifecycle state for one plan item (BOOP-572).
+	State    *PlanItemState `json:"state,omitempty"`
+	ThemeId  string         `json:"theme_id"`
+	TicketId string         `json:"ticket_id"`
+	Title    string         `json:"title"`
+}
+
+// RecordPlanRequest defines model for RecordPlanRequest.
+type RecordPlanRequest struct {
+	CostCapUsd        *float32               `json:"cost_cap_usd,omitempty"`
+	GoalId            string                 `json:"goal_id"`
+	InputRepoRef      *string                `json:"input_repo_ref,omitempty"`
+	InputRepoSha      *string                `json:"input_repo_sha,omitempty"`
+	InputTicketDigest *string                `json:"input_ticket_digest,omitempty"`
+	Items             *[]RecordPlanItemInput `json:"items,omitempty"`
+	ProposedThemes    *[]PlanProposedTheme   `json:"proposed_themes,omitempty"`
+
+	// Status Closed lifecycle state for a durable development plan (BOOP-572; approved and halted added by BOOP-574,
+	Status *PlanStatus `json:"status,omitempty"`
+}
+
+// RecordTriageVerdictRequest Payload POSTed by the triage runner to record a durable triage verdict (BOOP-571).
+type RecordTriageVerdictRequest struct {
+	Evidence     *[]string `json:"evidence,omitempty"`
+	IsActionable bool      `json:"is_actionable"`
+	IsBug        bool      `json:"is_bug"`
+	NextProfile  *string   `json:"next_profile,omitempty"`
+
+	// Outcome Machine-readable triage verdict outcome matching the ticket's state vocabulary (BOOP-571).
+	Outcome      TriageOutcome `json:"outcome"`
+	Reason       string        `json:"reason"`
+	Reproducible bool          `json:"reproducible"`
+	TicketId     string        `json:"ticket_id"`
+}
+
+// RecordVerdictRequest defines model for RecordVerdictRequest.
+type RecordVerdictRequest struct {
+	Attempt           int                         `json:"attempt"`
+	CodeCorrectness   DimensionVerdict            `json:"code_correctness"`
+	LinkedIssueDigest *string                     `json:"linked_issue_digest,omitempty"`
+	LinkedIssueRef    *string                     `json:"linked_issue_ref,omitempty"`
+	Missing           *[]string                   `json:"missing,omitempty"`
+	Outcome           RecordVerdictRequestOutcome `json:"outcome"`
+	TicketCompletion  DimensionVerdict            `json:"ticket_completion"`
+}
+
+// RecordVerdictRequestOutcome defines model for RecordVerdictRequest.Outcome.
+type RecordVerdictRequestOutcome string
+
+// RepoLearning defines model for RepoLearning.
+type RepoLearning struct {
+	Body         string    `json:"body"`
+	CreatedAt    time.Time `json:"created_at"`
+	Owner        string    `json:"owner"`
+	Repo         string    `json:"repo"`
+	Revision     int64     `json:"revision"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	UpdatedRunId string    `json:"updated_run_id"`
+}
+
 // ReportByModel defines model for ReportByModel.
 type ReportByModel struct {
-	Bucket  *Bucket `json:"bucket,omitempty"`
-	Buckets *[]struct {
-		BucketStart *time.Time `json:"bucket_start,omitempty"`
-		CostUsd     *float32   `json:"cost_usd,omitempty"`
-		Model       *string    `json:"model,omitempty"`
-		Runs        *int       `json:"runs,omitempty"`
-	} `json:"buckets,omitempty"`
-	From *time.Time `json:"from,omitempty"`
-	To   *time.Time `json:"to,omitempty"`
+	Bucket  Bucket `json:"bucket"`
+	Buckets []struct {
+		BucketStart time.Time `json:"bucket_start"`
+		CostUsd     float32   `json:"cost_usd"`
+		Model       string    `json:"model"`
+		Runs        int       `json:"runs"`
+	} `json:"buckets"`
+	Dimension ReportByModelDimension `json:"dimension"`
+	From      time.Time              `json:"from"`
+	To        time.Time              `json:"to"`
 }
+
+// ReportByModelDimension defines model for ReportByModel.Dimension.
+type ReportByModelDimension string
 
 // ReportByRepo defines model for ReportByRepo.
 type ReportByRepo struct {
-	Bucket  *Bucket `json:"bucket,omitempty"`
-	Buckets *[]struct {
-		BucketStart *time.Time `json:"bucket_start,omitempty"`
-		CostUsd     *float32   `json:"cost_usd,omitempty"`
-		Owner       *string    `json:"owner,omitempty"`
-		Repo        *string    `json:"repo,omitempty"`
-		Runs        *int       `json:"runs,omitempty"`
-	} `json:"buckets,omitempty"`
-	From *time.Time `json:"from,omitempty"`
-	To   *time.Time `json:"to,omitempty"`
+	Bucket  Bucket `json:"bucket"`
+	Buckets []struct {
+		BucketStart time.Time `json:"bucket_start"`
+		CostUsd     float32   `json:"cost_usd"`
+		Owner       string    `json:"owner"`
+		Repo        string    `json:"repo"`
+		Runs        int       `json:"runs"`
+	} `json:"buckets"`
+	Dimension ReportByRepoDimension `json:"dimension"`
+	From      time.Time             `json:"from"`
+	To        time.Time             `json:"to"`
 }
+
+// ReportByRepoDimension defines model for ReportByRepo.Dimension.
+type ReportByRepoDimension string
 
 // ReportBySkill defines model for ReportBySkill.
 type ReportBySkill struct {
-	Bucket  *Bucket `json:"bucket,omitempty"`
-	Buckets *[]struct {
-		BucketStart *time.Time `json:"bucket_start,omitempty"`
-		CostUsd     *float32   `json:"cost_usd,omitempty"`
-		Runs        *int       `json:"runs,omitempty"`
-		Skill       *string    `json:"skill,omitempty"`
-	} `json:"buckets,omitempty"`
-	From *time.Time `json:"from,omitempty"`
-	To   *time.Time `json:"to,omitempty"`
+	Bucket  Bucket `json:"bucket"`
+	Buckets []struct {
+		BucketStart time.Time `json:"bucket_start"`
+		CostUsd     float32   `json:"cost_usd"`
+		Runs        int       `json:"runs"`
+		Skill       string    `json:"skill"`
+	} `json:"buckets"`
+	Dimension ReportBySkillDimension `json:"dimension"`
+	From      time.Time              `json:"from"`
+	To        time.Time              `json:"to"`
 }
+
+// ReportBySkillDimension defines model for ReportBySkill.Dimension.
+type ReportBySkillDimension string
 
 // ReportByUser defines model for ReportByUser.
 type ReportByUser struct {
-	Bucket  *Bucket `json:"bucket,omitempty"`
-	Buckets *[]struct {
-		BucketStart *time.Time `json:"bucket_start,omitempty"`
-		Login       *string    `json:"login,omitempty"`
-		Runs        *int       `json:"runs,omitempty"`
-		UserId      *int       `json:"user_id,omitempty"`
-	} `json:"buckets,omitempty"`
-	From *time.Time `json:"from,omitempty"`
-	To   *time.Time `json:"to,omitempty"`
+	Bucket  Bucket `json:"bucket"`
+	Buckets []struct {
+		BucketStart time.Time `json:"bucket_start"`
+		Login       *string   `json:"login,omitempty"`
+		Runs        int       `json:"runs"`
+		UserId      int       `json:"user_id"`
+	} `json:"buckets"`
+	Dimension ReportByUserDimension `json:"dimension"`
+	From      time.Time             `json:"from"`
+	To        time.Time             `json:"to"`
 }
+
+// ReportByUserDimension defines model for ReportByUser.Dimension.
+type ReportByUserDimension string
 
 // RerunPreviewResponse defines model for RerunPreviewResponse.
 type RerunPreviewResponse struct {
@@ -1537,6 +2139,28 @@ type ReviewFeedback struct {
 
 // ReviewFeedbackCategory defines model for ReviewFeedback.Category.
 type ReviewFeedbackCategory string
+
+// RiskArea defines model for RiskArea.
+type RiskArea struct {
+	BugKind       string    `json:"bug_kind"`
+	CreatedAt     time.Time `json:"created_at"`
+	FixingPr      string    `json:"fixing_pr"`
+	LineEnd       int64     `json:"line_end"`
+	LineStart     int64     `json:"line_start"`
+	Owner         string    `json:"owner"`
+	Path          string    `json:"path"`
+	Repo          string    `json:"repo"`
+	SeverityAtFix string    `json:"severity_at_fix"`
+}
+
+// RoutingBounds Platform-enforced tenant override policy for routing_rules (BOOP-563). A tenant may disable a platform-enabled routing row (and re-enable it on the same platform profile). A tenant may not repoint a routing row at a different profile, override platform-owned app-management events with no profile (`installation`, `installation_repositories`), enable a platform-disabled row (such as `issues`), add unknown event rows, or add workflow stages. Violations fail closed in the receiver store with store.ErrRoutingBoundViolation.
+type RoutingBounds struct {
+	TenantMayAddStages           bool `json:"tenant_may_add_stages"`
+	TenantMayAddUnknownEventRows bool `json:"tenant_may_add_unknown_event_rows"`
+	TenantMayDisableEnabledRows  bool `json:"tenant_may_disable_enabled_rows"`
+	TenantMayEnableDisabledRows  bool `json:"tenant_may_enable_disabled_rows"`
+	TenantMayRepointProfile      bool `json:"tenant_may_repoint_profile"`
+}
 
 // RunAttempt One immutable review attempt (#1005). #1006 adds the source attempt
 // whose frozen inputs it re-used and the live provider/model.
@@ -1771,6 +2395,17 @@ type RunEventsRequest struct {
 // by it.
 type RunInputManifest = RunManifest
 
+// RunLifecycleWaypoint defines model for RunLifecycleWaypoint.
+type RunLifecycleWaypoint struct {
+	At    *time.Time                `json:"at,omitempty"`
+	Key   string                    `json:"key"`
+	Label string                    `json:"label"`
+	State RunLifecycleWaypointState `json:"state"`
+}
+
+// RunLifecycleWaypointState defines model for RunLifecycleWaypointState.
+type RunLifecycleWaypointState string
+
 // RunManifest One freeze manifest (#1003). kind is `input` (the canonical
 // prompt-input digest set) or `configuration` (the resolved model,
 // flag, budget, and threshold values). The digest is the SHA-256 of
@@ -1951,6 +2586,22 @@ type RunToolCallRecord struct {
 	Tool           string  `json:"tool"`
 }
 
+// RunVerdict defines model for RunVerdict.
+type RunVerdict struct {
+	Attempt           int               `json:"attempt"`
+	CodeCorrectness   DimensionVerdict  `json:"code_correctness"`
+	LinkedIssueDigest *string           `json:"linked_issue_digest,omitempty"`
+	LinkedIssueRef    *string           `json:"linked_issue_ref,omitempty"`
+	Missing           []string          `json:"missing"`
+	Outcome           RunVerdictOutcome `json:"outcome"`
+	RecordedAt        time.Time         `json:"recorded_at"`
+	RunId             string            `json:"run_id"`
+	TicketCompletion  DimensionVerdict  `json:"ticket_completion"`
+}
+
+// RunVerdictOutcome defines model for RunVerdict.Outcome.
+type RunVerdictOutcome string
+
 // RunnerFinding defines model for RunnerFinding.
 type RunnerFinding struct {
 	AdversaryReason  *string            `json:"adversary_reason,omitempty"`
@@ -2000,6 +2651,35 @@ type RunnerPriorFindings struct {
 	// NonIssues Verified non-issues from the newest prior run only.
 	NonIssues []RunnerPriorFinding `json:"non_issues"`
 }
+
+// RunnerProfile One platform runner profile (BOOP-538, BOOP-565, BOOP-548).
+// Profiles are platform configuration that define token scope,
+// execution engine, enabled tools, deadline, and resource class.
+type RunnerProfile struct {
+	// EnabledTools Explicitly enabled tools and capabilities; empty means default runner tools.
+	EnabledTools []string `json:"enabled_tools"`
+
+	// Engine Execution engine hosted by the runner (e.g. opencode).
+	Engine string `json:"engine"`
+
+	// JobDeadlineSeconds Job active deadline override in seconds; 0 means receiver default.
+	JobDeadlineSeconds int `json:"job_deadline_seconds"`
+
+	// Name Stable profile name (also the run facet).
+	Name string `json:"name"`
+
+	// RepositoryScope Repository scope for the installation token (e.g. repo or full).
+	RepositoryScope string `json:"repository_scope"`
+
+	// ResourceClass Resource envelope name resolved by the receiver (e.g. standard).
+	ResourceClass string `json:"resource_class"`
+
+	// TokenPermissions Narrowed GitHub installation token permissions granted to the Job.
+	TokenPermissions map[string]RunnerProfileTokenPermissions `json:"token_permissions"`
+}
+
+// RunnerProfileTokenPermissions defines model for RunnerProfile.TokenPermissions.
+type RunnerProfileTokenPermissions string
 
 // SecretKind defines model for SecretKind.
 type SecretKind string
@@ -2175,6 +2855,22 @@ type TenantFindingsResponse struct {
 	RunId    string          `json:"run_id"`
 }
 
+// TenantGoalPlanResponse Latest durable development plan for a goal. `plan` is `null` when the
+// goal has not been planned yet (BOOP-572).
+type TenantGoalPlanResponse struct {
+	Plan *Plan `json:"plan"`
+}
+
+// TenantGoalsResponse defines model for TenantGoalsResponse.
+type TenantGoalsResponse struct {
+	Goals []Goal `json:"goals"`
+}
+
+// TenantInitiativesResponse defines model for TenantInitiativesResponse.
+type TenantInitiativesResponse struct {
+	Initiatives []Initiative `json:"initiatives"`
+}
+
 // TenantKpi defines model for TenantKpi.
 type TenantKpi struct {
 	ActiveMembers    int     `json:"active_members"`
@@ -2182,6 +2878,11 @@ type TenantKpi struct {
 	MonthlyBudgetUsd float32 `json:"monthly_budget_usd"`
 	ReviewsToday     int     `json:"reviews_today"`
 	SuccessRate      float32 `json:"success_rate"`
+}
+
+// TenantLearningsResponse defines model for TenantLearningsResponse.
+type TenantLearningsResponse struct {
+	Learnings []RepoLearning `json:"learnings"`
 }
 
 // TenantMember One tenant_memberships row (BOOP-41).
@@ -2200,6 +2901,21 @@ type TenantMemberRole string
 // TenantMembersResponse defines model for TenantMembersResponse.
 type TenantMembersResponse struct {
 	Members []TenantMember `json:"members"`
+}
+
+// TenantMinedRulesResponse defines model for TenantMinedRulesResponse.
+type TenantMinedRulesResponse struct {
+	Approved   []MinedRule `json:"approved"`
+	Candidates []MinedRule `json:"candidates"`
+}
+
+// TenantOverrideBounds Platform bounds governing tenant criterion threshold and routing overrides (BOOP-563).
+type TenantOverrideBounds struct {
+	// Routing Platform-enforced tenant override policy for routing_rules (BOOP-563). A tenant may disable a platform-enabled routing row (and re-enable it on the same platform profile). A tenant may not repoint a routing row at a different profile, override platform-owned app-management events with no profile (`installation`, `installation_repositories`), enable a platform-disabled row (such as `issues`), add unknown event rows, or add workflow stages. Violations fail closed in the receiver store with store.ErrRoutingBoundViolation.
+	Routing RoutingBounds `json:"routing"`
+
+	// Threshold Published floor (0.5), ceiling (0.95), default (0.8), and source path (`apps/runner/src/lib/decisions/policy.ts`) for criterion thresholds (BOOP-552, BOOP-563).
+	Threshold ThresholdBounds `json:"threshold"`
 }
 
 // TenantPR defines model for TenantPR.
@@ -2435,6 +3151,11 @@ type TenantReposResponse struct {
 	Repos []TenantRepo `json:"repos"`
 }
 
+// TenantRiskAreasResponse defines model for TenantRiskAreasResponse.
+type TenantRiskAreasResponse struct {
+	RiskAreas []RiskArea `json:"risk_areas"`
+}
+
 // TenantRollup defines model for TenantRollup.
 type TenantRollup struct {
 	ByokPct     float32 `json:"byok_pct"`
@@ -2445,6 +3166,22 @@ type TenantRollup struct {
 	Plan        string  `json:"plan"`
 	Runs        int     `json:"runs"`
 	TenantId    string  `json:"tenant_id"`
+}
+
+// TenantRoutingResponse defines model for TenantRoutingResponse.
+type TenantRoutingResponse struct {
+	Rules []TenantRoutingRule `json:"rules"`
+}
+
+// TenantRoutingRule defines model for TenantRoutingRule.
+type TenantRoutingRule struct {
+	CanOverride     bool      `json:"can_override"`
+	Enabled         bool      `json:"enabled"`
+	EventType       string    `json:"event_type"`
+	Overridden      bool      `json:"overridden"`
+	PlatformEnabled bool      `json:"platform_enabled"`
+	ProfileName     string    `json:"profile_name"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // TenantRun defines model for TenantRun.
@@ -2460,13 +3197,16 @@ type TenantRun struct {
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 
 	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
-	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
-	Error        *string    `json:"error,omitempty"`
-	Id           string     `json:"id"`
-	InputTokens  int        `json:"input_tokens"`
-	Model        string     `json:"model"`
-	OutputTokens int        `json:"output_tokens"`
-	Owner        string     `json:"owner"`
+	EnqueuedAt *time.Time `json:"enqueued_at,omitempty"`
+	Error      *string    `json:"error,omitempty"`
+
+	// Facet Runner profile name (facet) that executed this run. Defaults to "review" when absent.
+	Facet        *string `json:"facet,omitempty"`
+	Id           string  `json:"id"`
+	InputTokens  int     `json:"input_tokens"`
+	Model        string  `json:"model"`
+	OutputTokens int     `json:"output_tokens"`
+	Owner        string  `json:"owner"`
 
 	// PrNumber Absent (0 on the wire) when the run has no pull request.
 	PrNumber     int     `json:"pr_number"`
@@ -2474,8 +3214,20 @@ type TenantRun struct {
 	Repo         string  `json:"repo"`
 	ReviewNumber int     `json:"review_number"`
 
+	// StackVector Canonical JSON stack vector (ordered ancestor head SHAs + root base SHA) the review was computed against (#1367). Absent for non-stacked PRs.
+	StackVector *string `json:"stack_vector,omitempty"`
+
 	// Stages BOOP-375: the run's stages. The tenant console draws the same stage list the admin console does, so the two match. The member-facing shape, not the store's row: the persistence `meta` blob does not belong on this surface.
 	Stages *[]TenantRunStage `json:"stages,omitempty"`
+
+	// Stale True when an ancestor PR in stack_vector moved after this review was computed (#1367).
+	Stale *bool `json:"stale,omitempty"`
+
+	// StaleAt When the run was marked stale (#1367).
+	StaleAt *time.Time `json:"stale_at,omitempty"`
+
+	// StaleReason Why the run was marked stale (#1367).
+	StaleReason *string `json:"stale_reason,omitempty"`
 
 	// StartedAt Absent while the run is queued.
 	StartedAt   *time.Time `json:"started_at,omitempty"`
@@ -2595,6 +3347,13 @@ type TenantRunFixPromptResponse struct {
 // TenantRunFixPromptResponseInclude defines model for TenantRunFixPromptResponse.Include.
 type TenantRunFixPromptResponseInclude string
 
+// TenantRunLifecycleResponse defines model for TenantRunLifecycleResponse.
+type TenantRunLifecycleResponse struct {
+	RunId     string                 `json:"run_id"`
+	Status    RunStatus              `json:"status"`
+	Waypoints []RunLifecycleWaypoint `json:"waypoints"`
+}
+
 // TenantRunStage One stage of a run, as the member-facing surface draws it. The store's row carries a persistence `meta` blob and every column the table has; this shape carries the fields the console reads.
 type TenantRunStage struct {
 	// Attempts The retry budget the stage spent. Zero is a real answer — the stage ran once and succeeded — so the field is always present.
@@ -2693,13 +3452,16 @@ type TenantSecretsResponse struct {
 
 // TenantSummary defines model for TenantSummary.
 type TenantSummary struct {
-	CreatedAt   time.Time  `json:"created_at"`
-	DisplayName string     `json:"display_name"`
-	Id          string     `json:"id"`
-	Paused      bool       `json:"paused"`
-	Plan        string     `json:"plan"`
-	PlanLimits  PlanLimits `json:"plan_limits"`
-	RepoCount   int        `json:"repo_count"`
+	CreatedAt   time.Time `json:"created_at"`
+	DisplayName string    `json:"display_name"`
+	Id          string    `json:"id"`
+
+	// OverrideBounds Platform bounds governing tenant criterion threshold and routing overrides (BOOP-563).
+	OverrideBounds *TenantOverrideBounds `json:"override_bounds,omitempty"`
+	Paused         bool                  `json:"paused"`
+	Plan           string                `json:"plan"`
+	PlanLimits     PlanLimits            `json:"plan_limits"`
+	RepoCount      int                   `json:"repo_count"`
 }
 
 // TenantThemeConfirmRequest defines model for TenantThemeConfirmRequest.
@@ -2716,6 +3478,11 @@ type TenantThemeCreateRequest struct {
 	Title       string  `json:"title"`
 }
 
+// TenantThemeKnowledgeResponse defines model for TenantThemeKnowledgeResponse.
+type TenantThemeKnowledgeResponse struct {
+	Entries []KnowledgeEntry `json:"entries"`
+}
+
 // TenantThemeRenameRequest defines model for TenantThemeRenameRequest.
 type TenantThemeRenameRequest struct {
 	Title string `json:"title"`
@@ -2724,6 +3491,44 @@ type TenantThemeRenameRequest struct {
 // TenantThemesResponse defines model for TenantThemesResponse.
 type TenantThemesResponse struct {
 	Themes []Theme `json:"themes"`
+}
+
+// TenantTicketAdoptRequest defines model for TenantTicketAdoptRequest.
+type TenantTicketAdoptRequest struct {
+	GoalId  string  `json:"goal_id"`
+	ThemeId *string `json:"theme_id,omitempty"`
+}
+
+// TenantTicketAdoptResponse defines model for TenantTicketAdoptResponse.
+type TenantTicketAdoptResponse struct {
+	// Adoption One append-only adoption event recording when a ticket was attached
+	// to a goal (and optional theme) (BOOP-560).
+	Adoption TicketAdoption `json:"adoption"`
+
+	// Ticket A first-class work item scoped to a tenant (BOOP-560). Carries its
+	// frozen body, SHA-256 hex body_digest, lifecycle state, and optional
+	// goal/theme adoption links.
+	Ticket Ticket `json:"ticket"`
+}
+
+// TenantTicketDetailResponse defines model for TenantTicketDetailResponse.
+type TenantTicketDetailResponse struct {
+	Adoptions []TicketAdoption      `json:"adoptions"`
+	Lineage   *TicketLineageSummary `json:"lineage,omitempty"`
+
+	// Ticket A first-class work item scoped to a tenant (BOOP-560). Carries its
+	// frozen body, SHA-256 hex body_digest, lifecycle state, and optional
+	// goal/theme adoption links.
+	Ticket Ticket `json:"ticket"`
+
+	// TriageVerdict Machine-readable triage verdict persisted for a ticket (BOOP-571).
+	TriageVerdict *TriageVerdict `json:"triage_verdict,omitempty"`
+}
+
+// TenantTicketsResponse defines model for TenantTicketsResponse.
+type TenantTicketsResponse struct {
+	NextCursor *string  `json:"next_cursor,omitempty"`
+	Tickets    []Ticket `json:"tickets"`
 }
 
 // Theme One product area (BOOP-553). The entry count is how much work is
@@ -2756,6 +3561,70 @@ type Theme struct {
 // keeps its history and carries nothing new.
 type ThemeState string
 
+// ThresholdBounds Published floor (0.5), ceiling (0.95), default (0.8), and source path (`apps/runner/src/lib/decisions/policy.ts`) for criterion thresholds (BOOP-552, BOOP-563).
+type ThresholdBounds struct {
+	// Ceiling Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+	Ceiling CriterionThreshold `json:"ceiling"`
+
+	// Default Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+	Default CriterionThreshold `json:"default"`
+
+	// Floor Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+	Floor  CriterionThreshold `json:"floor"`
+	Source string             `json:"source"`
+}
+
+// Ticket A first-class work item scoped to a tenant (BOOP-560). Carries its
+// frozen body, SHA-256 hex body_digest, lifecycle state, and optional
+// goal/theme adoption links.
+type Ticket struct {
+	Body       string    `json:"body"`
+	BodyDigest string    `json:"body_digest"`
+	CreatedAt  time.Time `json:"created_at"`
+	ExternalId string    `json:"external_id"`
+	GoalId     *string   `json:"goal_id,omitempty"`
+	Id         string    `json:"id"`
+	Number     *int      `json:"number,omitempty"`
+	Owner      *string   `json:"owner,omitempty"`
+	Repo       *string   `json:"repo,omitempty"`
+
+	// Source Closed vocabulary for where a ticket originated (BOOP-560).
+	Source TicketSource `json:"source"`
+
+	// State Closed lifecycle state of a ticket (BOOP-560).
+	State   TicketState `json:"state"`
+	ThemeId *string     `json:"theme_id,omitempty"`
+	Title   string      `json:"title"`
+
+	// TriageVerdict Machine-readable triage verdict persisted for a ticket (BOOP-571).
+	TriageVerdict *TriageVerdict `json:"triage_verdict,omitempty"`
+	UpdatedAt     time.Time      `json:"updated_at"`
+	Url           *string        `json:"url,omitempty"`
+}
+
+// TicketAdoption One append-only adoption event recording when a ticket was attached
+// to a goal (and optional theme) (BOOP-560).
+type TicketAdoption struct {
+	AdoptedAt time.Time `json:"adopted_at"`
+	AdoptedBy string    `json:"adopted_by"`
+	GoalId    string    `json:"goal_id"`
+	Id        string    `json:"id"`
+	ThemeId   *string   `json:"theme_id,omitempty"`
+	TicketId  string    `json:"ticket_id"`
+}
+
+// TicketLineageSummary defines model for TicketLineageSummary.
+type TicketLineageSummary struct {
+	Prs  []string `json:"prs"`
+	Runs []string `json:"runs"`
+}
+
+// TicketSource Closed vocabulary for where a ticket originated (BOOP-560).
+type TicketSource string
+
+// TicketState Closed lifecycle state of a ticket (BOOP-560).
+type TicketState string
+
 // TierPacketQuota defines model for TierPacketQuota.
 type TierPacketQuota struct {
 	Description         string              `json:"description"`
@@ -2785,6 +3654,121 @@ type TimeSeriesResponse struct {
 
 // TrackedPRReviewStatus defines model for TrackedPRReviewStatus.
 type TrackedPRReviewStatus string
+
+// TriageOutcome Machine-readable triage verdict outcome matching the ticket's state vocabulary (BOOP-571).
+type TriageOutcome string
+
+// TriageVerdict Machine-readable triage verdict persisted for a ticket (BOOP-571).
+type TriageVerdict struct {
+	Evidence     []string `json:"evidence"`
+	Id           string   `json:"id"`
+	IsActionable bool     `json:"is_actionable"`
+	IsBug        bool     `json:"is_bug"`
+	NextProfile  *string  `json:"next_profile,omitempty"`
+
+	// Outcome Machine-readable triage verdict outcome matching the ticket's state vocabulary (BOOP-571).
+	Outcome      TriageOutcome `json:"outcome"`
+	Reason       string        `json:"reason"`
+	RecordedAt   time.Time     `json:"recorded_at"`
+	Reproducible bool          `json:"reproducible"`
+	RunId        string        `json:"run_id"`
+	TicketId     string        `json:"ticket_id"`
+}
+
+// UpdateGoalRequest defines model for UpdateGoalRequest.
+type UpdateGoalRequest struct {
+	// ClearDeadline When true, removes the goal's deadline.
+	ClearDeadline *bool                 `json:"clear_deadline,omitempty"`
+	Criteria      *[]GoalCriterionInput `json:"criteria,omitempty"`
+	Deadline      *time.Time            `json:"deadline,omitempty"`
+
+	// InitiativeId Initiative id; pass empty string to detach from any initiative.
+	InitiativeId *string `json:"initiative_id,omitempty"`
+
+	// State Closed tenant-controlled lifecycle state for a goal (BOOP-551). The
+	// console never sets met or abandoned on its own.
+	State *GoalState `json:"state,omitempty"`
+	Title *string    `json:"title,omitempty"`
+	Why   *string    `json:"why,omitempty"`
+}
+
+// UpdateInitiativeRequest defines model for UpdateInitiativeRequest.
+type UpdateInitiativeRequest struct {
+	Description *string `json:"description,omitempty"`
+
+	// ParentId Optional top-level parent initiative id; pass empty string to move to top level.
+	ParentId *string `json:"parent_id,omitempty"`
+	Title    *string `json:"title,omitempty"`
+}
+
+// VersionResponse The receiver's own build stamp (per-surface versioning). Only the receiver surface's stamp — never the runner's, the CLI's, or the web surfaces'.
+type VersionResponse struct {
+	// Commit The full commit SHA the receiver image was built from (unknown when unstamped).
+	Commit string `json:"commit"`
+
+	// Version The stamped version (a release tag without its leading v, a dev-<shortsha> build stamp, or dev).
+	Version string `json:"version"`
+}
+
+// WorkflowDispatchError defines model for WorkflowDispatchError.
+type WorkflowDispatchError struct {
+	// Code Machine-readable error code.
+	Code string `json:"code"`
+
+	// Field Offending request field name when applicable.
+	Field *string `json:"field,omitempty"`
+
+	// Message Human-readable, actionable error description.
+	Message string `json:"message"`
+}
+
+// WorkflowDispatchRequest defines model for WorkflowDispatchRequest.
+type WorkflowDispatchRequest struct {
+	// AnchorRef Subject identifier (e.g. PR number, ticket id, branch name, or repo).
+	AnchorRef string `json:"anchor_ref"`
+
+	// AnchorType The kind of subject a run is about (BOOP-559). The store owns this closed list.
+	AnchorType AnchorType `json:"anchor_type"`
+
+	// BaseRef Optional base git ref for the target workflow (defaults to calling run's base ref).
+	BaseRef *string `json:"base_ref,omitempty"`
+
+	// Facet Target runner profile / facet (`review`, `review-autofix`, `triage`, `planning`, `coding`, `coding-foreman`, `learning`).
+	Facet string `json:"facet"`
+
+	// HeadSha Optional commit SHA for the target workflow (defaults to calling run's commit SHA).
+	HeadSha *string `json:"head_sha,omitempty"`
+
+	// IdempotencyKey Optional disambiguator included in the deterministic workflow identity.
+	IdempotencyKey *string `json:"idempotency_key,omitempty"`
+
+	// Owner Optional target repository owner (defaults to calling run's owner).
+	Owner *string `json:"owner,omitempty"`
+
+	// Payload Structured JSON payload forwarded to the downstream workflow.
+	Payload *map[string]interface{} `json:"payload,omitempty"`
+
+	// Profile Optional alias for facet; when both are supplied they must match.
+	Profile *string `json:"profile,omitempty"`
+
+	// Repo Optional target repository name (defaults to calling run's repo).
+	Repo *string `json:"repo,omitempty"`
+
+	// Workflow Optional downstream workflow definition name (defaults to facet).
+	Workflow *string `json:"workflow,omitempty"`
+}
+
+// WorkflowDispatchResponse defines model for WorkflowDispatchResponse.
+type WorkflowDispatchResponse struct {
+	// RunId Deterministic target run identifier.
+	RunId string `json:"run_id"`
+
+	// Status Acceptance status (`accepted`).
+	Status string `json:"status"`
+
+	// WorkflowId Deterministic DBOS workflow identifier.
+	WorkflowId string `json:"workflow_id"`
+}
 
 // FieldRef defines model for FieldRef.
 type FieldRef = TenantConfigField
@@ -2975,6 +3959,11 @@ type RecordRunnerFindingsJSONBody struct {
 	Findings []RunnerFinding `json:"findings"`
 }
 
+// GetRunVerdictParams defines parameters for GetRunVerdict.
+type GetRunVerdictParams struct {
+	Attempt *int `form:"attempt,omitempty" json:"attempt,omitempty"`
+}
+
 // ListTenantAuditParams defines parameters for ListTenantAudit.
 type ListTenantAuditParams struct {
 	Actor    *string    `form:"actor,omitempty" json:"actor,omitempty"`
@@ -3073,6 +4062,17 @@ type GetTenantRunFixPromptParams struct {
 // GetTenantRunFixPromptParamsInclude defines parameters for GetTenantRunFixPrompt.
 type GetTenantRunFixPromptParamsInclude string
 
+// ListTenantTicketsParams defines parameters for ListTenantTickets.
+type ListTenantTicketsParams struct {
+	// Adopted Filter by adoption status (`false` returns tickets with no goal attached).
+	Adopted *bool         `form:"adopted,omitempty" json:"adopted,omitempty"`
+	State   *TicketState  `form:"state,omitempty" json:"state,omitempty"`
+	Source  *TicketSource `form:"source,omitempty" json:"source,omitempty"`
+	GoalId  *string       `form:"goal_id,omitempty" json:"goal_id,omitempty"`
+	Cursor  *string       `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit   *int          `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // FinishAdminLoginParams defines parameters for FinishAdminLogin.
 type FinishAdminLoginParams struct {
 	Code  *string `form:"code,omitempty" json:"code,omitempty"`
@@ -3142,17 +4142,35 @@ type OnboardTenantRepoJSONRequestBody = OnboardTenantRepoRequest
 // PatchTierJSONRequestBody defines body for PatchTier for application/json ContentType.
 type PatchTierJSONRequestBody PatchTierJSONBody
 
+// RecordCodingResultJSONRequestBody defines body for RecordCodingResult for application/json ContentType.
+type RecordCodingResultJSONRequestBody = CodingResultRequest
+
+// DispatchRunWorkflowJSONRequestBody defines body for DispatchRunWorkflow for application/json ContentType.
+type DispatchRunWorkflowJSONRequestBody = WorkflowDispatchRequest
+
 // AppendRunEventsJSONRequestBody defines body for AppendRunEvents for application/json ContentType.
 type AppendRunEventsJSONRequestBody = RunEventsRequest
 
 // RecordRunnerFindingsJSONRequestBody defines body for RecordRunnerFindings for application/json ContentType.
 type RecordRunnerFindingsJSONRequestBody RecordRunnerFindingsJSONBody
 
+// RecordForemanSliceResultJSONRequestBody defines body for RecordForemanSliceResult for application/json ContentType.
+type RecordForemanSliceResultJSONRequestBody = ForemanSliceResultRequest
+
+// RecordRunKnowledgeJSONRequestBody defines body for RecordRunKnowledge for application/json ContentType.
+type RecordRunKnowledgeJSONRequestBody = RecordKnowledgeEntryRequest
+
 // RecordRunManifestJSONRequestBody defines body for RecordRunManifest for application/json ContentType.
 type RecordRunManifestJSONRequestBody = RunManifestRecord
 
+// RecordMergeRecordJSONRequestBody defines body for RecordMergeRecord for application/json ContentType.
+type RecordMergeRecordJSONRequestBody = RecordMergeRequest
+
 // RecordRunModelCallJSONRequestBody defines body for RecordRunModelCall for application/json ContentType.
 type RecordRunModelCallJSONRequestBody = RunModelCallRecord
+
+// RecordRunPlanJSONRequestBody defines body for RecordRunPlan for application/json ContentType.
+type RecordRunPlanJSONRequestBody = RecordPlanRequest
 
 // LegacyRerunRunJSONRequestBody defines body for LegacyRerunRun for application/json ContentType.
 type LegacyRerunRunJSONRequestBody = AdminRerunRequest
@@ -3160,8 +4178,29 @@ type LegacyRerunRunJSONRequestBody = AdminRerunRequest
 // RecordRunToolCallJSONRequestBody defines body for RecordRunToolCall for application/json ContentType.
 type RecordRunToolCallJSONRequestBody = RunToolCallRecord
 
+// RecordTriageVerdictJSONRequestBody defines body for RecordTriageVerdict for application/json ContentType.
+type RecordTriageVerdictJSONRequestBody = RecordTriageVerdictRequest
+
+// RecordRunVerdictJSONRequestBody defines body for RecordRunVerdict for application/json ContentType.
+type RecordRunVerdictJSONRequestBody = RecordVerdictRequest
+
 // PatchTenantConfigFieldJSONRequestBody defines body for PatchTenantConfigField for application/json ContentType.
 type PatchTenantConfigFieldJSONRequestBody = FieldDocument
+
+// CreateTenantGoalJSONRequestBody defines body for CreateTenantGoal for application/json ContentType.
+type CreateTenantGoalJSONRequestBody = CreateGoalRequest
+
+// UpdateTenantGoalJSONRequestBody defines body for UpdateTenantGoal for application/json ContentType.
+type UpdateTenantGoalJSONRequestBody = UpdateGoalRequest
+
+// CreateTenantInitiativeJSONRequestBody defines body for CreateTenantInitiative for application/json ContentType.
+type CreateTenantInitiativeJSONRequestBody = CreateInitiativeRequest
+
+// UpdateTenantInitiativeJSONRequestBody defines body for UpdateTenantInitiative for application/json ContentType.
+type UpdateTenantInitiativeJSONRequestBody = UpdateInitiativeRequest
+
+// PutTenantLearningJSONRequestBody defines body for PutTenantLearning for application/json ContentType.
+type PutTenantLearningJSONRequestBody = PutRepoLearningRequest
 
 // InviteTenantMemberJSONRequestBody defines body for InviteTenantMember for application/json ContentType.
 type InviteTenantMemberJSONRequestBody = MemberInviteRequest
@@ -3178,6 +4217,9 @@ type PutTenantProviderJSONRequestBody = TenantProviderProfilePutRequest
 // OnboardTenantScopedRepoJSONRequestBody defines body for OnboardTenantScopedRepo for application/json ContentType.
 type OnboardTenantScopedRepoJSONRequestBody = OnboardTenantRepoRequest
 
+// PutTenantRoutingJSONRequestBody defines body for PutTenantRouting for application/json ContentType.
+type PutTenantRoutingJSONRequestBody = PutTenantRoutingRequest
+
 // RecordTenantFeedbackJSONRequestBody defines body for RecordTenantFeedback for application/json ContentType.
 type RecordTenantFeedbackJSONRequestBody = FeedbackRequest
 
@@ -3192,6 +4234,12 @@ type RenameTenantThemeJSONRequestBody = TenantThemeRenameRequest
 
 // ConfirmTenantThemeJSONRequestBody defines body for ConfirmTenantTheme for application/json ContentType.
 type ConfirmTenantThemeJSONRequestBody = TenantThemeConfirmRequest
+
+// CreateTenantTicketJSONRequestBody defines body for CreateTenantTicket for application/json ContentType.
+type CreateTenantTicketJSONRequestBody = CreateTicketRequest
+
+// AdoptTenantTicketJSONRequestBody defines body for AdoptTenantTicket for application/json ContentType.
+type AdoptTenantTicketJSONRequestBody = TenantTicketAdoptRequest
 
 // CliCallbackJSONRequestBody defines body for CliCallback for application/json ContentType.
 type CliCallbackJSONRequestBody = CLICallbackRequest

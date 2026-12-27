@@ -1,0 +1,16 @@
+{
+  "pr_key": "superhighfives_pika_200-b227aff0",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 101,
+  "prompt_tokens": 2406221,
+  "completion_tokens": 16936,
+  "total_tokens": 2423157,
+  "cached_tokens": 0,
+  "cost_usd": 0.36377489399999996,
+  "time_in_ms": 506031,
+  "rows": {
+    "lens": 10,
+    "decision": 3,
+    "stage": 3
+  }
+}

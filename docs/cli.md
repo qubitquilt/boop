@@ -128,6 +128,41 @@ layer (Job metadata only) and work without a session.
 
 ## Install
 
+The install script downloads the latest release binary for your OS
+and architecture (Linux and macOS, amd64 and arm64), verifies its
+SHA-256 against the release checksums file when one is published,
+and installs it to `~/.local/bin/boop`:
+
+```sh
+curl -fsSL https://booppr.com/install.sh | bash
+```
+
+Pin a version by passing it to the script (`0.2.0` or `v0.2.0`):
+
+```sh
+curl -fsSL https://booppr.com/install.sh | bash -s -- 0.2.0
+```
+
+### Manual download
+
+Release assets are versioned raw binaries
+(`boop-<version>-<os>-<arch>`) plus `boop_sha256sums.txt`.
+Releases before the versioned naming (v0.2.0 and earlier) used
+bare names (`boop-linux-arm64`) and carry no checksums file.
+Verify only the downloaded asset's line — the sums file also
+lists the other three binaries, which a full `sha256sum -c`
+would report as missing (macOS: `shasum -a 256 -c -`):
+
+```sh
+VERSION=0.2.0
+curl -fsSLO "https://github.com/qubitquilt/boop/releases/download/v${VERSION}/boop-${VERSION}-linux-arm64"
+curl -fsSLO "https://github.com/qubitquilt/boop/releases/download/v${VERSION}/boop_sha256sums.txt"
+grep " boop-${VERSION}-linux-arm64$" boop_sha256sums.txt | sha256sum -c -
+install -m 0755 "boop-${VERSION}-linux-arm64" ~/.local/bin/boop
+```
+
+### From source or Docker (developers)
+
 ```sh
 cd apps/cli
 make build        # -> bin/boop

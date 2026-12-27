@@ -213,6 +213,41 @@ export async function writeGitconfig(
 export const REVIEW_CLONE_DEPTH = 200;
 
 /**
+ * stripAmbientGitEnv removes the two ambient-environment classes that
+ * must never reach a git child (#1014):
+ *
+ * - `GIT_CONFIG_*` (and `GIT_CONFIG` itself). Env config outranks
+ *   every config file, so a host exporting
+ *   `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`/`GIT_CONFIG_VALUE_*` — the
+ *   agent pod exports a `credential.…helper = !gh auth …` entry —
+ *   silently rewires credential lookup, and a count whose keys are
+ *   absent makes every git invocation fail with "missing config
+ *   key". Callers that need a config file set `GIT_CONFIG_GLOBAL` /
+ *   `GIT_CONFIG_NOSYSTEM` explicitly on the returned env.
+ * - `*_TOKEN` / `*_SECRET` values. Git here authenticates from the
+ *   0600 credential-store file, never from ambient credentials, and
+ *   a child env copied into a test double must not carry values a
+ *   failing assertion could print into a log.
+ *
+ * Both classes are the contract, not incidentals: the
+ * `*_TOKEN`/`*_SECRET` suffix rule also removes credential-shaped
+ * values git never reads, and narrowing it to variables git
+ * consumes would let those values back into envs copied into
+ * test doubles. Keep both rules together when editing either
+ * copy (scripts/test-env-scrub.mjs, the at-load scrub in
+ * git.test.ts).
+ */
+export function stripAmbientGitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (key === "GIT_CONFIG" || key.startsWith("GIT_CONFIG_")) continue;
+    if (key.endsWith("_TOKEN") || key.endsWith("_SECRET")) continue;
+    clean[key] = value;
+  }
+  return clean;
+}
+
+/**
  * gitEnvNoPrompt is the base environment for every git call the
  * runner makes.
  *
@@ -224,9 +259,15 @@ export const REVIEW_CLONE_DEPTH = 200;
  * Job, and in a local review it stalls the operator's terminal.
  * The failure becomes an error the caller can handle, which is the
  * only useful shape for it.
+ *
+ * The returned environment is also scrubbed: it is
+ * `stripAmbientGitEnv(process.env)` plus the prompt flag above, so
+ * ambient `GIT_CONFIG_*` and `*_TOKEN`/`*_SECRET` values never reach
+ * the child. A caller that spreads `process.env` directly instead
+ * reintroduces the leak this function exists to close.
  */
 export function gitEnvNoPrompt(): NodeJS.ProcessEnv {
-  return { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  return { ...stripAmbientGitEnv(process.env), GIT_TERMINAL_PROMPT: "0" };
 }
 
 /**
@@ -1054,7 +1095,7 @@ export async function reviewDelta(
       // commands need no credentials, so an empty global config is
       // enough.
       env: {
-        ...process.env,
+        ...gitEnvNoPrompt(),
         GIT_CONFIG_NOSYSTEM: "1",
         GIT_CONFIG_GLOBAL: "/dev/null",
       },
@@ -1202,11 +1243,41 @@ async function tenantPVCFetchAndCheckout(
       // non-fatal condition; the LFS scoped pull has
       // its own try/catch for the same reason.
     }
+    // A full clone fetches branch tips and their reachable
+    // history only, so a PR head SHA that is no longer (or not
+    // yet) any branch's tip is absent from the clone — the
+    // #1540/#1460/#1461 cannot-scope runs. The base is not the
+    // problem: the clone creates the default branch locally and
+    // ensureLocalBaseRef below covers a non-default base. The
+    // head has to be fetched by name, the way the plain clone
+    // path fetches it, and checked out, the way both other
+    // paths check it out: `--no-checkout` above leaves an
+    // empty working tree on the default branch.
+    log("clone", "fetching PR head SHA into the fallback clone", {
+      dir: repoDir,
+      head: headSha,
+    });
+    await execFile(
+      "git",
+      ["fetch", "--no-tags", "origin", "--", headSha],
+      { env: gitEnv, cwd: repoDir, timeout: 5 * 60 * 1000 },
+    );
+    log("clone", "checking out head SHA on boop-review branch", {
+      dir: repoDir,
+      sha: headSha,
+    });
+    await execFile(
+      "git",
+      ["checkout", "-B", "boop-review", headSha],
+      { env: gitEnv, cwd: repoDir, timeout: 60_000 },
+    );
     // BOOP-385: the fallback clone is a full clone, so every
     // remote-tracking ref is already there — but the base still
-    // has no local ref, so the bare name still does not resolve.
-    // The helper skips the write when the bare name already
-    // resolves, and the clone's default branch is checked out here.
+    // has no local ref unless it is the default branch, so the
+    // bare name may still not resolve. The helper skips the
+    // write when the bare name already resolves. It runs after
+    // the checkout above, so the checked-out `boop-review`
+    // branch is never the branch the helper would move.
     await ensureLocalBaseRef(repoDir, baseRef, gitEnv, execFile, log);
     return;
   }

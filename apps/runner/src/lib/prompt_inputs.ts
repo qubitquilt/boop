@@ -445,6 +445,12 @@ export const NON_PROMPT_ENV: readonly NonPromptEnv[] = [
       "BOOP_THEMES_JSON",
       "BOOP_PLAN_ITEMS_JSON",
       "BOOP_PLAN_DISPATCH_DOWNSTREAM",
+      "BOOP_CODING_PLAN_ITEM_JSON",
+      "BOOP_FOREMAN_SLICE_JSON",
+    "BOOP_LEARNING_CONTEXT_JSON",
+      "BOOP_CODING_TEST_COMMAND",
+      "BOOP_DEFAULT_BRANCH",
+      "BOOP_PROTECTED_BRANCHES",
       "BOOP_ISSUE_NUMBER",
       "BOOP_ISSUE_TITLE",
       "BOOP_ISSUE_BODY",
@@ -479,6 +485,10 @@ export const NON_PROMPT_ENV: readonly NonPromptEnv[] = [
       // input: the digest pins bytes, the path locates the mount.
       "BOOP_WORKFLOW_DEFINITION_PATH",
       "BOOP_WORKFLOW_DIGEST",
+      // Wave 1a: image-baked build stamp; logged at boot, never a
+      // prompt input.
+      "BOOP_VERSION",
+      "BOOP_COMMIT",
       "BOOP_BENCH_KEY_PATH",
       // BOOP-1380: where the bench run writes its cost accounting. A
       // directory name, like the other bench plumbing: it cannot change

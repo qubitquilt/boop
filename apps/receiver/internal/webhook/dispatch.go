@@ -26,6 +26,7 @@ package webhook
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -89,9 +90,44 @@ func (d DispatchIntent) RunID() string {
 		Repo:       d.Repo,
 		AnchorType: d.AnchorType,
 		AnchorRef:  d.AnchorRef,
-		SHA:        d.HeadSHA,
-		Attempt:    0,
+		SHA:        d.identitySHA(),
+		Attempt:    d.attempt(),
 	})
+}
+
+// identitySHA returns the SHA token the run identity hashes. For a
+// keyed dispatch it is derived deterministically from the idempotency
+// key alone (round-1 F3, round-2 F1): re-executing the same keyed
+// dispatch converges on the same run id even when the live head read
+// it carries differs between executions, so a retry can never stand
+// up a second coder Job beside the first. The coding executor stamps
+// this same token as the Job's head SHA; coder slices do not check
+// out by it (their checkout is provisioned before the mode runs), so
+// the synthetic token never reaches a clone. Unkeyed dispatches keep
+// the live head SHA — the legacy identity, unchanged.
+func (d DispatchIntent) identitySHA() string {
+	if strings.TrimSpace(d.IdempotencyKey) == "" {
+		return d.HeadSHA
+	}
+	sum := sha256.Sum256([]byte(d.IdempotencyKey))
+	return hex.EncodeToString(sum[:])
+}
+
+// attempt derives the run attempt number from the idempotency key
+// (BOOP-574, #1084 F3): a dispatch that carries a per-round
+// idempotency key must name a NEW run, never the failed run it
+// retries, or the submit path deduplicates it away and no coder ever
+// runs. The derivation is deterministic — the same key yields the
+// same attempt (and therefore the same run id, so a retried dispatch
+// request still converges) — and never 0, so keyed dispatches never
+// enter the attempt-0 rerun-counting path. An empty key keeps the
+// historical attempt 0.
+func (d DispatchIntent) attempt() int {
+	if strings.TrimSpace(d.IdempotencyKey) == "" {
+		return 0
+	}
+	sum := sha256.Sum256([]byte(d.IdempotencyKey))
+	return 1 + int(binary.BigEndian.Uint32(sum[:4])%2_000_000_000)
 }
 
 // WorkflowID returns the deterministic DBOS workflow id for this
@@ -116,11 +152,27 @@ func (d DispatchIntent) WorkflowID() string {
 		strings.ToLower(d.Repo),
 		d.AnchorType,
 		d.AnchorRef,
-		store.ShortSHA(d.HeadSHA),
+		store.ShortSHA(d.identitySHA()),
 		d.IdempotencyKey,
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
 	return "dispatch:" + runID + ":" + hex.EncodeToString(sum[:])[:12]
+}
+
+// DispatchSubmission is the checkpointed output of a dispatch
+// workflow's step 1: the downstream run the step stood up (or named,
+// for the acceptance-only default).
+type DispatchSubmission struct {
+	RunID string `json:"run_id"`
+}
+
+// DispatchExecutor runs step 1 of a dispatched workflow: launching the
+// downstream Job or handing off to a specialized runner (BOOP-574
+// wires coding and coding-foreman here). The workflow package's
+// DispatchRunner consumes it; a nil executor keeps the acceptance-only
+// default.
+type DispatchExecutor interface {
+	ExecuteDispatch(ctx context.Context, intent DispatchIntent) (DispatchSubmission, error)
 }
 
 // WorkflowDispatcher enqueues a resolved DispatchIntent on the durable
@@ -147,6 +199,12 @@ type dispatchStore interface {
 	GetRun(ctx context.Context, id string) (store.Run, error)
 	GetProfile(ctx context.Context, name string) (store.Profile, error)
 	RecordAuditEvent(ctx context.Context, ev store.AuditEvent) (store.AuditEvent, error)
+	// PlanCostState backs the dispatch-time coding cost-cap check
+	// (BOOP-573, #1083): recorded coding cost and cap for a plan.
+	PlanCostState(ctx context.Context, tenantID, planID string) (recorded float64, capUSD *float64, found bool, err error)
+	// PlanApprovalState backs the dispatch-time approval check
+	// (BOOP-574, #1084): the plan's lifecycle status for this tenant.
+	PlanApprovalState(ctx context.Context, tenantID, planID string) (status string, found bool, err error)
 }
 
 func (h *Handler) dispatchStore() dispatchStore {
@@ -217,6 +275,17 @@ func (h *Handler) recordWorkflowDispatchAudit(ctx context.Context, ds dispatchSt
 // An authenticated runner holding workflow:dispatch scope on its
 // profile asks the receiver to durably start a downstream workflow.
 // Returns 202 Accepted with deterministic workflow_id and run_id.
+// isCodingDispatch reports whether a dispatch intent targets the
+// coding profile (BOOP-573, #1083). Both names are matched
+// deliberately: buildDispatchIntent defaults the workflow name to the
+// facet when the caller omits it, so the two usually coincide — but a
+// caller may name the workflow explicitly while sending a different
+// (or no) facet, and either spelling must land under the coding
+// cost cap.
+func isCodingDispatch(intent DispatchIntent) bool {
+	return intent.Facet == store.ProfileCoding || intent.Workflow == store.ProfileCoding
+}
+
 func (h *Handler) DispatchWorkflow(w http.ResponseWriter, r *http.Request) {
 	ds := h.dispatchStore()
 	if ds == nil {
@@ -337,6 +406,112 @@ func (h *Handler) DispatchWorkflow(w http.ResponseWriter, r *http.Request) {
 		})
 		writeDispatchError(w, status, code, field, validationMsg)
 		return
+	}
+
+	// BOOP-573 (#1083): dispatch-time coding cost cap. A coding
+	// dispatch whose payload names a plan is refused once the plan's
+	// recorded coding cost reaches the plan's own cap, and refused
+	// outright when the named plan does not exist for this tenant:
+	// dispatching uncapped would spend against a plan that can never
+	// record the cost. An unset cap (or no plan_id in the payload) is
+	// record-only and never refuses.
+	if isCodingDispatch(intent) {
+		if planID, ok := intent.Payload["plan_id"].(string); ok && strings.TrimSpace(planID) != "" {
+			recorded, capUSD, found, costErr := ds.PlanCostState(ctx, intent.TenantID, strings.TrimSpace(planID))
+			if costErr != nil {
+				h.logger.Warn("workflow dispatch: plan cost lookup failed", "run", id, "tenant", callerRun.TenantID, "plan", planID, "err", costErr)
+				writeDispatchError(w, http.StatusInternalServerError, "store_error", "", "failed to load plan cost state")
+				return
+			}
+			if !found {
+				h.logger.Warn("workflow dispatch denied: coding dispatch names an unknown plan",
+					"run", id, "tenant", callerRun.TenantID, "plan", planID)
+				h.recordWorkflowDispatchAudit(ctx, ds, "workflow.dispatch.denied", id, id, map[string]any{
+					"caller_run_id": id,
+					"tenant_id":     callerRun.TenantID,
+					"anchor_type":   intent.AnchorType,
+					"anchor_ref":    intent.AnchorRef,
+					"facet":         intent.Facet,
+					"workflow":      intent.Workflow,
+					"plan_id":       strings.TrimSpace(planID),
+					"status_code":   http.StatusNotFound,
+					"code":          "plan_not_found",
+					"error":         "plan not found",
+				})
+				writeDispatchError(w, http.StatusNotFound, "plan_not_found", "payload.plan_id", "plan not found")
+				return
+			}
+			// BOOP-574 (#1084): the tenant approval gate. A coding
+			// dispatch against a plan proceeds only once the tenant
+			// has approved the grouped plan (trust envelope
+			// decision 3); a halted plan (decision 2) never dispatches
+			// again. Both refusals are fail-closed and audited like
+			// the cost-cap refusal below.
+			planStatus, _, approvalErr := ds.PlanApprovalState(ctx, intent.TenantID, strings.TrimSpace(planID))
+			if approvalErr != nil {
+				h.logger.Warn("workflow dispatch: plan approval lookup failed", "run", id, "tenant", callerRun.TenantID, "plan", planID, "err", approvalErr)
+				writeDispatchError(w, http.StatusInternalServerError, "store_error", "", "failed to load plan approval state")
+				return
+			}
+			if planStatus == string(store.PlanStatusHalted) {
+				h.logger.Warn("workflow dispatch denied: plan is halted",
+					"run", id, "tenant", callerRun.TenantID, "plan", planID)
+				h.recordWorkflowDispatchAudit(ctx, ds, "workflow.dispatch.denied", id, id, map[string]any{
+					"caller_run_id": id,
+					"tenant_id":     callerRun.TenantID,
+					"anchor_type":   intent.AnchorType,
+					"anchor_ref":    intent.AnchorRef,
+					"facet":         intent.Facet,
+					"workflow":      intent.Workflow,
+					"plan_id":       strings.TrimSpace(planID),
+					"plan_status":   planStatus,
+					"status_code":   http.StatusForbidden,
+					"code":          "plan_halted",
+					"error":         "plan is halted",
+				})
+				writeDispatchError(w, http.StatusForbidden, "plan_halted", "payload.plan_id", "plan is halted")
+				return
+			}
+			if planStatus != string(store.PlanStatusApproved) && planStatus != string(store.PlanStatusInFlight) {
+				h.logger.Warn("workflow dispatch denied: plan is not approved",
+					"run", id, "tenant", callerRun.TenantID, "plan", planID, "plan_status", planStatus)
+				h.recordWorkflowDispatchAudit(ctx, ds, "workflow.dispatch.denied", id, id, map[string]any{
+					"caller_run_id": id,
+					"tenant_id":     callerRun.TenantID,
+					"anchor_type":   intent.AnchorType,
+					"anchor_ref":    intent.AnchorRef,
+					"facet":         intent.Facet,
+					"workflow":      intent.Workflow,
+					"plan_id":       strings.TrimSpace(planID),
+					"plan_status":   planStatus,
+					"status_code":   http.StatusForbidden,
+					"code":          "plan_not_approved",
+					"error":         "plan is not approved",
+				})
+				writeDispatchError(w, http.StatusForbidden, "plan_not_approved", "payload.plan_id", "plan is not approved")
+				return
+			}
+			if capUSD != nil && recorded >= *capUSD {
+				h.logger.Warn("workflow dispatch denied: plan coding cost cap reached",
+					"run", id, "tenant", callerRun.TenantID, "plan", planID, "recorded_cost_usd", recorded, "cost_cap_usd", *capUSD)
+				h.recordWorkflowDispatchAudit(ctx, ds, "workflow.dispatch.denied", id, id, map[string]any{
+					"caller_run_id":     id,
+					"tenant_id":         callerRun.TenantID,
+					"anchor_type":       intent.AnchorType,
+					"anchor_ref":        intent.AnchorRef,
+					"facet":             intent.Facet,
+					"workflow":          intent.Workflow,
+					"plan_id":           strings.TrimSpace(planID),
+					"recorded_cost_usd": recorded,
+					"cost_cap_usd":      *capUSD,
+					"status_code":       http.StatusForbidden,
+					"code":              "cost_cap_exceeded",
+					"error":             "plan coding cost cap reached",
+				})
+				writeDispatchError(w, http.StatusForbidden, "cost_cap_exceeded", "payload.plan_id", "plan coding cost cap reached")
+				return
+			}
+		}
 	}
 
 	if h.workflowDispatcher == nil {
@@ -469,6 +644,11 @@ func buildDispatchIntent(callerRun store.Run, callerProfile store.Profile, body 
 	}
 
 	idempotencyKey := strings.TrimSpace(body.IdempotencyKey)
+	// Round-1 F2: a present-but-blank key must not silently degrade
+	// to the legacy attempt-0 identity and dedupe onto a failed run.
+	if body.IdempotencyKey != "" && idempotencyKey == "" {
+		return DispatchIntent{}, "idempotency_key", "invalid_request", http.StatusBadRequest, "idempotency_key must not be blank"
+	}
 	if len(idempotencyKey) > dispatchMaxIdempotencyLen {
 		return DispatchIntent{}, "idempotency_key", "invalid_request", http.StatusBadRequest, fmt.Sprintf("idempotency_key exceeds %d characters", dispatchMaxIdempotencyLen)
 	}

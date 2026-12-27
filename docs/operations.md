@@ -362,6 +362,46 @@ the natural fallback if the denylist posture proves insufficient.
 
 **Related tickets.** BOOP-163, BOOP-158, BOOP-159, BOOP-67.
 
+### Comment-trigger ack reaction (BOOP-170)
+
+**Permission prerequisite.** The platform App must carry `Reactions:
+read & write` ([deployment.md](./deployment.md#github-app-setup) —
+console: Permissions → Reactions). One App serves every tenant, so
+granting it means editing the one platform App, and every
+installation re-accepts the new permission before tokens minted
+afterwards can use it — the same fleet-wide cost as any ceiling
+change in
+[secrets.md](./secrets.md#the-platform-apps-permission-ceiling-boop-564).
+The repository holds no App manifest: the permission set is
+console-only, and these docs are its record.
+
+**Ack behavior.** After a comment-triggered review's Job is created,
+the receiver posts a 👀 reaction on the trigger comment
+(`AddCommentReaction`, handler.go:1862) and logs `add reaction` at
+WARN if the call fails. The attempt is best-effort by design: no
+retry, and a failed ack never blocks or fails the review — the
+runner is already in flight. The reaction is posted only after Job
+creation succeeds, so it never acks a review that did not start. The
+👀 is the trigger author's immediate confirmation that the request
+landed; the review summary follows when the runner finishes.
+
+**BOOP-564 interaction.** Enabling the permission widens the
+installation permission ceiling — the receiver's full-scope
+installation token, which is what `AddCommentReaction` rides. It
+does not widen runner Jobs: per-Job tokens are minted narrowed to
+the profile's `token_permissions` (`review` / `review-autofix`),
+neither profile carries a reactions grant, and the runner never
+posts reactions. The widening is receiver-only.
+
+**Symptoms when withheld.** Every comment-triggered run logs
+`WARN add reaction ... 403 Resource not accessible by integration`,
+and the trigger author sees no 👀 until the review summary posts.
+Grant `Reactions: read & write` on the App, re-open each
+installation to accept it, then re-trigger on a scratch PR: the 👀
+lands and the WARN stops.
+
+**Related tickets.** #1139 (BOOP-170), BOOP-564 (per-Job narrowing).
+
 ### Receiver cannot find tenant PVC + Lease (BOOP-16)
 
 **Background.** The receiver's `resolveTenantPVCLease`
@@ -567,11 +607,16 @@ first. Since BOOP-386 the two 402 shapes behave differently:
 
 - **Permanent 402** (`limit_source: openrouter_credits` in the body —
   the account itself is out of credits) fails on the first attempt.
-  No SDK retries, no stage retries: the walkthrough and narrator
-  guards re-detect the wrapped error and fail the run, and the stage
-  retry helper skips the remaining attempts. The status comment
-  carries the credit-naming message within minutes — the 30-minute
-  `activeDeadlineSeconds` stall is gone.
+  No SDK retries, no stage retries: the walkthrough guard re-detects
+  the wrapped error and fails the run, and the stage retry helper
+  skips the remaining attempts. The one exception is the narrator:
+  credits can run out after the experts already produced findings,
+  and there the narrate stage synthesizes the partial-failure review
+  from those findings (not-an-approval, confidence `low`) instead of
+  discarding them — the synthesis is local and makes no further
+  model call. The status comment carries the credit-naming message
+  within minutes — the 30-minute `activeDeadlineSeconds` stall is
+  gone.
 - **Transient 402** (`in_flight_budget_exhausted` — the in-flight
   budget resets as parallel experts drain) retries in the runner's
   SDK wrapper: Retry-After honoured when the SDK attaches headers,
@@ -582,7 +627,9 @@ first. Since BOOP-386 the two 402 shapes behave differently:
 
 - For a permanent 402: the status comment flips to `failed` within
   minutes with a message naming the 402 and the response body
-  (`OpenRouter completion failed (402): <body>`). A stuck
+  (`OpenRouter completion failed (402): <body>`) — unless the 402 hit
+  only the narrator call, in which case the experts' findings post as
+  a partial review naming the credit exhaustion. A stuck
   `Reviewing <sha>` comment plus a `DeadlineExceeded` Job now
   indicates something else (a hang or a retry storm), not a dead
   account.
@@ -925,6 +972,39 @@ If any gate fails, stop before BOOP-398. Preserve both sets of claims and
 legacy routing. Reverting these manifests does not authorize deleting the
 new pool's PVCs or locked objects. Restore only the reviewed configuration
 through ArgoCD; investigate partial bootstrap using the preceding runbook.
+
+### Release rollback verification
+
+After a rollback (a `sync-image-digests` dispatch per
+[deployment.md](./deployment.md#rollback), merged and synced by
+ArgoCD), verify the running receiver is the version you pinned. The
+manifest alone does not prove it: the receiver reads its env once at
+boot, so a sync that did not roll the pod leaves the old bytes
+running.
+
+1. `GET /api/version` on the receiver returns the stamped `version`
+   and `commit`. It must name the rollback target, not the release
+   being rolled back from:
+
+```sh
+kubectl -n dev-tools run --rm --restart=Never --image=curlimages/curl -- \
+  curl -fsS http://boop-receiver:8080/api/version
+```
+
+2. The boot log agrees: the `receiver_version` / `receiver_commit`
+   fields on the receiver's boot line name the same version and
+   commit, on a pod created after the sync. A boot line from before
+   the sync means the Deployment never rolled — check the ArgoCD sync
+   and the digest pin before assuming the rollback landed.
+
+```sh
+kubectl -n dev-tools logs deploy/boop-receiver --tail=200 \
+  | grep receiver_version
+```
+
+The runner has no endpoint to ask: it is consumed on the next Job
+submit, whose log opens with the runner's `version` / `commit` stamp.
+Check that line on the first review Job after a runner rollback.
 
 ### Per-Job token rotation
 

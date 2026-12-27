@@ -88,6 +88,14 @@ func (h *Handler) RecordRunVerdict(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// BOOP-574 (#1084): wake the foreman workflow of the plan whose
+	// item opened this pull request, if any. Ordinary pull requests
+	// have no plan item and no-op here.
+	if run, runErr := h.store.GetRun(r.Context(), id); runErr == nil {
+		if item, itemErr := h.store.PlanItemByPRRef(r.Context(), run.TenantID, store.FormatPRRef(run.Owner, run.Repo, run.PRNumber)); itemErr == nil {
+			h.notifyForeman(item.PlanID, ForemanSignalVerdict(item.ID))
+		}
+	}
 	stored, err := h.store.GetRunVerdict(r.Context(), id, body.Attempt)
 	if err != nil {
 		h.logger.Warn("read back verdict", "run", id, "attempt", body.Attempt, "err", err)

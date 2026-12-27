@@ -72,60 +72,67 @@ remove this rule. It does not change Go's package or test parallelism
 inside one command. `go vet` and checks that do not use Postgres can
 run alongside it.
 
-The queue records scheduled commands; the OS lock grants exclusive
-execution. Queue wait measures time waiting to acquire that lock.
-The orchestrator is the person or session scheduling tests on that
-shared Postgres instance. Obtain the assigned absolute wrapper path
-from the orchestrator. Automated sessions receive it in their dispatch
-instructions (the "brief"). If the orchestrator has not assigned a
-wrapper, ask them to assign one before running shared database tests;
-do not invent a path.
-Every caller must use that same wrapper and the correct working directory.
-The wrapper must pin one absolute lock-file path internally,
-independent of the caller's working directory. Invoke that exact
-wrapper; do not copy it into a worktree or create a replacement.
-Use the wrapper for each test invocation, not just the final suite.
-Agent tools may start a fresh shell for every call. In each call,
-write the `RECEIVER_TEST_WRAPPER=` assignment using the path supplied
-by the orchestrator, before the Python command in the same shell.
-A variable set or exported in an earlier call may not survive.
-The wrapper does not read this variable from its environment.
+Run every such command through the checked-in `receiver-test` shim
+(`tools/receiver-test`, also symlinked at the repository root). It
+takes the shared lock, runs the command, and prints the result line
+described below. Agent shells start fresh for every call, so put the
+shim on `PATH` in the same shell that runs it:
 
 ```sh
 # From the repository root, in one shell/tool invocation:
-RECEIVER_TEST_WRAPPER='<absolute shared wrapper path supplied by orchestrator>'
-python3 "$RECEIVER_TEST_WRAPPER" make -C apps/receiver test
+export PATH="$PWD/tools:$PATH"
+receiver-test make -C apps/receiver test
 ```
 
 ```sh
 # From apps/receiver, in a separate shell/tool invocation:
-RECEIVER_TEST_WRAPPER='<absolute shared wrapper path supplied by orchestrator>'
-python3 "$RECEIVER_TEST_WRAPPER" go test ./internal/store/ -run 'TestBOOP372' -count=1
+export PATH="<repository root>/tools:$PATH"
+receiver-test go test ./internal/store/ -run 'TestBOOP372' -count=1
 ```
 
-The wrapper and lock are orchestration state outside the repository,
-not files to commit. The lock must cover the entire command and its
-child test processes. Use a process-held OS lock that releases when
-the holder exits, not a persistent "busy" flag. On cancellation or a
-crash, confirm the test processes have stopped before granting the
-next turn. Never delete a lock file to bypass a holder: that can let
-two commands run under different locks.
+The shim resolves the repository from its own location, so the lock
+does not depend on the caller's working directory, and the two
+invocations above also work from the other directory: when the
+relative path a caller names does not exist from the caller's
+directory but does at the repository root or in `apps/receiver`, the
+shim runs the child where it resolves. The lock is one absolute path
+for every checkout on the host (`boop-receiver-test-<uid>.lock` in
+the system temp directory, overridable with
+`BOOP_RECEIVER_TEST_LOCK_FILE`), held with a process-held OS flock
+for the whole child run and released when the holder exits. Never
+delete a lock file to bypass a holder: that can let two commands run
+under different locks. On cancellation or a crash, confirm the test
+processes have stopped before granting the next turn.
 
+Before taking the lock, the shim preflights
+`BOOP_TEST_DATABASE_URL` when it is set: it connects to the DSN's
+host:port and never prints userinfo or credentials. An unreachable
+database is an environment failure, reported distinctly from a test
+failure: the shim exits `125`, does not run the child, and the result
+line names the unreachable endpoint in `wrapper_error` and in
+`database_unreachable`. A missing database and a queued, cancelled,
+or skipped run are likewise not passes, even if a test command exits
+zero. When the variable is unset the preflight is skipped and the
+shim says so on stderr (`database preflight skipped`), so a skipped
+preflight does not read as a passed one.
+
+Use the shim's `RECEIVER_TEST_RESULT` line for queue wait, execution
+time, child exit code or signal, and wrapper errors, not the total
+duration of the shim process. The line is one JSON object with
+`schema_version` 1 and the fields `queue_wait_seconds`,
+`execution_seconds`, `child_exit_code`, `child_signal`, and
+`wrapper_error`; `database_unreachable` is null except when the
+preflight connects and fails (a DSN parse failure leaves it null
+with `wrapper_error` set). See the
+[output contract](../../.opencode/skills/boop-orchestrator/SKILL.md#receiver-lock-wrapper-output).
+Without a wrapper error the shim exits with the child's exit code, or
+`128 + child_signal`; a wrapper failure exits `125`. A non-null
+`wrapper_error` means incomplete validation even if the child exited
+zero, and a missing result line is incomplete validation, not an
+inferred result. Report the exact command and the remaining checks.
 While queued, continue editing, reviewing, or running non-database
 checks. Do not start an unlocked retry or another Postgres instance.
-A queued command is waiting, not stalled. If its owner disappears,
-the orchestrator checks the holder and child processes before
-recovering the queue. Use the wrapper's `RECEIVER_TEST_RESULT` line
-for queue wait, execution time, child exit code or signal, and wrapper errors,
-not the total duration of the Python process. The orchestrator must
-verify that the wrapper meets the
-[output contract](../../.opencode/skills/boop-orchestrator/SKILL.md#receiver-lock-wrapper-output)
-and run its conformance check before dispatch. A non-null
-`wrapper_error` means incomplete validation even if the child exited
-zero. Report missing output as incomplete validation, not an inferred
-result. Include the exact command and remaining checks.
-Queued, cancelled, skipped, or missing-database tests are not passes,
-even if a test command exits zero.
+A queued command is waiting, not stalled.
 
 ## Container
 
@@ -185,6 +192,7 @@ JWT mint. Unset, the admin surface 403s every caller.
 - `POST /webhook/{slug}` — per-tenant webhook entry point (BOOP-22). The Traefik IngressRoute the receiver emits routes `<Host>/webhook/<slug>` here; the slug is the tenant id and HMAC verify uses the tenant's encrypted secret. Handles `pull_request`, `issue_comment`, and the App-management events `installation` / `installation_repositories` (BOOP-23).
 - `POST /webhook/legacy` — legacy single-App webhook entry point. Reserved for the BOOP-22 → BOOP-23 migration window; BOOP-23 drops it once every tenant has migrated.
 - `GET /health` — liveness/readiness
+- `GET /api/version` — unauthenticated build version and commit stamps (`VERSION` / `COMMIT` build args; also stamped onto `/health?deep=1` and the admin system-health body)
 - `GET /auth/tenant/{slug}/login` — start the GitHub OAuth user flow for the tenant (BOOP-24). Seeds the CSRF nonce cookie plus the `boop_oauth_tenant` slug cookie, and redirects to GitHub's authorize endpoint with the per-tenant App's `client_id`.
 - `GET /auth/callback` (`auth.TenantCallbackPath`) — GitHub's OAuth redirect target, static for every tenant (BOOP-24 + BOOP-86). Reads the tenant back out of the slug cookie, exchanges the code via the KMS-decrypted `client_secret`, verifies the `tenant_memberships` row (403 page for non-members), and issues the `boop_session` cookie (HttpOnly / Secure / SameSite=Strict, 24h HS256 JWT). The path is a constant because `main.go` registers it and `redirectURI` builds the `redirect_uri` from it — the same guard the admin routes use, after a bug where the admin `redirect_uri` pointed at this path and every admin sign-in 400'd.
 - `GET /auth/admin/login` — start the platform-admin GitHub OAuth flow (BOOP-87). Seeds the admin state cookie and redirects to GitHub with the platform App's `client_id` and the admin-origin `redirect_uri`.
@@ -209,7 +217,12 @@ JWT mint. Unset, the admin surface 403s every caller.
 - `GET /api/stats` — stats aggregations (data layer; platform-admin gated since BOOP-144)
 - `POST /api/runs/{id}/telemetry` — runner reports final token + cost
 - `GET /api/runs/{id}/learnings` + `POST /api/runs/{id}/learnings` — the repo-scoped knowledge document (BOOP-299). One path, two methods; there is no `prior-findings` / `prior_findings` underscore trap here. Job-token gated, and the `(tenant, owner, repo)` key comes from the run row rather than the body. GET 404s until the repo has a document; POST takes `{body, base_revision}` and 409s on a stale revision so a concurrent run's curation wins instead of being overwritten.
+- `POST /api/runs/{id}/knowledge` — record one learning-runner knowledge entry under a confirmed theme (BOOP-575). Job-token gated and restricted to `learning`-profile runs; the store refuses entries with no run behind them, under an unconfirmed theme, with an unattributed impact claim, or with goal progress against a goal carrying no criteria.
+- `GET /api/tenants/{id}/themes/{themeId}/knowledge` — the theme's knowledge entries with provenance, newest first (member role; BOOP-575).
 - `POST /api/runs/{id}/status` — runner reports lifecycle transitions
+- `POST /api/tenants/{id}/plans/{planId}/approve` — tenant approval of a grouped plan (BOOP-574; session + tenant-admin role). Records actor + time (`ready` -> `approved`); coder dispatch naming the plan refuses fail-closed until this lands.
+- `POST /api/runs/{id}/merge-record` — coding-foreman run reports one merge attempt (BOOP-556 receiver half; job-token, `coding-foreman` profile only). A protection refusal halts the plan.
+- `POST /api/runs/{id}/foreman-slice-result` — coding-foreman slice Job reports its outcome to the durable foreman workflow (job-token, `coding-foreman` profile only).
 
 The data-layer endpoints need `BOOP_DATABASE_URL` (a Postgres DSN;
 BOOP-47). Locally: `make dev-db`, then

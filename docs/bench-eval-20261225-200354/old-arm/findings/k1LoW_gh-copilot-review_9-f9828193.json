@@ -1,0 +1,28 @@
+{
+  "pr": {
+    "repo": "https://github.com/k1LoW/gh-copilot-review",
+    "pr_number": 9,
+    "base": "5f3765a9ef25d9c5a57699418bed105d9ac54691",
+    "head": "f98281938e63acd1d2df9b89d6af98dcf58c9fa8"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "internal/github/github.go",
+      "start_line": 84,
+      "end_line": 84,
+      "message": "These list requests use the API's default page size. A PR with more than 30 commits can make the command compare the review against an older commit. The reviews request below is also unpaginated. It can miss a newer Copilot review. Fetch all pages or use an endpoint that identifies the current head and latest review.",
+      "producer": "boop"
+    },
+    {
+      "file": "internal/github/github.go",
+      "start_line": 116,
+      "end_line": 116,
+      "message": "A commit pushed after the review can retain an older committer timestamp. This can make the comparison report fresh and skip a review of the new head. Can you compare the review's commit SHA with the current head SHA instead?",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 159076
+  }
+}

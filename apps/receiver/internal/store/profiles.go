@@ -5,8 +5,8 @@ package store
 // A profile is the runner type as data. The receiver resolves one per
 // Job, and the profile's fields override the Job builder's defaults.
 //
-// Four profiles exist today: `review`, `review-autofix`, `triage`, and
-// `planning`.
+// Five profiles exist today: `review`, `review-autofix`, `triage`,
+// `planning`, and `coding`.
 // The profile's token_permissions carries the installation-token
 // permission set the Job may mint for itself: a JSON object mapping
 // GitHub permission names to `read` or `write`. The `review` profile
@@ -19,7 +19,11 @@ package store
 // profile (BOOP-572, migration v79) reads repository contents, metadata,
 // and issues, does not write code and cannot push, runs with a 900s
 // deadline on the `light` resource class, and holds `workflow:dispatch`
-// scope. The profile row
+// scope. The `coding` profile (BOOP-573, migration v80) writes code:
+// contents and pull_requests write, narrowed from the same App ceiling
+// as review-autofix, on the standard resource class with an 1800s
+// deadline inside the 3300s token TTL; its trust envelope is recorded
+// in docs/references/2026-12-24-coding-trust-envelope.md. The profile row
 // is the only place a permission set is defined — never a constant in
 // the receiver — so a token is narrowed by exactly what the profile
 // declares, and the App's own permission set is the ceiling no
@@ -73,10 +77,11 @@ func decodeTokenPermissions(raw string) (map[string]string, error) {
 // one facet, so a Job's name and its run's profile agree by
 // construction.
 //
-// Four profiles exist today: `review`, `review-autofix`, `triage`
-// (seeded in migration v77), and `planning` (seeded in migration v79).
-// The rest are the runners the factory phase
-// adds (BOOP-573 to BOOP-575). The list is complete anyway, because the
+// Seven profiles exist today: `review`, `review-autofix`, `triage`
+// (seeded in migration v77), `planning` (seeded in migration v79),
+// `coding` (seeded in migration v80), `coding-foreman` (seeded
+// in migration v81), and `learning` (seeded in migration v82).
+// The list is complete anyway, because the
 // run identity's length budget is a function of the facet: the budget
 // has to hold for every facet the platform may use, not only the ones
 // that exist today.
@@ -99,14 +104,22 @@ const (
 	// write code and cannot push, uses the light resource class
 	// with a 900s deadline, and holds workflow:dispatch scope.
 	ProfilePlanning = "planning"
-	// ProfileCoding is the coding runner's profile (BOOP-573). It
-	// does not exist yet.
+	// ProfileCoding is the coding runner's profile (BOOP-573,
+	// migration v80). It writes the change and opens the pull
+	// request; its token carries contents and pull_requests write.
 	ProfileCoding = "coding"
 	// ProfileCodingForeman is the coding foreman's profile
-	// (BOOP-574). It does not exist yet.
+	// (BOOP-574, migration v81). It groups approved plans into
+	// themes, dispatches coding runners, and merges at acceptance;
+	// its token carries contents and pull_requests write and it
+	// holds workflow:dispatch scope.
 	ProfileCodingForeman = "coding-foreman"
-	// ProfileLearning is the learning runner's profile (BOOP-575).
-	// It does not exist yet.
+	// ProfileLearning is the learning runner's profile (BOOP-575,
+	// migration v82). It reads commits, issues, and pull requests; it
+	// writes no code and cannot push, holds no workflow:dispatch scope,
+	// and its only writes are knowledge entries in the receiver store
+	// (trust envelope in
+	// docs/references/2026-12-24-learning-trust-envelope.md).
 	ProfileLearning = "learning"
 )
 
