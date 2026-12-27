@@ -1,0 +1,101 @@
+name: canary
+
+# Nightly mode=github delivery canary (#875, BOOP-84 harness #1127).
+# Runs the tools/github-smoke harness: it creates a disposable fixture PR
+# in qubitquilt/boop-smoke-scratch, waits for the real BoopPr review, and
+# asserts Job completion, summary landing, artifact mode=github, and a
+# non-degraded summary. Any deviation fails the run and opens exactly one
+# deduped ticket per broken UTC night carrying the workflow + review run
+# ids (harness decision 2026-12-27: date-keyed marker, earlier open
+# tickets do not block, green nights comment recovery, never auto-close).
+#
+# Cadence is a maintainer decision (2026-12-27): daily 06:00 UTC.
+# GitHub cron is UTC, so `0 6 * * *` is 06:00 UTC.
+#
+# The live job needs the BOOP_SMOKE_GH_TOKEN Actions secret (token with
+# org repo-create + PR write + org-installations read + repo delete on
+# qubitquilt; classic scopes repo + admin:org + delete_repo).
+# Until the maintainer sets it, the nightly run fails preflight loudly
+# with that exact blocker instead of passing silently. The optional
+# BOOP_SMOKE_ADMIN_SESSION_COOKIE secret enables the strict manifest
+# fetch on manual runs only (session JWTs live 24h; see
+# tools/github-smoke/README.md).
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "nightly (full smoke + ticket), preflight (no mutation), or seed-invalid-token (revoked-token drill)"
+        required: true
+        default: nightly
+        type: choice
+        options:
+          - nightly
+          - preflight
+          - seed-invalid-token
+  pull_request:
+    paths:
+      - "tools/github-smoke/**"
+      - ".github/workflows/canary.yaml"
+  push:
+    branches: [main]
+    paths:
+      - "tools/github-smoke/**"
+      - ".github/workflows/canary.yaml"
+
+concurrency:
+  group: canary-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  unit:
+    # PR/push coverage for the harness assertion logic. The live canary
+    # job below never runs on pull_request events.
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: boop-runner-set
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: github-smoke unit tests
+        run: node --test tools/github-smoke/smoke.test.mjs
+
+  canary:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: boop-runner-set
+    # The review Job budget is 30 min; the harness polls 35 min. 50 leaves
+    # room for repo/PR setup, teardown or ticket creation, and checkout.
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: github-smoke unit tests
+        run: node --test tools/github-smoke/smoke.test.mjs
+      - name: mode=github live canary (nightly)
+        if: github.event_name == 'schedule' || inputs.mode == 'nightly'
+        env:
+          BOOP_SMOKE_GH_TOKEN: ${{ secrets.BOOP_SMOKE_GH_TOKEN }}
+          BOOP_SMOKE_ADMIN_SESSION_COOKIE: ${{ secrets.BOOP_SMOKE_ADMIN_SESSION_COOKIE }}
+        run: node tools/github-smoke/smoke.mjs --nightly "$(date -u +%F)"
+      - name: preflight only (manual dispatch)
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preflight'
+        env:
+          BOOP_SMOKE_GH_TOKEN: ${{ secrets.BOOP_SMOKE_GH_TOKEN }}
+        run: node tools/github-smoke/smoke.mjs --preflight-only
+      - name: seeded revoked-token drill (manual dispatch)
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'seed-invalid-token'
+        run: node tools/github-smoke/smoke.mjs --seed-invalid-token
