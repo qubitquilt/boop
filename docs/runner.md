@@ -209,8 +209,10 @@ dispatch** — the path a review takes when the plan cannot be produced
   placeholder for a panel that ran nobody. The BOOP-94 mechanical gate
   is no exception (#1136): it still skips the panel, but it records its
   reason (`mechanical change; walkthrough-only review`) as a failed
-  expert, so the placeholder takes the partial-failure shape at
-  confidence `low` and the posted body says the run is not an approval.
+  expert, so the placeholder takes the degraded shape at confidence
+  `low`. The body says the run is not an approval, names the mechanical
+  gate, and gives no expert-failure advice, because re-triggering or
+  pinning a model cannot clear that gate.
   A fallback run is
   surfaced to the author: the narrate stage adds a coverage gap, the
   summary stage appends a `**Review plan fallback:**` block naming the

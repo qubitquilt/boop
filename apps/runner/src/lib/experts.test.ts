@@ -20,6 +20,7 @@ import {
 } from "./experts.ts";
 import { parseReviewOutput } from "./openrouter.ts";
 import { countDrift, lint } from "./ste-lint.ts";
+import { EmptyPanelError } from "./empty_panel.ts";
 import {
   buildPriorAdjudications,
   renderPriorAdjudicationsBlock,
@@ -1539,6 +1540,64 @@ test("placeholderNarrate: partial-failure summary passes the parser's shape gate
   const parsed = parseReviewOutput(wrapped);
   assert.equal(parsed.parseError, null, `partial-failure placeholder failed parse: ${parsed.parseError}`);
   assert.equal(parsed.confidence, "low");
+});
+
+test("placeholderNarrate: a real expert failure keeps the model-failure next steps", () => {
+  // The gate-specific variant below must not leak into the real
+  // failure path: a failed expert is a model/dispatch problem, and
+  // its advice stays the one that can address it.
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [{ name: "unhandled-failures", err: new Error("upstream 5xx") }],
+    },
+  );
+  assert.match(placeholder.summary, /dispatched experts failed before producing findings/);
+  assert.match(placeholder.summary, /Re-trigger with `@BoopPr review`/);
+  assert.match(placeholder.summary, /Pin a different expert model/);
+});
+
+test("placeholderNarrate: the mechanical gate does not blame the experts or send a loop", () => {
+  // #1136: the BOOP-94 skip is a deliberate empty panel. The
+  // expert-failure narrative and its model-centric advice are both
+  // wrong for it: no model was involved, and neither a re-trigger
+  // nor a model pin can clear the gate. The not-an-approval contract
+  // and the recorded reason stay.
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [
+        {
+          name: "(no expert dispatched)",
+          err: new EmptyPanelError(
+            "mechanical change; walkthrough-only review",
+            "mechanical-gate",
+          ),
+        },
+      ],
+    },
+  );
+  assert.equal(placeholder.confidence, "low");
+  assert.match(placeholder.summary, /not an approval/i);
+  assert.match(placeholder.summary, /mechanical change; walkthrough-only review/);
+  assert.match(placeholder.summary, /mechanical gate/);
+  assert.doesNotMatch(placeholder.summary, /dispatched experts failed/i);
+  assert.doesNotMatch(placeholder.summary, /Re-trigger/i);
+  assert.doesNotMatch(placeholder.summary, /Pin a different expert model/i);
+  const report = lint(placeholder.summary, "narrate.summary");
+  assert.equal(
+    countDrift([report]),
+    0,
+    `the placeholder must ship lint-clean: ${JSON.stringify(report.violations)}`,
+  );
 });
 
 // QUB-NNN: per-expert model + temperature from ctx.agentSettings.

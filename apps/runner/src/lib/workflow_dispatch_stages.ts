@@ -37,6 +37,7 @@ import {
 import { mergeChunkOutcomes, type ChunkOutcome } from "./chunk_merge.ts";
 import { recordUnits, unitsFromPlan } from "./reading_coverage.ts";
 import { lensContributed } from "./lens_telemetry.ts";
+import { EmptyPanelError, type EmptyPanelCause } from "./empty_panel.ts";
 import {
   FLAG_CHUNKING,
   FLAG_REVIEW_DEPTH,
@@ -156,7 +157,7 @@ async function applyDispatchDecisions(
   // decision; the failure text carries the reason to the author.
   const reason = "mechanical change; walkthrough-only review";
   deps.log("dispatch", reason, { names: [] });
-  recordEmptyPanel(deps, state, reason);
+  recordEmptyPanel(deps, state, reason, { cause: "mechanical-gate" });
   return true;
 }
 
@@ -299,16 +300,26 @@ export function recordEmptyPanel(
   deps: Deps,
   state: State,
   reason: string,
-  logMsg = "the expert panel was empty; this is not a clean pass",
-  logStage = "dispatch",
+  opts: {
+    logMsg?: string;
+    logStage?: string;
+    cause?: EmptyPanelCause;
+  } = {},
 ): Array<{ name: string; err: unknown }> {
+  const {
+    logMsg = "the expert panel was empty; this is not a clean pass",
+    logStage = "dispatch",
+    cause = "empty-panel",
+  } = opts;
   if ((state.dispatchedExperts || []).length > 0) return state.failedExperts || [];
   if ((state.failedExperts || []).length > 0) return state.failedExperts || [];
   if ((state.lensTelemetry || []).some(lensContributed)) {
     return state.failedExperts || [];
   }
   deps.errlog(logStage, logMsg, { reason });
-  state.failedExperts = [{ name: "(no expert dispatched)", err: new Error(reason) }];
+  state.failedExperts = [
+    { name: "(no expert dispatched)", err: new EmptyPanelError(reason, cause) },
+  ];
   return state.failedExperts;
 }
 
@@ -333,7 +344,7 @@ function failEmptyDispatch(deps: Deps, state: State): void {
     deps,
     state,
     "dispatch resolved to zero skills; the resolved menu was empty or all candidates were filtered",
-    "dispatch resolved to zero skills; partial-failure review",
+    { logMsg: "dispatch resolved to zero skills; partial-failure review" },
   );
 }
 
@@ -513,7 +524,7 @@ export async function packetDispatchSubStage(
       deps,
       state,
       "the review plan carries no packet",
-      "the review plan carries no packet; partial-failure review",
+      { logMsg: "the review plan carries no packet; partial-failure review" },
     );
   }
   // BOOP-1379: record the run's units on the coverage tracker.

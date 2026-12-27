@@ -454,8 +454,10 @@ async function produceNarrateReview(
       deps,
       state,
       "the dispatch produced no expert and recorded no reason",
-      "an empty expert panel reached the placeholder; not a clean pass",
-      "narrate",
+      {
+        logMsg: "an empty expert panel reached the placeholder; not a clean pass",
+        logStage: "narrate",
+      },
     );
     const failedExpertCount = state.failedExperts?.length ?? 0;
     deps.log("narrate", "placeholder used (0 findings)", {

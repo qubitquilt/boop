@@ -340,6 +340,12 @@ test("#1136: the mechanical gate degrades the review instead of approving it", a
   assert.doesNotMatch(state.review.summary, /No blocking issues found/);
   assert.match(state.review.summary, /not an approval/i);
   assert.match(state.review.summary, /mechanical change; walkthrough-only review/);
+  // The body names the gate, not a failed model, and gives no advice
+  // that the gate would just reproduce on the next run.
+  assert.match(state.review.summary, /mechanical gate/);
+  assert.doesNotMatch(state.review.summary, /dispatched experts failed/i);
+  assert.doesNotMatch(state.review.summary, /Re-trigger/i);
+  assert.doesNotMatch(state.review.summary, /Pin a different expert model/i);
   assert.equal(state.review.confidence, "low");
 });
 
