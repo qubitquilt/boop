@@ -27,7 +27,7 @@ export const SKILLS = { skills: [] };
 // the spec's lens row is unambiguous.
 export const TENANT_SKILLS = {
   skills: [],
-  plan: "solo",
+  plan: "free",
   quota: 3,
   eligible_count: 0,
 };
@@ -191,7 +191,7 @@ export const TENANT_PERSONAS = {
       id: "plain-spoken",
       display_name: "Plain spoken",
       description: "Short sentences. No jargon. The finding first.",
-      tier_min: "solo",
+      tier_min: "free",
     },
     {
       id: "warm-mentor",
