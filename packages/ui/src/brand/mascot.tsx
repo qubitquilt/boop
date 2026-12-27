@@ -30,7 +30,12 @@ export type MascotProps = {
   variant?: MascotVariant;
   /** The "booped" state — the nose squashes and the ring pulses. */
   booped?: boolean;
-  /** Whether the canvas behind the mark is the light or the dark one. */
+  /**
+   * Optional explicit canvas theme. When omitted, adaptive surfaces and
+   * strokes read CSS custom properties (`--secondary`, `--border`,
+   * `--card`, `--foreground`, `--link`) so the mark follows light and
+   * dark mode automatically without prop plumbing.
+   */
   theme?: "light" | "dark";
   onClick?: () => void;
   className?: string;
@@ -40,11 +45,15 @@ export function BoopMascot({
   size = 180,
   variant = "full",
   booped = false,
-  theme = "dark",
+  theme,
   onClick,
   className = "",
 }: MascotProps): ReactNode {
   const isLight = theme === "light";
+  const plateFill = theme ? (isLight ? "#F5F3FF" : "#13111C") : "var(--secondary)";
+  const plateStroke = theme ? (isLight ? "#C4B5FD" : "#2E2640") : "var(--border)";
+  const badgeCutout = theme ? (isLight ? "#FFFFFF" : "#0B0A10") : "var(--card)";
+  const wordmarkFill = theme ? (isLight ? "#1E1035" : "#FFFFFF") : "var(--foreground)";
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
 
   if (variant === "head") {
@@ -95,8 +104,8 @@ export function BoopMascot({
           width="108"
           height="108"
           rx="28"
-          fill={isLight ? "#F5F3FF" : "#13111C"}
-          stroke={isLight ? "#C4B5FD" : "#2E2640"}
+          fill={plateFill}
+          stroke={plateStroke}
           strokeWidth="3"
         />
 
@@ -188,7 +197,7 @@ export function BoopMascot({
           cy="95"
           r="14"
           fill="#10B981"
-          stroke={isLight ? "#FFFFFF" : "#0B0A10"}
+          stroke={badgeCutout}
           strokeWidth="4"
         />
         <path
@@ -202,8 +211,37 @@ export function BoopMascot({
     );
   }
 
-  const strokePrimary = variant === "outline" && isLight ? "#5B21B6" : "#DDD6FE";
-  const headStroke = variant === "outline" && isLight ? "#6D28D9" : "#EDE9FE";
+  const strokePrimary =
+    variant === "outline"
+      ? theme
+        ? isLight
+          ? "#5B21B6"
+          : "#DDD6FE"
+        : "var(--link)"
+      : "#DDD6FE";
+  const headStroke =
+    variant === "outline"
+      ? theme
+        ? isLight
+          ? "#6D28D9"
+          : "#EDE9FE"
+        : "var(--link)"
+      : "#EDE9FE";
+  const outlineEarStroke =
+    variant === "outline"
+      ? theme
+        ? isLight
+          ? "#6D28D9"
+          : "#C4B5FD"
+        : "var(--link)"
+      : "#C4B5FD";
+  const outlineHeadFill = theme
+    ? isLight
+      ? "#F5F3FF"
+      : "#0B0A10"
+    : "var(--secondary)";
+  const bracketLeftFill = theme ? (isLight ? "#7C3AED" : "#A78BFA") : "var(--link)";
+  const bracketRightFill = theme ? (isLight ? "#059669" : "#10B981") : "var(--success-foreground)";
 
   return (
     <svg
@@ -288,11 +326,11 @@ export function BoopMascot({
       />
 
       {/* The floating code brackets */}
-      <g opacity={isLight ? "0.9" : "0.75"}>
+      <g opacity={theme ? (isLight ? "0.9" : "0.75") : "0.85"}>
         <text
           x="34"
           y="108"
-          fill={isLight ? "#7C3AED" : "#A78BFA"}
+          fill={bracketLeftFill}
           fontFamily="'Source Code Pro', monospace"
           fontWeight="bold"
           fontSize="24"
@@ -302,7 +340,7 @@ export function BoopMascot({
         <text
           x="258"
           y="168"
-          fill={isLight ? "#059669" : "#10B981"}
+          fill={bracketRightFill}
           fontFamily="'Source Code Pro', monospace"
           fontWeight="bold"
           fontSize="24"
@@ -353,14 +391,14 @@ export function BoopMascot({
       <path
         d="M88 94 C66 64, 102 44, 128 62 L106 112 Z"
         fill={variant === "outline" ? "none" : `url(#boopEar-${uid})`}
-        stroke={variant === "outline" && isLight ? "#6D28D9" : "#C4B5FD"}
+        stroke={outlineEarStroke}
         strokeWidth="5"
         strokeLinejoin="round"
       />
       <path
         d="M252 94 C274 64, 238 44, 212 62 L234 112 Z"
         fill={variant === "outline" ? "none" : `url(#boopEar-${uid})`}
-        stroke={variant === "outline" && isLight ? "#6D28D9" : "#C4B5FD"}
+        stroke={outlineEarStroke}
         strokeWidth="5"
         strokeLinejoin="round"
       />
@@ -372,13 +410,7 @@ export function BoopMascot({
         width="152"
         height="126"
         rx="60"
-        fill={
-          variant === "outline"
-            ? isLight
-              ? "#F5F3FF"
-              : "#0B0A10"
-            : `url(#boopBodyCoat-${uid})`
-        }
+        fill={variant === "outline" ? outlineHeadFill : `url(#boopBodyCoat-${uid})`}
         stroke={headStroke}
         strokeWidth="5"
       />
@@ -558,7 +590,7 @@ export function BoopMascot({
         x="160"
         y="302"
         textAnchor="middle"
-        fill={isLight ? "#1E1035" : "#FFFFFF"}
+        fill={wordmarkFill}
         fontFamily="'Atkinson Hyperlegible Next', system-ui, sans-serif"
         fontWeight="700"
         fontSize="44"

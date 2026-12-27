@@ -9,8 +9,10 @@ import {
   Button,
   EmptyState,
   FormField,
+  GuideCallout,
   Input,
   PageContainer,
+  PageHeader,
   Surface,
   SurfaceHeaderTitle,
   Tabs,
@@ -271,41 +273,48 @@ export function GoalsView({
 
   return (
     <PageContainer gap="gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 basis-[240px]">
-          <h1 className="m-0 text-[length:var(--boop-font-size-2xl)] font-[570] leading-tight tracking-[-0.025em] text-foreground">
-            Goals
-          </h1>
-          <p className="mt-1 mb-0 text-sm text-muted-foreground">
-            Define what this workspace wants built and the acceptance criteria
-            reviews measure against. {GOAL_STATE_CONTROL_COPY}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="primary"
-            onClick={() => {
-              setShowGoalForm((prev) => !prev);
-              setShowInitiativeForm(false);
-            }}
-            aria-expanded={showGoalForm}
-          >
-            {showGoalForm ? "Close goal form" : "New goal"}
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => {
-              setShowInitiativeForm((prev) => !prev);
-              setShowGoalForm(false);
-            }}
-            aria-expanded={showInitiativeForm}
-          >
-            {showInitiativeForm ? "Close initiative form" : "New initiative"}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title="Goals & Plans"
+        subtitle={`Define what this workspace wants built and the acceptance criteria reviews measure against. ${GOAL_STATE_CONTROL_COPY}`}
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => {
+                setShowGoalForm((prev) => !prev);
+                setShowInitiativeForm(false);
+              }}
+              aria-expanded={showGoalForm}
+            >
+              {showGoalForm ? "Close goal form" : "New goal"}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setShowInitiativeForm((prev) => !prev);
+                setShowGoalForm(false);
+              }}
+              aria-expanded={showInitiativeForm}
+            >
+              {showInitiativeForm ? "Close initiative form" : "New initiative"}
+            </Button>
+          </>
+        }
+      />
+
+      <GuideCallout
+        id="goals-guide"
+        title="How to kick off a plan"
+        badge={{ label: "Factory workflow", tone: "preview" }}
+        description="Plans turn a goal and its linked tickets into theme-grouped work items with scope and definition of done."
+        steps={[
+          { label: "Write a Goal & Criteria", detail: "Set what success looks like for reviews." },
+          { label: "Link Tickets", detail: "Attach GitHub issues or authored tickets to the goal.", href: `/t/${encodeURIComponent(slug)}/tickets` },
+          { label: "Confirm Themes & Generate Plan", detail: "Open a goal's Plan tab and click Generate plan.", href: `/t/${encodeURIComponent(slug)}/knowledge?tab=themes` },
+        ]}
+      />
 
       {initialError ? (
         <Alert variant="destructive" role="alert">

@@ -1098,7 +1098,8 @@ export interface paths {
          */
         get: operations["listTenantTickets"];
         put?: never;
-        post?: never;
+        /** Author a new tenant ticket (source=authored; tenant member). */
+        post: operations["createTenantTicket"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1258,7 +1259,8 @@ export interface paths {
          */
         get: operations["getTenantGoalPlan"];
         put?: never;
-        post?: never;
+        /** Enqueue a durable planning run for a goal (tenant admin). */
+        post: operations["kickoffTenantGoalPlan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1282,6 +1284,142 @@ export interface paths {
          *     with 409.
          */
         post: operations["approveTenantPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/knowledge/learnings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List per-repository learnings documents for a tenant (tenant member). */
+        get: operations["listTenantLearnings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/knowledge/learnings/{owner}/{repo}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Create or update a repository learnings document with optimistic revision locking (tenant admin). */
+        put: operations["putTenantLearning"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/knowledge/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List approved and candidate mined review rules for a tenant (tenant member). */
+        get: operations["listTenantMinedRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/knowledge/rules/{ruleId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve a candidate mined rule for future reviews (tenant admin). */
+        post: operations["approveTenantMinedRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/knowledge/rules/{ruleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Dismiss or delete a mined rule (tenant admin). */
+        delete: operations["deleteTenantMinedRule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/knowledge/risk-areas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List known bug-prone risk areas across a tenant's repositories (tenant member). */
+        get: operations["listTenantRiskAreas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/routing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List effective event-to-profile routing rules for a tenant (tenant member). */
+        get: operations["listTenantRouting"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/routing/{eventType}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Enable or disable a platform-allowed webhook event route for a tenant (tenant admin). */
+        put: operations["putTenantRouting"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4643,7 +4781,9 @@ export interface components {
             owner?: string;
             repo?: string;
             number?: number;
+            /** @description Optional goal ID to adopt the ticket onto at creation time. */
             goal_id?: string;
+            /** @description Optional theme ID to attach to the adoption; requires goal_id. */
             theme_id?: string;
             triage_verdict?: components["schemas"]["TriageVerdict"];
             /** Format: date-time */
@@ -4689,7 +4829,9 @@ export interface components {
         TicketAdoption: {
             id: string;
             ticket_id: string;
+            /** @description Optional goal ID to adopt the ticket onto at creation time. */
             goal_id: string;
+            /** @description Optional theme ID to attach to the adoption; requires goal_id. */
             theme_id?: string;
             adopted_by: string;
             /** Format: date-time */
@@ -4699,10 +4841,114 @@ export interface components {
             tickets: components["schemas"]["Ticket"][];
             next_cursor?: string;
         };
+        CreateTicketRequest: {
+            title: string;
+            body?: string;
+            owner?: string;
+            repo?: string;
+            /** @description Optional goal ID to adopt the ticket onto at creation time. */
+            goal_id?: string;
+            /** @description Optional theme ID to attach to the adoption; requires goal_id. */
+            theme_id?: string;
+        };
+        TicketLineageSummary: {
+            prs: string[];
+            runs: string[];
+        };
+        /**
+         * @description Response for a planning kickoff request. run_id and workflow_id are
+         *     deterministically derived from the tenant, facet, owner, repo, and
+         *     anchor ticket so repeated calls for the same anchor ticket dedupe in
+         *     the workflow engine rather than creating duplicate runs.
+         */
+        KickoffPlanResponse: {
+            /** @description Workflow kickoff status ("queued"). */
+            status: string;
+            workflow_id: string;
+            run_id: string;
+            goal_id: string;
+        };
+        RepoLearning: {
+            owner: string;
+            repo: string;
+            body: string;
+            /** Format: int64 */
+            revision: number;
+            updated_run_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        PutRepoLearningRequest: {
+            body: string;
+            /**
+             * Format: int64
+             * @description Optimistic concurrency revision. Use 0 to create a new learnings document; values >= 1 must match the current stored revision or the write returns 409 Conflict.
+             */
+            expected_revision: number;
+        };
+        TenantLearningsResponse: {
+            learnings: components["schemas"]["RepoLearning"][];
+        };
+        MinedRule: {
+            /** Format: int64 */
+            id: number;
+            rule_body: string;
+            source_prs: number[];
+            /** Format: double */
+            confidence: number;
+            approved: boolean;
+            approved_by: string;
+            /** Format: date-time */
+            approved_at?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TenantMinedRulesResponse: {
+            approved: components["schemas"]["MinedRule"][];
+            candidates: components["schemas"]["MinedRule"][];
+        };
+        RiskArea: {
+            owner: string;
+            repo: string;
+            path: string;
+            /** Format: int64 */
+            line_start: number;
+            /** Format: int64 */
+            line_end: number;
+            fixing_pr: string;
+            bug_kind: string;
+            severity_at_fix: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        TenantRiskAreasResponse: {
+            risk_areas: components["schemas"]["RiskArea"][];
+        };
+        TenantRoutingRule: {
+            event_type: string;
+            profile_name: string;
+            enabled: boolean;
+            platform_enabled: boolean;
+            can_override: boolean;
+            overridden: boolean;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        PutTenantRoutingRequest: {
+            enabled: boolean;
+        };
+        TenantRoutingResponse: {
+            rules: components["schemas"]["TenantRoutingRule"][];
+        };
         TenantTicketDetailResponse: {
             ticket: components["schemas"]["Ticket"];
             adoptions: components["schemas"]["TicketAdoption"][];
             triage_verdict?: components["schemas"]["TriageVerdict"];
+            lineage?: components["schemas"]["TicketLineageSummary"];
         };
         TenantTicketAdoptRequest: {
             goal_id: string;
@@ -7724,6 +7970,37 @@ export interface operations {
             503: components["responses"]["DataLayerDisabled"];
         };
     };
+    createTenantTicket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTicketRequest"];
+            };
+        };
+        responses: {
+            /** @description The created ticket. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ticket"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
     getTenantTicket: {
         parameters: {
             query?: never;
@@ -8053,6 +8330,35 @@ export interface operations {
             503: components["responses"]["DataLayerDisabled"];
         };
     };
+    kickoffTenantGoalPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                goalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Planning workflow enqueued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KickoffPlanResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
     approveTenantPlan: {
         parameters: {
             query?: never;
@@ -8085,6 +8391,238 @@ export interface operations {
                 };
                 content?: never;
             };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantLearnings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Per-repository learnings documents. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantLearningsResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    putTenantLearning: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutRepoLearningRequest"];
+            };
+        };
+        responses: {
+            /** @description The saved learnings document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepoLearning"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Revision conflict — reload the document before saving. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParamError"];
+                };
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantMinedRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Approved and candidate mined rules. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantMinedRulesResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    approveTenantMinedRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                ruleId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The approved rule. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MinedRule"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    deleteTenantMinedRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                ruleId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantRiskAreas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Risk areas recorded for the tenant. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRiskAreasResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantRouting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Effective routing rules with override bounds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRoutingResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    putTenantRouting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                eventType: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutTenantRoutingRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated effective routing rule. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRoutingRule"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };

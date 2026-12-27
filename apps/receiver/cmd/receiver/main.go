@@ -816,6 +816,8 @@ func main() {
 	// BOOP-560 (#1070): first-class tenant tickets and adoption.
 	mux.HandleFunc("GET /api/tenants/{id}/tickets", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantTicketsList))))
+	mux.HandleFunc("POST /api/tenants/{id}/tickets", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantTicketCreate))))
 	mux.HandleFunc("GET /api/tenants/{id}/tickets/{ticketId}", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantTicketGet))))
 	mux.HandleFunc("POST /api/tenants/{id}/tickets/{ticketId}/adopt", enforceJSONAccept(
@@ -840,10 +842,30 @@ func main() {
 	// BOOP-572 (#1082): latest durable development plan for a goal.
 	mux.HandleFunc("GET /api/tenants/{id}/goals/{goalId}/plan", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalPlanGet))))
+	mux.HandleFunc("POST /api/tenants/{id}/goals/{goalId}/plan", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantGoalPlanKickoff))))
 	// BOOP-574 (#1084): tenant approval of a grouped plan, the gate
 	// before any coder dispatch (trust envelope decision 3).
 	mux.HandleFunc("POST /api/tenants/{id}/plans/{planId}/approve", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantPlanApprove))))
+	// Unified Knowledge Hub APIs (repo learnings, mined rules, risk areas).
+	mux.HandleFunc("GET /api/tenants/{id}/knowledge/learnings", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantLearningsList))))
+	mux.HandleFunc("PUT /api/tenants/{id}/knowledge/learnings/{owner}/{repo}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantLearningPut))))
+	mux.HandleFunc("GET /api/tenants/{id}/knowledge/rules", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantMinedRulesList))))
+	mux.HandleFunc("POST /api/tenants/{id}/knowledge/rules/{ruleId}/approve", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantMinedRuleApprove))))
+	mux.HandleFunc("DELETE /api/tenants/{id}/knowledge/rules/{ruleId}",
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantMinedRuleDelete)))
+	mux.HandleFunc("GET /api/tenants/{id}/knowledge/risk-areas", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRiskAreasList))))
+	// Effective event-to-profile routing rules with BOOP-563 tenant bounds.
+	mux.HandleFunc("GET /api/tenants/{id}/routing", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRoutingList))))
+	mux.HandleFunc("PUT /api/tenants/{id}/routing/{eventType}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantRoutingPut))))
 	// BOOP-41: repos + members management. Tenant-admin
 	// only; repos reuse the onboarding core, members guard
 	// the last admin in the store (409 on the block).

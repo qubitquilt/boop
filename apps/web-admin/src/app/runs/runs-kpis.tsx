@@ -138,10 +138,10 @@ export function RunsKpis({ runs, limit }: RunsKpisProps) {
             <div
               className={
                 kpi.tone === "good"
-                  ? "mt-0.5 font-code text-2xl font-bold text-tier-optional"
+                  ? "mt-0.5 font-mono text-2xl font-bold text-tier-optional"
                   : kpi.tone === "bad"
-                    ? "mt-0.5 font-code text-2xl font-bold text-tier-blocking"
-                    : "mt-0.5 font-code text-2xl font-bold text-foreground"
+                    ? "mt-0.5 font-mono text-2xl font-bold text-tier-blocking"
+                    : "mt-0.5 font-mono text-2xl font-bold text-foreground"
               }
             >
               {kpi.value}

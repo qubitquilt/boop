@@ -118,13 +118,14 @@ export function PersonaPreviewInner() {
           />
         }
       >
-        {loadError ? (
-          <p role="alert" className="text-sm text-destructive">
-            {loadError}
-          </p>
-        ) : null}
+        <div className="flex flex-col gap-4">
+          {loadError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {loadError}
+            </p>
+          ) : null}
 
-        <div className={FIELD}>
+          <div className={FIELD}>
           <Label htmlFor="preview-persona" className={LABEL_TEXT}>Persona</Label>
           <Select value={selected} onValueChange={setSelected}>
             <SelectTrigger id="preview-persona" size="sm" className="w-full max-w-sm">
@@ -185,11 +186,12 @@ export function PersonaPreviewInner() {
           </Button>
         </div>
 
-        {error ? (
-          <p role="alert" className="mt-4 text-sm text-destructive">
-            {error}
-          </p>
-        ) : null}
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </div>
       </Surface>
 
       {preview ? (

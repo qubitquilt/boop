@@ -1,23 +1,24 @@
 import Link from "next/link";
-import { KpiCard, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { KpiCard, PageHeader, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { buttonVariants } from "@boop/ui/components/ui/button";
 import type { KpiBlock } from "@boop/api-client/admin";
 import { adminApi } from "../lib/admin-api";
 
-
-// Static page title. The page renders as "Welcome" via the root
-// layout's "%s · <app>" template.
 export const metadata = { title: "Welcome" };
 
-// BOOP-141: the home page is real now — the four numbers come
-// from the /api/admin/metrics KPI block, each card linking to
-// its page. The server-side composition follows the metrics
-// page's parallel-fetch pattern including its catch-to-null
-// lesson, but a failed section logs in dev instead of
-// disappearing silently (the model-mix silent catch once hid
-// a broken panel).
-
 export const dynamic = "force-dynamic";
+
+const QUICK_LINKS = [
+  { href: "/tenants", title: "Tenants", detail: "List, drill in, configure." },
+  { href: "/queue", title: "Queue", detail: "Waiting and parked review jobs." },
+  { href: "/runs", title: "Runs", detail: "Every run, cross-tenant." },
+  { href: "/system", title: "System", detail: "Health, stuck runs, fleet." },
+  { href: "/metrics", title: "Metrics", detail: "Runs, cost, errors." },
+  { href: "/retrospectives", title: "Retrospectives", detail: "Effectiveness by stratum." },
+  { href: "/audit", title: "Audit", detail: "Platform event log." },
+  { href: "/billing", title: "Billing", detail: "Spend per tenant." },
+  { href: "/settings", title: "Settings", detail: "Profiles, flags, admins, brand." },
+] as const;
 
 export default async function Page() {
   const api = await adminApi();
@@ -51,28 +52,18 @@ export default async function Page() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-[1080px] p-[var(--boop-gutter)]">
-      {/* wrap: at phone width the action cannot sit beside the title
-          block without squeezing the lead copy into a two-word-per-line
-          column, so it drops below instead. */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0 flex-[1_1_240px]">
-          <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
-            Welcome
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Platform overview. The system page watches the review fleet.
-          </p>
-        </div>
-        <Link href="/system" className={buttonVariants()}>
-          Open system health
-        </Link>
-      </div>
+    <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-6 p-[var(--boop-gutter)]">
+      <PageHeader
+        title="Platform overview"
+        subtitle="Fleet throughput, active tenants, and review health at a glance."
+        actions={
+          <Link href="/system" className={buttonVariants()}>
+            Open system health
+          </Link>
+        }
+      />
 
-      {/* auto-fit, not repeat(4, …): four cards across a phone pane means
-          four ~60px slivers. minmax(min(100%, 220px), 1fr) keeps each card
-          readable and drops to 2x2 then 1-up. */}
-      <div className="mb-6 grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-2.5">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-2.5">
         {cards.map((c) => (
           <Link
             key={c.label}
@@ -94,15 +85,7 @@ export default async function Page() {
         padding="var(--boop-spacing-lg)"
       >
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-4">
-          {[
-            { href: "/tenants", title: "Tenants", detail: "List, drill in, configure." },
-            { href: "/runs", title: "Runs", detail: "Every run, cross-tenant." },
-            { href: "/system", title: "System", detail: "Health, stuck runs, fleet." },
-            { href: "/metrics", title: "Metrics", detail: "Runs, cost, errors." },
-            { href: "/audit", title: "Audit", detail: "Platform event log." },
-            { href: "/billing", title: "Billing", detail: "Spend per tenant." },
-            { href: "/settings", title: "Settings", detail: "Admins, flags, personas." },
-          ].map((link) => (
+          {QUICK_LINKS.map((link) => (
             <Link
               key={link.href}
               href={link.href}

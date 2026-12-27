@@ -1331,6 +1331,20 @@ type CreateInitiativeRequest struct {
 	Title    string  `json:"title"`
 }
 
+// CreateTicketRequest defines model for CreateTicketRequest.
+type CreateTicketRequest struct {
+	Body *string `json:"body,omitempty"`
+
+	// GoalId Optional goal ID to adopt the ticket onto at creation time.
+	GoalId *string `json:"goal_id,omitempty"`
+	Owner  *string `json:"owner,omitempty"`
+	Repo   *string `json:"repo,omitempty"`
+
+	// ThemeId Optional theme ID to attach to the adoption; requires goal_id.
+	ThemeId *string `json:"theme_id,omitempty"`
+	Title   string  `json:"title"`
+}
+
 // CriterionDimension Closed platform-fixed criterion evaluation dimension (BOOP-552,
 // BOOP-551). Mirrors apps/runner/src/lib/decisions/criteria.ts and
 // docs/design/styleguide.md §7.4.
@@ -1489,6 +1503,19 @@ type Initiative struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// KickoffPlanResponse Response for a planning kickoff request. run_id and workflow_id are
+// deterministically derived from the tenant, facet, owner, repo, and
+// anchor ticket so repeated calls for the same anchor ticket dedupe in
+// the workflow engine rather than creating duplicate runs.
+type KickoffPlanResponse struct {
+	GoalId string `json:"goal_id"`
+	RunId  string `json:"run_id"`
+
+	// Status Workflow kickoff status ("queued").
+	Status     string `json:"status"`
+	WorkflowId string `json:"workflow_id"`
+}
+
 // KnowledgeEntry One thing the learning runner learned about a confirmed theme, with
 // provenance (BOOP-575, #1085): the run it came from, the ticket or
 // commit it came from (and the pull request when present), when it
@@ -1610,6 +1637,19 @@ type MergeRecord struct {
 
 // MergeRecordOutcome defines model for MergeRecord.Outcome.
 type MergeRecordOutcome string
+
+// MinedRule defines model for MinedRule.
+type MinedRule struct {
+	Approved   bool       `json:"approved"`
+	ApprovedAt *time.Time `json:"approved_at,omitempty"`
+	ApprovedBy string     `json:"approved_by"`
+	Confidence float64    `json:"confidence"`
+	CreatedAt  time.Time  `json:"created_at"`
+	Id         int64      `json:"id"`
+	RuleBody   string     `json:"rule_body"`
+	SourcePrs  []int      `json:"source_prs"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+}
 
 // ModelTestRequest defines model for ModelTestRequest.
 type ModelTestRequest struct {
@@ -1829,6 +1869,19 @@ type ProviderProtocol string
 // ProviderSlot defines model for ProviderSlot.
 type ProviderSlot string
 
+// PutRepoLearningRequest defines model for PutRepoLearningRequest.
+type PutRepoLearningRequest struct {
+	Body string `json:"body"`
+
+	// ExpectedRevision Optimistic concurrency revision. Use 0 to create a new learnings document; values >= 1 must match the current stored revision or the write returns 409 Conflict.
+	ExpectedRevision int64 `json:"expected_revision"`
+}
+
+// PutTenantRoutingRequest defines model for PutTenantRoutingRequest.
+type PutTenantRoutingRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
 // RecordKnowledgeEntryRequest defines model for RecordKnowledgeEntryRequest.
 type RecordKnowledgeEntryRequest struct {
 	Body         string  `json:"body"`
@@ -1919,6 +1972,17 @@ type RecordVerdictRequest struct {
 
 // RecordVerdictRequestOutcome defines model for RecordVerdictRequest.Outcome.
 type RecordVerdictRequestOutcome string
+
+// RepoLearning defines model for RepoLearning.
+type RepoLearning struct {
+	Body         string    `json:"body"`
+	CreatedAt    time.Time `json:"created_at"`
+	Owner        string    `json:"owner"`
+	Repo         string    `json:"repo"`
+	Revision     int64     `json:"revision"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	UpdatedRunId string    `json:"updated_run_id"`
+}
 
 // ReportByModel defines model for ReportByModel.
 type ReportByModel struct {
@@ -2078,6 +2142,19 @@ type ReviewFeedback struct {
 
 // ReviewFeedbackCategory defines model for ReviewFeedback.Category.
 type ReviewFeedbackCategory string
+
+// RiskArea defines model for RiskArea.
+type RiskArea struct {
+	BugKind       string    `json:"bug_kind"`
+	CreatedAt     time.Time `json:"created_at"`
+	FixingPr      string    `json:"fixing_pr"`
+	LineEnd       int64     `json:"line_end"`
+	LineStart     int64     `json:"line_start"`
+	Owner         string    `json:"owner"`
+	Path          string    `json:"path"`
+	Repo          string    `json:"repo"`
+	SeverityAtFix string    `json:"severity_at_fix"`
+}
 
 // RoutingBounds Platform-enforced tenant override policy for routing_rules (BOOP-563). A tenant may disable a platform-enabled routing row (and re-enable it on the same platform profile). A tenant may not repoint a routing row at a different profile, override platform-owned app-management events with no profile (`installation`, `installation_repositories`), enable a platform-disabled row (such as `issues`), add unknown event rows, or add workflow stages. Violations fail closed in the receiver store with store.ErrRoutingBoundViolation.
 type RoutingBounds struct {
@@ -2806,6 +2883,11 @@ type TenantKpi struct {
 	SuccessRate      float32 `json:"success_rate"`
 }
 
+// TenantLearningsResponse defines model for TenantLearningsResponse.
+type TenantLearningsResponse struct {
+	Learnings []RepoLearning `json:"learnings"`
+}
+
 // TenantMember One tenant_memberships row (BOOP-41).
 type TenantMember struct {
 	AvatarUrl  *string          `json:"avatar_url,omitempty"`
@@ -2822,6 +2904,12 @@ type TenantMemberRole string
 // TenantMembersResponse defines model for TenantMembersResponse.
 type TenantMembersResponse struct {
 	Members []TenantMember `json:"members"`
+}
+
+// TenantMinedRulesResponse defines model for TenantMinedRulesResponse.
+type TenantMinedRulesResponse struct {
+	Approved   []MinedRule `json:"approved"`
+	Candidates []MinedRule `json:"candidates"`
 }
 
 // TenantOverrideBounds Platform bounds governing tenant criterion threshold and routing overrides (BOOP-563).
@@ -3066,6 +3154,11 @@ type TenantReposResponse struct {
 	Repos []TenantRepo `json:"repos"`
 }
 
+// TenantRiskAreasResponse defines model for TenantRiskAreasResponse.
+type TenantRiskAreasResponse struct {
+	RiskAreas []RiskArea `json:"risk_areas"`
+}
+
 // TenantRollup defines model for TenantRollup.
 type TenantRollup struct {
 	ByokPct     float32 `json:"byok_pct"`
@@ -3076,6 +3169,22 @@ type TenantRollup struct {
 	Plan        string  `json:"plan"`
 	Runs        int     `json:"runs"`
 	TenantId    string  `json:"tenant_id"`
+}
+
+// TenantRoutingResponse defines model for TenantRoutingResponse.
+type TenantRoutingResponse struct {
+	Rules []TenantRoutingRule `json:"rules"`
+}
+
+// TenantRoutingRule defines model for TenantRoutingRule.
+type TenantRoutingRule struct {
+	CanOverride     bool      `json:"can_override"`
+	Enabled         bool      `json:"enabled"`
+	EventType       string    `json:"event_type"`
+	Overridden      bool      `json:"overridden"`
+	PlatformEnabled bool      `json:"platform_enabled"`
+	ProfileName     string    `json:"profile_name"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // TenantRun defines model for TenantRun.
@@ -3407,7 +3516,8 @@ type TenantTicketAdoptResponse struct {
 
 // TenantTicketDetailResponse defines model for TenantTicketDetailResponse.
 type TenantTicketDetailResponse struct {
-	Adoptions []TicketAdoption `json:"adoptions"`
+	Adoptions []TicketAdoption      `json:"adoptions"`
+	Lineage   *TicketLineageSummary `json:"lineage,omitempty"`
 
 	// Ticket A first-class work item scoped to a tenant (BOOP-560). Carries its
 	// frozen body, SHA-256 hex body_digest, lifecycle state, and optional
@@ -3475,19 +3585,23 @@ type Ticket struct {
 	BodyDigest string    `json:"body_digest"`
 	CreatedAt  time.Time `json:"created_at"`
 	ExternalId string    `json:"external_id"`
-	GoalId     *string   `json:"goal_id,omitempty"`
-	Id         string    `json:"id"`
-	Number     *int      `json:"number,omitempty"`
-	Owner      *string   `json:"owner,omitempty"`
-	Repo       *string   `json:"repo,omitempty"`
+
+	// GoalId Optional goal ID to adopt the ticket onto at creation time.
+	GoalId *string `json:"goal_id,omitempty"`
+	Id     string  `json:"id"`
+	Number *int    `json:"number,omitempty"`
+	Owner  *string `json:"owner,omitempty"`
+	Repo   *string `json:"repo,omitempty"`
 
 	// Source Closed vocabulary for where a ticket originated (BOOP-560).
 	Source TicketSource `json:"source"`
 
 	// State Closed lifecycle state of a ticket (BOOP-560).
-	State   TicketState `json:"state"`
-	ThemeId *string     `json:"theme_id,omitempty"`
-	Title   string      `json:"title"`
+	State TicketState `json:"state"`
+
+	// ThemeId Optional theme ID to attach to the adoption; requires goal_id.
+	ThemeId *string `json:"theme_id,omitempty"`
+	Title   string  `json:"title"`
 
 	// TriageVerdict Machine-readable triage verdict persisted for a ticket (BOOP-571).
 	TriageVerdict *TriageVerdict `json:"triage_verdict,omitempty"`
@@ -3500,10 +3614,20 @@ type Ticket struct {
 type TicketAdoption struct {
 	AdoptedAt time.Time `json:"adopted_at"`
 	AdoptedBy string    `json:"adopted_by"`
-	GoalId    string    `json:"goal_id"`
-	Id        string    `json:"id"`
-	ThemeId   *string   `json:"theme_id,omitempty"`
-	TicketId  string    `json:"ticket_id"`
+
+	// GoalId Optional goal ID to adopt the ticket onto at creation time.
+	GoalId string `json:"goal_id"`
+	Id     string `json:"id"`
+
+	// ThemeId Optional theme ID to attach to the adoption; requires goal_id.
+	ThemeId  *string `json:"theme_id,omitempty"`
+	TicketId string  `json:"ticket_id"`
+}
+
+// TicketLineageSummary defines model for TicketLineageSummary.
+type TicketLineageSummary struct {
+	Prs  []string `json:"prs"`
+	Runs []string `json:"runs"`
 }
 
 // TicketSource Closed vocabulary for where a ticket originated (BOOP-560).
@@ -4086,6 +4210,9 @@ type CreateTenantInitiativeJSONRequestBody = CreateInitiativeRequest
 // UpdateTenantInitiativeJSONRequestBody defines body for UpdateTenantInitiative for application/json ContentType.
 type UpdateTenantInitiativeJSONRequestBody = UpdateInitiativeRequest
 
+// PutTenantLearningJSONRequestBody defines body for PutTenantLearning for application/json ContentType.
+type PutTenantLearningJSONRequestBody = PutRepoLearningRequest
+
 // InviteTenantMemberJSONRequestBody defines body for InviteTenantMember for application/json ContentType.
 type InviteTenantMemberJSONRequestBody = MemberInviteRequest
 
@@ -4101,6 +4228,9 @@ type PutTenantProviderJSONRequestBody = TenantProviderProfilePutRequest
 // OnboardTenantScopedRepoJSONRequestBody defines body for OnboardTenantScopedRepo for application/json ContentType.
 type OnboardTenantScopedRepoJSONRequestBody = OnboardTenantRepoRequest
 
+// PutTenantRoutingJSONRequestBody defines body for PutTenantRouting for application/json ContentType.
+type PutTenantRoutingJSONRequestBody = PutTenantRoutingRequest
+
 // RecordTenantFeedbackJSONRequestBody defines body for RecordTenantFeedback for application/json ContentType.
 type RecordTenantFeedbackJSONRequestBody = FeedbackRequest
 
@@ -4115,6 +4245,9 @@ type RenameTenantThemeJSONRequestBody = TenantThemeRenameRequest
 
 // ConfirmTenantThemeJSONRequestBody defines body for ConfirmTenantTheme for application/json ContentType.
 type ConfirmTenantThemeJSONRequestBody = TenantThemeConfirmRequest
+
+// CreateTenantTicketJSONRequestBody defines body for CreateTenantTicket for application/json ContentType.
+type CreateTenantTicketJSONRequestBody = CreateTicketRequest
 
 // AdoptTenantTicketJSONRequestBody defines body for AdoptTenantTicket for application/json ContentType.
 type AdoptTenantTicketJSONRequestBody = TenantTicketAdoptRequest

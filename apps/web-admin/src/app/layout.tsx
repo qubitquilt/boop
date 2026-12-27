@@ -4,8 +4,7 @@ import { Atkinson_Hyperlegible_Next, Source_Code_Pro } from "next/font/google";
 import { AppProviders, HydrationSignal } from "@boop/ui";
 import "./globals.css";
 
-import { AdminShell } from "./_components/admin-shell";
-import { AdminTopbar } from "./_components/admin-topbar";
+import { AdminChrome } from "./_components/admin-chrome";
 
 // No page in this app exports a title today — every browser tab read
 // "Untitled" and every screen-reader page announcement was blank. The
@@ -74,17 +73,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="m-0 bg-background font-sans text-sm leading-normal text-foreground antialiased">
         <AppProviders>
           <HydrationSignal />
-          <AdminShell>
-            <AdminTopbar />
-            <div
-              // auto, not hidden — see the note in the tenant layout. A
-              // wide table scrolls inside this pane so the sidebar and
-              // topbar stay put.
-              className="min-h-0 flex-1 overflow-auto bg-background [-webkit-overflow-scrolling:touch]"
-            >
-              {children}
-            </div>
-          </AdminShell>
+          <AdminChrome>{children}</AdminChrome>
         </AppProviders>
       </body>
     </html>

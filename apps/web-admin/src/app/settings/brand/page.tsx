@@ -15,6 +15,21 @@ export const metadata = { title: "Brand kit" };
  * theme snippet are generated from `packages/ui/src/tokens.source.ts`,
  * so what this page shows and what the app renders cannot disagree.
  */
+/**
+ * Pick high-contrast ink for a swatch background using WCAG relative
+ * luminance so hex labels remain legible in both themes.
+ */
+function swatchInk(hex: string): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return "#FFFFFF";
+  const r = Number.parseInt(clean.slice(0, 2), 16) / 255;
+  const g = Number.parseInt(clean.slice(2, 4), 16) / 255;
+  const b = Number.parseInt(clean.slice(4, 6), 16) / 255;
+  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const L = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  return L > 0.4 ? "#18112B" : "#FFFFFF";
+}
+
 export default function BrandPage(): ReactNode {
   return (
     <div
@@ -105,15 +120,15 @@ export default function BrandPage(): ReactNode {
             >
               <div
                 className="flex h-24 w-full items-end justify-between p-3"
-                style={{ background: s.light }}
+                style={{ background: s.light, color: swatchInk(s.light) }}
               >
-                <span className="font-code text-xs font-bold">{s.light}</span>
+                <span className="font-mono text-xs font-bold">{s.light}</span>
               </div>
               <div
                 className="flex h-24 w-full items-end justify-between p-3"
-                style={{ background: s.dark }}
+                style={{ background: s.dark, color: swatchInk(s.dark) }}
               >
-                <span className="font-code text-xs font-bold">{s.dark}</span>
+                <span className="font-mono text-xs font-bold">{s.dark}</span>
               </div>
               <div className="p-3">
                 <div className="text-[length:var(--boop-font-size-xs)] font-bold text-foreground">
@@ -158,10 +173,10 @@ export default function BrandPage(): ReactNode {
               title="Source Code Pro"
               subtitle="The data face — ids, shas, numbers, diffs"
             />
-            <p className="mt-4 font-code text-[length:var(--boop-font-size-lg)] text-foreground">
+            <p className="mt-4 font-mono text-[length:var(--boop-font-size-lg)] text-foreground">
               run-650 · 8c41f0a · $0.0266
             </p>
-            <p className="mt-2 font-code text-[length:var(--boop-font-size-sm)] text-muted-foreground">
+            <p className="mt-2 font-mono text-[length:var(--boop-font-size-sm)] text-muted-foreground">
               Mono aligns the digits in a numeric column, which is the
               whole point of a numeric column.
             </p>

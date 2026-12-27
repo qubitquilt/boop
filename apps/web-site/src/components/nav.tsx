@@ -14,7 +14,7 @@ export function Nav() {
         </Link>
         <nav className="nav-links">
           <Link href="#how">How it works</Link>
-          <Link href="https://github.com/qubitquilt/boop">Docs</Link>
+          <Link href="#artifact">See a review</Link>
           <Link href={loginUrl}>Sign in</Link>
           <ThemeToggle />
           <Link href={signupUrl} className="btn btn-dark btn-sm">Get Boop</Link>

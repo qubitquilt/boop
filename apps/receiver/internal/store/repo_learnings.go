@@ -116,6 +116,34 @@ func (s *Store) GetRepoLearnings(ctx context.Context, tenantID, owner, repo stri
 	return l, nil
 }
 
+// ListRepoLearningsForTenant returns every repo learnings document owned by
+// tenantID, ordered by owner and repo.
+func (s *Store) ListRepoLearningsForTenant(ctx context.Context, tenantID string) ([]RepoLearnings, error) {
+	if tenantID == "" {
+		return nil, errors.New("store: ListRepoLearningsForTenant: empty tenant_id")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+repoLearningsColumns+`
+		FROM repo_learnings
+		WHERE tenant_id = $1
+		ORDER BY owner, repo
+	`, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("store: list repo_learnings: %w", err)
+	}
+	defer rows.Close()
+
+	var out []RepoLearnings
+	for rows.Next() {
+		l, err := scanRepoLearnings(rows)
+		if err != nil {
+			return nil, fmt.Errorf("store: scan repo_learnings: %w", err)
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
 // UpsertRepoLearnings writes a new body for a repo, creating the
 // row when it does not exist yet, and returns the persisted row.
 //

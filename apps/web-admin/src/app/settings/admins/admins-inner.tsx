@@ -2,23 +2,26 @@
 
 import { useState } from "react";
 import type { components } from "@boop/api-client";
-import { Button, DataTable, Input, Label, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  DataTable,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+  Surface,
+  SurfaceHeaderTitle,
+} from "@boop/ui";
 import { AdminApiProvider, useAdminApi } from "../../../lib/admin-api-client";
 import { useApiData } from "../../../lib/use-api-data";
 
 type AdminAdminsResponse = components["schemas"]["AdminAdminsResponse"];
-
-// BOOP-44: the admins management page — the
-// platform_admins table's managed surface (D2). The env
-// list (BOOP_PLATFORM_ADMIN_IDS) stays the tenant-claim
-// bootstrap; precedence is documented in docs/secrets.md.
-//
-// BOOP-87 moved sign-in to GitHub, where ownership of the
-// qubitquilt org is the admission rule. This table is no
-// longer read at login: a row here is a managed list entry,
-// and granting admin means making someone an org owner on
-// GitHub. Whether the table is kept or dropped is tracked
-// separately — see docs/secrets.md.
 
 type PlatformAdmin = {
   oidc_sub: string;
@@ -37,6 +40,8 @@ function AdminsInner() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [pendingRevoke, setPendingRevoke] = useState<PlatformAdmin | null>(null);
+  const [revoking, setRevoking] = useState(false);
 
   const grant = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,9 +56,6 @@ function AdminsInner() {
       setSub("");
       setEmail("");
       setName("");
-      // "Granted" would overstate it: a row here is a list
-      // entry, not an access grant (BOOP-87). Sign-in access
-      // comes from GitHub org ownership.
       setToast("List entry added. Sign-in access still needs org ownership on GitHub.");
       admins.reload();
     } catch (ex) {
@@ -63,14 +65,19 @@ function AdminsInner() {
     }
   };
 
-  const revoke = async (target: string) => {
+  const confirmRevoke = async () => {
+    if (!pendingRevoke) return;
+    setRevoking(true);
     setErr(null);
     try {
-      await api.del(`/api/admin/settings/admins/${encodeURIComponent(target)}`);
+      await api.del(`/api/admin/settings/admins/${encodeURIComponent(pendingRevoke.oidc_sub)}`);
       setToast("List entry removed. Revoke real access by removing org ownership on GitHub.");
+      setPendingRevoke(null);
       admins.reload();
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : String(ex));
+    } finally {
+      setRevoking(false);
     }
   };
 
@@ -80,10 +87,15 @@ function AdminsInner() {
         header={
           <SurfaceHeaderTitle
             title="Admin list"
-            subtitle="Not used for sign-in — GitHub org ownership decides access"
+            subtitle="Legacy directory — GitHub org ownership controls real sign-in access"
           />
         }
       >
+        {admins.error ? (
+          <Alert variant="destructive" role="alert" className="mb-4">
+            <AlertDescription>{admins.error}</AlertDescription>
+          </Alert>
+        ) : null}
         <DataTable<PlatformAdmin>
           columns={[
             {
@@ -110,7 +122,7 @@ function AdminsInner() {
                 <Button
                   size="sm"
                   variant="danger"
-                  onClick={() => revoke(a.oidc_sub)}
+                  onClick={() => setPendingRevoke(a)}
                 >
                   Revoke
                 </Button>
@@ -118,7 +130,7 @@ function AdminsInner() {
             },
           ]}
           rows={admins.data?.admins ?? []}
-          rowKey={(a) => a.oidc_sub}
+          rowKey={(a) => a.oidc_sub || a.email}
           emptyLabel="No rows. Sign-in access comes from GitHub org ownership, so this list can stay empty."
           csvFilename="platform-admins.csv"
         />
@@ -169,22 +181,41 @@ function AdminsInner() {
             />
           </div>
           <Button type="submit" variant="primary" disabled={busy}>
-            {busy ? "Granting…" : "Grant admin"}
+            {busy ? "Adding…" : "Add list entry"}
           </Button>
         </form>
         {err ? (
-          <p role="alert" className="mt-4 text-sm text-destructive">
-            {err}
-          </p>
+          <Alert variant="destructive" role="alert" className="mt-4">
+            <AlertDescription>{err}</AlertDescription>
+          </Alert>
         ) : null}
       </Surface>
+
+      <Dialog open={pendingRevoke !== null} onOpenChange={(open) => { if (!open) setPendingRevoke(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Remove admin list entry</DialogTitle>
+            <DialogDescription>
+              Remove {pendingRevoke?.display_name || pendingRevoke?.email || pendingRevoke?.oidc_sub} from the legacy admin list?
+              Real console access is still governed by GitHub org ownership.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="secondary" disabled={revoking} onClick={() => setPendingRevoke(null)}>
+              Cancel
+            </Button>
+            <Button variant="danger" disabled={revoking} onClick={() => void confirmRevoke()}>
+              {revoking ? "Removing…" : "Remove entry"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {toast ? <ToastHack text={toast} onDismiss={() => setToast(null)} /> : null}
     </div>
   );
 }
 
-// Local toast placeholder. The admin surface has no shared toast
-// primitive; a single-save confirmation is all this page needs.
 function ToastHack({ text, onDismiss }: { text: string; onDismiss: () => void }) {
   return (
     <div

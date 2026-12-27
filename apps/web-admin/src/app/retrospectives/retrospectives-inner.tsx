@@ -14,7 +14,17 @@
 
 import { useMemo, useState } from "react";
 import type { components } from "@boop/api-client";
-import { DataTable, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  DataTable,
+  PageContainer,
+  Skeleton,
+  Surface,
+  SurfaceHeaderTitle,
+  Tabs,
+} from "@boop/ui";
 import { AdminApiProvider, useAdminApi } from "../../lib/admin-api-client";
 import { useApiData } from "../../lib/use-api-data";
 
@@ -171,7 +181,7 @@ function RetroInner() {
   }, [list.data]);
 
   return (
-    <div className="flex flex-col gap-6">
+    <PageContainer gap="gap-6">
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -180,18 +190,24 @@ function RetroInner() {
           />
         }
       >
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-muted-foreground">
             Stratum:
           </span>
           <button
+            type="button"
             onClick={() => setStratum("")}
             className={chipClass(stratum === "")}
           >
             all
           </button>
           {STRATA.map((s) => (
-            <button key={s} onClick={() => setStratum(s)} className={chipClass(stratum === s)}>
+            <button
+              type="button"
+              key={s}
+              onClick={() => setStratum(s)}
+              className={chipClass(stratum === s)}
+            >
               {s}
               {counts[s] != null ? ` (${counts[s]})` : ""}
             </button>
@@ -199,150 +215,183 @@ function RetroInner() {
         </div>
       </Surface>
 
-      <div className="flex gap-1">
-        {(
-          [
-            ["runs", "Runs"],
-            ["patterns", "Patterns"],
-            ["health", "Stratum health"],
-          ] as [Tab, string][]
-        ).map(([key, label]) => (
-          <button key={key} onClick={() => setTab(key)} className={chipClass(tab === key)}>
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        tabs={[
+          { key: "runs", label: "Runs" },
+          { key: "patterns", label: "Patterns" },
+          { key: "health", label: "Stratum health" },
+        ]}
+        activeKey={tab}
+        onChange={(k) => setTab(k as Tab)}
+      />
+
+      {list.error ? (
+        <Alert variant="destructive">
+          <AlertDescription>Failed to load retrospectives: {list.error}</AlertDescription>
+        </Alert>
+      ) : null}
 
       {tab === "runs" && (
-        <Surface
-          header={
-            <SurfaceHeaderTitle
-              title="Runs"
-              subtitle={
-                signatureFilter
-                  ? `Filtered to the retrospectives with observations, the ones that can carry ${signatureFilter}.`
-                  : "One row per analysed run. Stratum is the leftmost column because it changes what a number means."
-              }
-            />
-          }
-        >
-          {!populationOK && (
-            <p className="mb-2 mt-0 px-6 text-muted-foreground">
-              {stratum
-                ? `Population figures are hidden: ${stratum} is over-sampled.`
-                : "Population figures are hidden for this unscoped read."}
-            </p>
-          )}
-          <DataTable<RetroRow>
-            columns={[
-              {
-                key: "stratum",
-                header: "Stratum",
-                render: (r) => (
-                  <code className="font-mono">
-                    {r.stratum}
-                  </code>
-                ),
-              },
-              { key: "pr", header: "PR", render: (r) => `${r.reviewed_owner}/${r.reviewed_repo}#${r.reviewed_pr}` },
-              { key: "status", header: "Status", render: (r) => <span className={statusClass(r.status)}>{r.status}</span> },
-              { key: "findings", header: "Findings", render: (r) => String(r.findings_total) },
-              {
-                key: "verdicts",
-                header: "TP / FP / mismatch",
-                render: (r) => `${r.true_positives} / ${r.false_positives} / ${r.severity_mismatch}`,
-              },
-              { key: "observations", header: "Obs", render: (r) => String(r.observations_count) },
-              { key: "cost", header: "Cost", render: (r) => `$${r.retro_cost_usd.toFixed(4)}` },
-              { key: "model", header: "Model", render: (r) => r.model ?? "—" },
-            ]}
-            rows={rows}
-            rowKey={(r) => r.id}
-            emptyLabel="No retrospectives in this window. Either the sampler is off, or no run has been sampled yet."
-          />
-        </Surface>
+        <div id="boop-tabpanel-runs" role="tabpanel" aria-labelledby="boop-tab-runs">
+          <Surface
+            header={
+              <SurfaceHeaderTitle
+                title="Runs"
+                subtitle={
+                  signatureFilter
+                    ? `Filtered to the retrospectives with observations, the ones that can carry ${signatureFilter}.`
+                    : "One row per analysed run. Stratum is the leftmost column because it changes what a number means."
+                }
+              />
+            }
+            actions={
+              signatureFilter ? (
+                <Button variant="secondary" size="sm" onClick={() => setSignatureFilter("")}>
+                  Clear filter
+                </Button>
+              ) : undefined
+            }
+          >
+            {!populationOK && (
+              <p className="mb-2 mt-0 text-sm text-muted-foreground">
+                {stratum
+                  ? `Population figures are hidden: ${stratum} is over-sampled.`
+                  : "Population figures are hidden for this unscoped read."}
+              </p>
+            )}
+            {list.loading && !list.data ? (
+              <Skeleton className="h-40 w-full" />
+            ) : (
+              <DataTable<RetroRow>
+                columns={[
+                  {
+                    key: "stratum",
+                    header: "Stratum",
+                    render: (r) => (
+                      <code className="font-mono">
+                        {r.stratum}
+                      </code>
+                    ),
+                  },
+                  { key: "pr", header: "PR", render: (r) => `${r.reviewed_owner}/${r.reviewed_repo}#${r.reviewed_pr}` },
+                  { key: "status", header: "Status", render: (r) => <span className={statusClass(r.status)}>{r.status}</span> },
+                  { key: "findings", header: "Findings", render: (r) => String(r.findings_total) },
+                  {
+                    key: "verdicts",
+                    header: "TP / FP / mismatch",
+                    render: (r) => `${r.true_positives} / ${r.false_positives} / ${r.severity_mismatch}`,
+                  },
+                  { key: "observations", header: "Obs", render: (r) => String(r.observations_count) },
+                  { key: "cost", header: "Cost", render: (r) => `$${r.retro_cost_usd.toFixed(4)}` },
+                  { key: "model", header: "Model", render: (r) => r.model ?? "—" },
+                ]}
+                rows={rows}
+                rowKey={(r) => r.id}
+                emptyLabel="No retrospectives in this window. Either the sampler is off, or no run has been sampled yet."
+              />
+            )}
+          </Surface>
+        </div>
       )}
 
       {tab === "patterns" && (
-        <Surface
-          header={
-            <SurfaceHeaderTitle
-              title="Patterns"
-              subtitle="The rollup, most frequent first. Click a signature to narrow the Runs tab. A pattern is evidence to read, never a decision to apply — see the runbook's decision checklist."
-            />
-          }
-        >
-          <DataTable<Theme>
-            columns={[
-              {
-                key: "subsystem",
-                header: "Subsystem",
-                render: (t) => (
-                  <code className="font-mono">
-                    {t.subsystem}
-                  </code>
-                ),
-              },
-              {
-                key: "signature",
-                header: "Signature",
-                render: (t) => (
-                  <button
-                    onClick={() => {
-                      setSignatureFilter(t.signature);
-                      setTab("runs");
-                    }}
-                    className="cursor-pointer border-none bg-transparent p-0 font-[inherit] text-primary underline underline-offset-4"
-                  >
-                    {t.signature}
-                  </button>
-                ),
-              },
-              { key: "occurrences", header: "Occurrences", render: (t) => String(t.occurrences) },
-              { key: "runs", header: "Distinct runs", render: (t) => String(t.distinct_runs) },
-              {
-                key: "spread",
-                header: "H / M / L",
-                render: (t) => `${t.runs_high} / ${t.runs_medium} / ${t.runs_low}`,
-              },
-              { key: "claim", header: "Sample claim", render: (t) => t.sample_claim ?? "—" },
-            ]}
-            rows={patterns.data?.themes ?? []}
-            rowKey={(t) => `${t.subsystem}:${t.signature}`}
-            emptyLabel="No patterns yet. Either the loop is off, the allowlist is wrong, or the rubric is emitting unaggregatable signatures — in that order."
-          />
-        </Surface>
+        <div id="boop-tabpanel-patterns" role="tabpanel" aria-labelledby="boop-tab-patterns">
+          <Surface
+            header={
+              <SurfaceHeaderTitle
+                title="Patterns"
+                subtitle="The rollup, most frequent first. Click a signature to narrow the Runs tab. A pattern is evidence to read, never a decision to apply — see the runbook's decision checklist."
+              />
+            }
+          >
+            {patterns.error ? (
+              <Alert variant="destructive" className="mb-4">
+                <AlertDescription>Failed to load patterns: {patterns.error}</AlertDescription>
+              </Alert>
+            ) : null}
+            {patterns.loading && !patterns.data ? (
+              <Skeleton className="h-40 w-full" />
+            ) : (
+              <DataTable<Theme>
+                columns={[
+                  {
+                    key: "subsystem",
+                    header: "Subsystem",
+                    render: (t) => (
+                      <code className="font-mono">
+                        {t.subsystem}
+                      </code>
+                    ),
+                  },
+                  {
+                    key: "signature",
+                    header: "Signature",
+                    render: (t) => (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSignatureFilter(t.signature);
+                          setTab("runs");
+                        }}
+                        className="cursor-pointer border-none bg-transparent p-0 font-[inherit] text-primary underline underline-offset-4"
+                      >
+                        {t.signature}
+                      </button>
+                    ),
+                  },
+                  { key: "occurrences", header: "Occurrences", render: (t) => String(t.occurrences) },
+                  { key: "runs", header: "Distinct runs", render: (t) => String(t.distinct_runs) },
+                  {
+                    key: "spread",
+                    header: "H / M / L",
+                    render: (t) => `${t.runs_high} / ${t.runs_medium} / ${t.runs_low}`,
+                  },
+                  { key: "claim", header: "Sample claim", render: (t) => t.sample_claim ?? "—" },
+                ]}
+                rows={patterns.data?.themes ?? []}
+                rowKey={(t) => `${t.subsystem}:${t.signature}`}
+                emptyLabel="No patterns yet. Either the loop is off, the allowlist is wrong, or the rubric is emitting unaggregatable signatures — in that order."
+              />
+            )}
+          </Surface>
+        </div>
       )}
 
       {tab === "health" && (
-        <Surface
-          header={
-            <SurfaceHeaderTitle
-              title="Stratum health"
-              subtitle="Where the retrospective's own reliability shows up. A stratum with zero runs is either structurally empty (nothing is failing) or misconfigured — check the loop before concluding the former."
-            />
-          }
-        >
-          <DataTable<StratumHealthRow>
-            columns={[
-              { key: "stratum", header: "Stratum" },
-              { key: "succeeded", header: "Succeeded", render: (r) => String(r.succeeded) },
-              { key: "failed", header: "Failed", render: (r) => String(r.failed) },
-              { key: "skipped", header: "Skipped", render: (r) => String(r.skipped) },
-              { key: "meanCost", header: "Mean cost", render: (r) => `$${r.meanCost.toFixed(4)}` },
-              {
-                key: "meanDuration",
-                header: "Mean duration",
-                render: (r) => (r.meanDurationMs ? `${Math.round(r.meanDurationMs / 1000)}s` : "—"),
-              },
-            ]}
-            rows={healthRows}
-            rowKey={(r) => r.stratum}
-            emptyLabel="No retrospectives in this window."
-          />
-        </Surface>
+        <div id="boop-tabpanel-health" role="tabpanel" aria-labelledby="boop-tab-health">
+          <Surface
+            header={
+              <SurfaceHeaderTitle
+                title="Stratum health"
+                subtitle="Where the retrospective's own reliability shows up. A stratum with zero runs is either structurally empty (nothing is failing) or misconfigured — check the loop before concluding the former."
+              />
+            }
+          >
+            {list.loading && !list.data ? (
+              <Skeleton className="h-40 w-full" />
+            ) : (
+              <DataTable<StratumHealthRow>
+                columns={[
+                  { key: "stratum", header: "Stratum" },
+                  { key: "succeeded", header: "Succeeded", render: (r) => String(r.succeeded) },
+                  { key: "failed", header: "Failed", render: (r) => String(r.failed) },
+                  { key: "skipped", header: "Skipped", render: (r) => String(r.skipped) },
+                  { key: "meanCost", header: "Mean cost", render: (r) => `$${r.meanCost.toFixed(4)}` },
+                  {
+                    key: "meanDuration",
+                    header: "Mean duration",
+                    render: (r) => (r.meanDurationMs ? `${Math.round(r.meanDurationMs / 1000)}s` : "—"),
+                  },
+                ]}
+                rows={healthRows}
+                rowKey={(r) => r.stratum}
+                emptyLabel="No retrospectives in this window."
+              />
+            )}
+          </Surface>
+        </div>
       )}
-    </div>
+    </PageContainer>
   );
 }
 

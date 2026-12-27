@@ -1,23 +1,43 @@
 "use client";
 
-import type { CSSProperties, MouseEvent, ReactNode } from "react";
+import { useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { LogOutIcon, MenuIcon } from "lucide-react";
 
 import { Avatar } from "../avatar";
 import { BoopMascot } from "../brand/mascot";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "../components/ui/tooltip";
 import { IconButton } from "../icon-button";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "../sheet";
 import { SpendingBar } from "../spending-bar";
 
 /**
  * The 234px left sidebar + the main pane:
  *
- *  - workspace switcher at the top (29×29 brand mark + name + chevron)
- *  - primary nav (Reviews, Runs, Repositories, Insights)
- *  - "WORKSPACE" section header + nav (Members, Review rules, Settings)
- *  - usage card (monthly reviews + bar + "view usage" link)
- *  - user row (avatar + name + more) at the bottom
+ *  - workspace header/switcher at the top (pinned)
+ *  - scrollable nav region (primary + labeled sections)
+ *  - usage card + user row at the bottom (pinned)
  *
- * The main pane is a flex column: topbar + content. The caller
- * provides both.
+ * Below 900px, the rail collapses to 60px icon-only with tooltips and a
+ * menu trigger that opens the full labeled navigation in a slide-over Sheet.
  */
 
 export type AppShellNavItem = {
@@ -29,9 +49,7 @@ export type AppShellNavItem = {
   /**
    * Navigation target. When set the item renders as a real anchor
    * (middle-click / cmd-click / status-bar URL work). Pair with
-   * onClick for SPA routing: `onClick={(e) => { e.preventDefault();
-   * router.push(href); }}`. When unset the item renders as a
-   * button and onClick alone drives it.
+   * onClick for SPA routing.
    */
   href?: string;
   /** Receives the DOM event (anchors need preventDefault for SPA routing). */
@@ -45,12 +63,6 @@ export type AppShellSection = {
 };
 
 export type AppShellProps = {
-  /**
-   * Workspace identity — the brand mark + tenant / org name.
-   *
-   * The mark is the vector pug. The raster `boop-mark.png` is gone:
-   * it could not theme, and the vector is legible at 29px.
-   */
   workspace: {
     name: string;
     subtitle?: string;
@@ -59,7 +71,7 @@ export type AppShellProps = {
   };
   /** Top-level nav. */
   primary: AppShellNavItem[];
-  /** Sections under the "Workspace" header (Members, Settings, etc.). */
+  /** Labeled sections under the primary nav. */
   sections?: AppShellSection[];
   /** Active nav key. */
   activeKey: string;
@@ -77,15 +89,13 @@ export type AppShellProps = {
     name: string;
     subtitle?: string;
     onMore?(): void;
+    onSignOut?(): void;
   };
   children: ReactNode;
 };
 
-const sidebar: CSSProperties = {
+const sidebarStyle: CSSProperties = {
   width: "var(--boop-sidebar-width)",
-  // minWidth is what actually pins the column open; width alone
-  // would let the flex parent shrink it. Both read the same token
-  // so the responsive layer collapses them together.
   minWidth: "var(--boop-sidebar-width)",
   maxWidth: "var(--boop-sidebar-width)",
   height: "100vh",
@@ -96,18 +106,16 @@ const sidebar: CSSProperties = {
   padding: "11px 10px 10px",
   position: "sticky",
   top: 0,
-  overflowX: "hidden",
+  overflow: "hidden",
 };
 
-const navItem: CSSProperties = {
+const navItemBase: CSSProperties = {
   width: "100%",
   height: 33,
   display: "flex",
   alignItems: "center",
   gap: 10,
   padding: "0 10px",
-  // A long tenant name or nav label must not set a min-content
-  // floor on the sidebar and push the rail open at narrow widths.
   minWidth: 0,
   border: 0,
   borderRadius: "var(--boop-radius-sm)",
@@ -117,24 +125,13 @@ const navItem: CSSProperties = {
   fontFamily: "inherit",
 };
 
-const navItemActive: CSSProperties = {
-  ...navItem,
-};
-
-// The nav item's colour lives in a class, not in `navItem`: an inline
-// `color` and `background` beat `hover:` and the hover, focus and
-// pressed states never painted (BOOP-495).
 const navItemState =
   "transition-colors focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none";
 const navItemIdle =
   "text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent/70";
-// The current item carries its own 1px frame. It is a ring, not an
-// inline box-shadow: an inline box-shadow replaces the focus ring's
-// shadow entirely, so the active nav item had no visible focus
-// indicator at all (BOOP-495).
 const navItemCurrent = "bg-popover text-foreground ring-1 ring-input";
 
-const navLabel: CSSProperties = {
+const navLabelStyle: CSSProperties = {
   color: "var(--boop-fg-faint)",
   fontSize: "var(--boop-font-size-2xs)",
   fontWeight: 600,
@@ -143,102 +140,51 @@ const navLabel: CSSProperties = {
   padding: "0 10px 7px",
 };
 
-function WorkspaceSwitcher({
+function WorkspaceIdentity({
   name,
   subtitle,
+  compact = false,
 }: {
   name: string;
   subtitle?: string;
+  compact?: boolean;
 }): ReactNode {
   return (
-    <button
-      type="button"
+    <div
       data-testid="boop-workspace-switcher"
       aria-label={`Workspace: ${name}`}
-      style={{
-        height: 48,
-        padding: "0 8px",
-        display: "flex",
-        alignItems: "center",
-        gap: 9,
-        borderRadius: "var(--boop-radius)",
-        border: 0,
-        cursor: "pointer",
-        textAlign: "left",
-        fontFamily: "inherit",
-        width: "100%",
-      }}
-      className="bg-transparent text-inherit transition-colors hover:bg-accent active:bg-accent/70 focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none"
+      className="flex h-12 w-full items-center gap-2.5 rounded-md px-2 text-left"
     >
-      <span
-        style={{
-          width: 29,
-          height: 29,
-          borderRadius: "var(--boop-radius)",
-          overflow: "hidden",
-          display: "grid",
-          placeItems: "center",
-          flexShrink: 0,
-        }}
-      >
+      <span className="grid size-[29px] shrink-0 place-items-center overflow-hidden rounded-sm">
         <BoopMascot variant="head" size={29} />
       </span>
       <span
-        data-boop-rail-hide
-        style={{
-          display: "flex",
-          flex: 1,
-          minWidth: 0,
-          flexDirection: "column",
-          lineHeight: 1.25,
-        }}
+        {...(!compact ? { "data-boop-rail-hide": "" } : {})}
+        className="flex min-w-0 flex-1 flex-col leading-tight"
       >
-        <strong
-          style={{
-            color: "var(--boop-fg)",
-            fontSize: "var(--boop-font-size-md)",
-            fontWeight: 590,
-          }}
-        >
+        <strong className="truncate text-[length:var(--boop-font-size-md)] font-[590] text-foreground">
           {name}
         </strong>
         {subtitle ? (
-          <span
-            style={{
-              color: "var(--boop-fg-faint)",
-              fontSize: "var(--boop-font-size-2xs)",
-            }}
-          >
+          <span className="truncate text-[length:var(--boop-font-size-2xs)] text-[var(--boop-fg-faint)]">
             {subtitle}
           </span>
         ) : null}
       </span>
-      <svg
-        data-boop-rail-hide
-        width="13"
-        height="13"
-        viewBox="0 0 24 24"
-        fill="none"
-        aria-hidden
-      >
-        <path
-          d="m9 18 6-6-6-6"
-          stroke="var(--boop-fg-disabled)"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    </button>
+    </div>
   );
 }
 
 function NavList({
   items,
   activeKey,
+  inDrawer = false,
+  onNavigate,
 }: {
   items: AppShellNavItem[];
   activeKey: string;
+  inDrawer?: boolean;
+  onNavigate?: () => void;
 }): ReactNode {
   return (
     <>
@@ -247,66 +193,60 @@ function NavList({
         const content = (
           <>
             <span
+              className="inline-flex shrink-0"
               style={{
                 color: active ? "var(--boop-fg-soft)" : "var(--boop-fg-faint)",
-                display: "inline-flex",
               }}
             >
               {it.icon}
             </span>
-            <span data-boop-rail-hide style={{ flex: 1, minWidth: 0 }}>
+            <span
+              {...(!inDrawer ? { "data-boop-rail-hide": "" } : {})}
+              className="min-w-0 flex-1 truncate"
+            >
               {it.label}
             </span>
             {it.count != null ? (
               <span
-                style={{
-                  marginLeft: "auto",
-                  padding: "1px 6px",
-                  color: "var(--boop-fg-muted)",
-                  background: "var(--boop-surface-3)",
-                  borderRadius: "var(--boop-radius-sm)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                }}
+                {...(!inDrawer ? { "data-boop-rail-hide": "" } : {})}
+                className="ml-auto rounded-sm bg-[var(--boop-surface-3)] px-1.5 py-px text-[length:var(--boop-font-size-2xs)] text-muted-foreground"
               >
                 {it.count}
               </span>
             ) : null}
           </>
         );
+        const handleClick = (event: MouseEvent<HTMLElement>) => {
+          it.onClick?.(event);
+          onNavigate?.();
+        };
         const shared = {
-          "data-testid": `boop-nav-${it.key}`,
-          // The label span carries data-boop-rail-hide, so at rail width
-          // every nav item renders icon-only. The aria-label is the
-          // name's owner: without it a rail-mode screen-reader pass
-          // hears nothing but "(none)" for the whole nav.
+          ...(inDrawer ? {} : { "data-testid": `boop-nav-${it.key}` }),
           "aria-label": it.label,
-          // A 33px row is right for a mouse and too small for a thumb.
-          // The token layer grows [data-boop-touch] to 40px under
-          // pointer:coarse; marking the row is what opts it in.
           "data-boop-touch": "",
           "aria-current": (active ? "page" : undefined) as "page" | undefined,
           className: `${navItemState} ${active ? navItemCurrent : navItemIdle}`,
-          style: {
-            ...(active ? navItemActive : navItem),
-            textDecoration: "none",
-          } as CSSProperties,
+          style: { ...navItemBase, textDecoration: "none" } as CSSProperties,
         };
-        // With `href` the item renders as a real anchor — middle-click,
-        // cmd-click, and the status-bar URL all work, and the shells
-        // can layer SPA routing via onClick + preventDefault. Without
-        // it, a plain button (onClick-only callers, e.g. tab switches
-        // that never navigate).
-        if (it.href) {
-          return (
-            <a key={it.key} href={it.href} onClick={it.onClick} {...shared}>
-              {content}
-            </a>
-          );
-        }
-        return (
-          <button key={it.key} type="button" onClick={it.onClick} {...shared}>
+        const element = it.href ? (
+          <a key={it.key} href={it.href} onClick={handleClick} {...shared}>
+            {content}
+          </a>
+        ) : (
+          <button key={it.key} type="button" onClick={handleClick} {...shared}>
             {content}
           </button>
+        );
+
+        if (inDrawer) return element;
+
+        return (
+          <Tooltip key={it.key}>
+            <TooltipTrigger asChild>{element}</TooltipTrigger>
+            <TooltipContent side="right" sideOffset={8}>
+              {it.label}
+            </TooltipContent>
+          </Tooltip>
         );
       })}
     </>
@@ -319,11 +259,11 @@ function UsageCard({
   used,
   detail,
   onClick,
-}: NonNullable<AppShellProps["usage"]>): ReactNode {
+  inDrawer = false,
+}: NonNullable<AppShellProps["usage"]> & { inDrawer?: boolean }): ReactNode {
   return (
     <div
-      data-testid="boop-usage-card"
-      data-boop-rail-hide
+      {...(!inDrawer ? { "data-testid": "boop-usage-card", "data-boop-rail-hide": "" } : {})}
       style={{
         margin: "0 2px 11px",
         padding: "var(--boop-spacing-md)",
@@ -341,12 +281,7 @@ function UsageCard({
         }}
       >
         <span>{label}</span>
-        <strong
-          style={{
-            color: "var(--boop-fg-soft)",
-            fontWeight: 500,
-          }}
-        >
+        <strong style={{ color: "var(--boop-fg-soft)", fontWeight: 500 }}>
           {value}
         </strong>
       </div>
@@ -362,14 +297,11 @@ function UsageCard({
       >
         {detail}
       </p>
-      {/* The link exists only when the caller wires it. It used to
-          render a live button with no handler on every tenant page,
-          which reads as a control and does nothing (BOOP-495). */}
       {onClick ? (
         <button
           type="button"
           onClick={onClick}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent p-0 text-[length:var(--boop-font-size-2xs)] text-accent-foreground transition-colors hover:underline focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none"
+          className="inline-flex cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent p-0 text-[length:var(--boop-font-size-2xs)] text-link transition-colors hover:underline focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none"
           style={{ fontFamily: "inherit" }}
         >
           View usage
@@ -393,10 +325,74 @@ function UserRow({
   name,
   subtitle,
   onMore,
-}: NonNullable<AppShellProps["user"]>): ReactNode {
+  onSignOut,
+  inDrawer = false,
+}: NonNullable<AppShellProps["user"]> & { inDrawer?: boolean }): ReactNode {
+  const rowContent = (
+    <>
+      <Avatar initials={initials} size={25} tone="warm" />
+      <div
+        {...(!inDrawer ? { "data-boop-rail-hide": "" } : {})}
+        className="flex min-w-0 flex-1 flex-col text-left"
+      >
+        <strong className="truncate text-[length:var(--boop-font-size-2xs)] font-medium text-[var(--boop-fg-soft)]">
+          {name}
+        </strong>
+        {subtitle ? (
+          <span className="truncate text-[length:var(--boop-font-size-2xs)] text-[var(--boop-fg-faint)]">
+            {subtitle}
+          </span>
+        ) : null}
+      </div>
+    </>
+  );
+
+  if (onSignOut) {
+    return (
+      <div
+        {...(!inDrawer ? { "data-testid": "boop-user-row" } : {})}
+        className="border-t border-border pt-2"
+      >
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              data-testid={inDrawer ? undefined : "boop-user-menu-trigger"}
+              aria-label={`Account menu for ${name}`}
+              className="flex h-10 w-full items-center gap-2 rounded-sm px-1.5 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
+            >
+              {rowContent}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="top" align="start" className="w-52">
+            <DropdownMenuLabel className="font-normal">
+              <span className="block truncate text-sm font-medium text-foreground">
+                {name}
+              </span>
+              {subtitle ? (
+                <span className="block truncate text-xs text-muted-foreground">
+                  {subtitle}
+                </span>
+              ) : null}
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={onSignOut}
+              data-testid="boop-sign-out"
+            >
+              <LogOutIcon size={14} aria-hidden />
+              Sign out
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    );
+  }
+
   return (
     <div
-      data-testid="boop-user-row"
+      {...(!inDrawer ? { "data-testid": "boop-user-row" } : {})}
       style={{
         height: 48,
         borderTop: "1px solid var(--boop-border)",
@@ -406,39 +402,7 @@ function UserRow({
         padding: "10px 7px 0",
       }}
     >
-      <Avatar initials={initials} size={25} tone="warm" />
-      <div
-        data-boop-rail-hide
-        style={{
-          display: "flex",
-          minWidth: 0,
-          flex: 1,
-          flexDirection: "column",
-        }}
-      >
-        <strong
-          style={{
-            color: "var(--boop-fg-soft)",
-            fontSize: "var(--boop-font-size-2xs)",
-            fontWeight: 500,
-          }}
-        >
-          {name}
-        </strong>
-        {subtitle ? (
-          <span
-            style={{
-              color: "var(--boop-fg-faint)",
-              fontSize: "var(--boop-font-size-2xs)",
-              whiteSpace: "nowrap",
-              textOverflow: "ellipsis",
-              overflow: "hidden",
-            }}
-          >
-            {subtitle}
-          </span>
-        ) : null}
-      </div>
+      {rowContent}
       {onMore ? (
         <IconButton aria-label="More" onClick={onMore} size="sm">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
@@ -461,7 +425,10 @@ export function AppShell({
   user,
   children,
 }: AppShellProps): ReactNode {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
   return (
+    <TooltipProvider delayDuration={200}>
     <div
       data-boop-shell
       style={{
@@ -470,63 +437,139 @@ export function AppShell({
         background: "var(--boop-bg)",
       }}
     >
-      <aside style={sidebar}>
-        {workspace.switcher ?? (
-          <WorkspaceSwitcher
-            name={workspace.name}
-            subtitle={workspace.subtitle}
-          />
-        )}
-        <nav
-          aria-label="Primary"
-          data-boop-rail
-          style={{
-            marginTop: 16,
-            display: "flex",
-            flexDirection: "column",
-            gap: 2,
-          }}
-        >
-          <NavList items={primary} activeKey={activeKey} />
-        </nav>
-        {sections?.map((s, i) => (
-          <div
-            key={i}
-            data-boop-rail
-            style={{
-              marginTop: 22,
-              display: "flex",
-              flexDirection: "column",
-              gap: 2,
-            }}
-          >
-            {s.label ? (
-              <div data-boop-rail-hide style={navLabel}>
-                {s.label}
-              </div>
-            ) : null}
-            <NavList items={s.items} activeKey={activeKey} />
+      <aside style={sidebarStyle}>
+        <div className="shrink-0">
+          {workspace.switcher ?? (
+            <WorkspaceIdentity
+              name={workspace.name}
+              subtitle={workspace.subtitle}
+            />
+          )}
+          <div className="mt-2 hidden justify-center max-[900px]:flex">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open navigation menu"
+              data-testid="boop-mobile-menu-trigger"
+              className="inline-flex size-9 items-center justify-center rounded-sm border border-border bg-muted/60 text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
+            >
+              <MenuIcon size={16} aria-hidden />
+            </button>
           </div>
-        ))}
-        <div style={{ flex: 1 }} />
-        {usage ? (
-          <UsageCard
-            label={usage.label}
-            value={usage.value}
-            used={usage.used}
-            detail={usage.detail}
-            onClick={usage.onClick}
-          />
-        ) : null}
-        {user ? (
-          <UserRow
-            initials={user.initials}
-            name={user.name}
-            subtitle={user.subtitle}
-            onMore={user.onMore}
-          />
-        ) : null}
+        </div>
+
+        <div className="mt-3 -mx-1.5 flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-1.5 py-1">
+          <nav
+            aria-label="Primary"
+            data-boop-rail
+            className="flex flex-col gap-0.5"
+          >
+            <NavList items={primary} activeKey={activeKey} />
+          </nav>
+          {sections?.map((s, i) => (
+            <div
+              key={i}
+              data-boop-rail
+              className="mt-5 flex flex-col gap-0.5"
+            >
+              {s.label ? (
+                <div data-boop-rail-hide style={navLabelStyle}>
+                  {s.label}
+                </div>
+              ) : null}
+              <NavList items={s.items} activeKey={activeKey} />
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-2 shrink-0">
+          {usage ? (
+            <UsageCard
+              label={usage.label}
+              value={usage.value}
+              used={usage.used}
+              detail={usage.detail}
+              onClick={usage.onClick}
+            />
+          ) : null}
+          {user ? (
+            <UserRow
+              initials={user.initials}
+              name={user.name}
+              subtitle={user.subtitle}
+              onMore={user.onMore}
+              onSignOut={user.onSignOut}
+            />
+          ) : null}
+        </div>
       </aside>
+
+      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <SheetContent side="left" className="flex flex-col gap-3 p-3">
+          <SheetHeader className="sr-only">
+            <SheetTitle>Navigation</SheetTitle>
+            <SheetDescription>Browse console sections.</SheetDescription>
+          </SheetHeader>
+          <div className="shrink-0 pr-8">
+            <WorkspaceIdentity
+              name={workspace.name}
+              subtitle={workspace.subtitle}
+              compact
+            />
+          </div>
+          <div className="-mx-1.5 flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 py-1">
+            <nav aria-label="Mobile navigation" className="flex flex-col gap-0.5">
+              <NavList
+                items={primary}
+                activeKey={activeKey}
+                inDrawer
+                onNavigate={() => setDrawerOpen(false)}
+              />
+            </nav>
+            {sections?.map((s, i) => (
+              <div key={i} className="mt-5 flex flex-col gap-0.5">
+                {s.label ? <div style={navLabelStyle}>{s.label}</div> : null}
+                <NavList
+                  items={s.items}
+                  activeKey={activeKey}
+                  inDrawer
+                  onNavigate={() => setDrawerOpen(false)}
+                />
+              </div>
+            ))}
+          </div>
+          <div className="shrink-0">
+            {usage ? (
+              <UsageCard
+                label={usage.label}
+                value={usage.value}
+                used={usage.used}
+                detail={usage.detail}
+                onClick={
+                  usage.onClick
+                    ? () => {
+                        setDrawerOpen(false);
+                        usage.onClick?.();
+                      }
+                    : undefined
+                }
+                inDrawer
+              />
+            ) : null}
+            {user ? (
+              <UserRow
+                initials={user.initials}
+                name={user.name}
+                subtitle={user.subtitle}
+                onMore={user.onMore}
+                onSignOut={user.onSignOut}
+                inDrawer
+              />
+            ) : null}
+          </div>
+        </SheetContent>
+      </Sheet>
+
       <main
         style={{
           minWidth: 0,
@@ -539,5 +582,6 @@ export function AppShell({
         {children}
       </main>
     </div>
+    </TooltipProvider>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, use } from "react";
+import Link from "next/link";
 import {
   Alert,
   AlertDescription,
@@ -176,6 +177,22 @@ export default function BudgetSettingsPage(props: {
             title="Usage this month"
             subtitle={budget > 0 ? `Budget ${fmtUSD(budget)}` : "No budget set"}
           />
+        }
+        actions={
+          <div className="flex items-center gap-3 text-sm">
+            <Link
+              href={`/t/${encodeURIComponent(slug)}/billing`}
+              className="font-medium text-link underline-offset-4 hover:underline"
+            >
+              Billing
+            </Link>
+            <Link
+              href={`/t/${encodeURIComponent(slug)}/reports`}
+              className="font-medium text-link underline-offset-4 hover:underline"
+            >
+              Reports
+            </Link>
+          </div>
         }
       >
         {kpi ? (

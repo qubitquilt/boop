@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BoopMascot, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { BoopMascot, CornerThemeToggle, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { buttonVariants } from "@boop/ui/components/ui/button";
 
 
@@ -36,18 +36,16 @@ export default async function LoginPage(
   // page just drops it and lets the receiver default.
   const raw = searchParams?.return ?? "";
   const safe =
-    /^\/(tenants|metrics|audit|billing|settings)(\/|$)/.test(raw) && !raw.startsWith("//")
+    /^\/(tenants|runs|queue|system|metrics|audit|billing|retrospectives|settings)(\/|$)/.test(raw) && !raw.startsWith("//")
       ? raw
       : "";
   const target = `/auth/admin/login${safe ? `?return=${encodeURIComponent(safe)}` : ""}`;
 
   return (
     <div className={PAGE}>
-      {/* No page-level heading here: the admin root layout wraps every
-          route — /login included — in AdminShell, whose Topbar title is
-          the page's h1. A second h1 on this page announced "Boop admin"
-          and then repeated the heading. */}
+      <h1 className="sr-only">Sign in</h1>
       <div className="w-full max-w-[420px]">
+        <CornerThemeToggle />
         <div className="mb-6 flex items-center justify-center gap-2.5">
           <span className="grid size-9 place-items-center overflow-hidden rounded-md">
             <BoopMascot variant="head" size={36} />

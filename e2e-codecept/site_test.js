@@ -41,11 +41,12 @@ Scenario("every narrative section renders", async ({ I }) => {
   I.see("Install the app");
   I.see("Open a PR");
   I.see("Read the findings");
+  await seeTextLoose(I, "What Boop actually leaves behind.");
   await seeTextLoose(I, "What Boop will not do");
-  I.see("Write the fix.");
+  I.see("Merge without you.");
   I.see("Comment on every line.");
   await seeTextLoose(I, "What happens next");
-  I.see("Install, and we");
+  I.see("Install, and get your workspace ready right away.");
   await seeTextLoose(I, "Get Boop on your next PR.");
   await seeTextLoose(I, "© 2026 Qubitquilt");
 });
@@ -55,7 +56,7 @@ Scenario("the nav targets the how section and the app entry points", async ({ I 
 
   const expected = new Map([
     ['a[href="#how"]', "#how"],
-    ['a[href="https://github.com/qubitquilt/boop"]', "https://github.com/qubitquilt/boop"],
+    ['a[href="#artifact"]', "#artifact"],
     ['a[href="https://app.booppr.com/login"]', `${APP_URL}/login`],
     ['a[href="https://app.booppr.com/signup"]', `${APP_URL}/signup`],
   ]);
@@ -95,7 +96,7 @@ Scenario("/signup is the GitHub install handoff, not a form", async ({ I }) => {
 
 Scenario("an install that has landed hands off to the tenant OAuth leg", async ({ I }) => {
   I.amOnPage(`${SURFACES.tenant}/signup/done?installation_id=42`);
-  await seeTextLoose(I, "Boop is in.");
+  await seeTextLoose(I, "BoopPr is ready.");
   I.see("Workspace: Acme Corp");
 
   const href = await attr(I, 'a[href^="/auth/tenant/"]', "href");
@@ -173,7 +174,7 @@ Scenario("the tenant entry signs out to the per-tenant OAuth leg", async ({ I })
     }),
   );
   I.amOnPage(`${SURFACES.tenant}/login?slug=acme&return=%2Ft%2Facme%2Fhome`);
-  await seeTextLoose(I, "Sign in with GitHub to review your tenant");
+  await seeTextLoose(I, "Sign in with GitHub to open your workspace");
   I.seeElement('a[href="/auth/tenant/acme/login"]');
   await seeTextLoose(I, "Signing in returns you to /t/acme/home");
 });
@@ -195,7 +196,7 @@ Scenario("a signed-in user with no memberships gets the invite explanation", asy
     }),
   );
   I.amOnPage(`${SURFACES.tenant}/login`);
-  await seeTextLoose(I, "not a member of any tenant yet");
+  await seeTextLoose(I, "not a member of any workspace yet");
   await seeTextLoose(I, "invite you by your GitHub login");
   I.dontSeeElement('a[href^="/t/"]');
 });

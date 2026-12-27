@@ -1,13 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { DataTable, SpendingBar, budgetUsage } from "@boop/ui";
 import type { components } from "@boop/api-client";
-
-// BOOP-44: the billing table. The columns are
-// plan-shaped (D7), so the shared DataTable covers the
-// row shape; CostTable stays for run-level cost data. The
-// spend-vs-budget cell now uses <SpendingBar> instead of
-// the hand-rolled relative-positioned div.
 
 type Row = components["schemas"]["BillingRow"];
 
@@ -16,9 +11,7 @@ function spendBar(row: Row) {
   const budget = row.monthly_budget_usd ?? 0;
   const usage = budgetUsage(spend, budget);
   if (usage.state === "no-budget") {
-    return (
-      <span className="text-xs text-muted-foreground">no budget</span>
-    );
+    return <span className="text-xs text-muted-foreground">no budget</span>;
   }
   const color =
     usage.state === "over"
@@ -47,13 +40,26 @@ export function BillingTable({ rows }: { rows: Row[] }) {
   return (
     <DataTable<Row>
       columns={[
-        { key: "display_name", header: "Tenant" },
+        {
+          key: "display_name",
+          header: "Tenant",
+          value: (r) => r.display_name,
+          render: (r) => (
+            <Link
+              href={`/tenants/${encodeURIComponent(r.tenant_id)}`}
+              className="font-medium text-link underline-offset-4 hover:underline"
+            >
+              {r.display_name}
+            </Link>
+          ),
+        },
         { key: "plan_display_name", header: "Plan" },
         {
           key: "monthly_price_usd",
           header: "Price",
           align: "right",
-          value: (r) => `$${r.monthly_price_usd}`,
+          value: (r) => r.monthly_price_usd,
+          render: (r) => `$${r.monthly_price_usd}`,
         },
         { key: "paused", header: "Paused", value: (r) => (r.paused ? "yes" : "no") },
         {

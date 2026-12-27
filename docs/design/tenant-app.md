@@ -56,29 +56,45 @@ not the authority.
 └──────────┴─────────────────────────────────────────────┘
 ```
 
-- **Sidebar (234px, `AppShell`):** the workspace switcher at the top
-  (the `boop-mark.png` on its fawn disc, tenant name, subtitle,
-  chevron), then the primary nav — Home, PRs, Runs, Reports, Billing —
-  then a `WORKSPACE` section — Persona, Models, Skills, Budget, Runner,
-  Setup, Secrets, Repos, Members, Audit. The settings layout hides the
-  admin-only items from members entirely (no disabled-menu teasing).
-  Below 900px it collapses to a 60px icon rail with the labels,
-  section header, and usage card hidden — see
-  [styleguide §5.1](./styleguide.md#51-breakpoints).
+- **Sidebar (234px, `AppShell`):** the workspace identity header at the
+  top (tenant name, subtitle), then grouped navigation:
+  - **Primary (`Overview`):** Home
+  - **`Build`:** Goals & Plans, Tickets, Knowledge
+  - **`Review`:** Pull requests, Runs
+  - **`Insights`:** Reports, Billing
+  - **`Workspace`:** Settings, Audit log
+    Every nav item keeps a stable `data-testid="boop-nav-*"` anchor.
+    Below 900px it collapses to a 60px icon rail with a mobile `Sheet`
+    drawer trigger.
+- **Topbar (59px, `Topbar`):** clickable breadcrumbs (`eyebrow` / `title`)
+  on the left; a single right cluster holding page actions, `⌘K` Command
+  Palette trigger, `?` Help Guide drawer trigger (`HelpDrawer`), and
+  `<ThemeToggle />`.
+- **Orientation & Factory surfaces:**
+  - **Getting Started & Guides:** Home, Goals, Tickets, and Knowledge
+    surface dismissible `GuideCallout` cards persisted in `localStorage`.
+  - **Knowledge Hub (`/t/<slug>/knowledge`):** 4 URL-synced tabs —
+    `Themes`, `Repo learnings` (revision-safe edit), `Learned rules`
+    (approve/dismiss), and `Risk areas`.
+  - **Tickets (`/t/<slug>/tickets`):** authoring via a `"New ticket"`
+    slide-over `Sheet`, resolved goal/theme/repo links (no raw UUIDs),
+    and linked PR/Run lineage on detail views.
+  - **Goals & Plans (`/t/<slug>/goals/[id]`):** plan readiness checklist
+    and `"Generate plan"` kickoff action (`POST /api/tenants/{id}/goals/{goalId}/plan`).
+  - **Settings (`/t/<slug>/settings/*`):** 3-pillar hub and sub-nav —
+    `AI & Review` (Persona, Stage models, Skills, Providers, Secrets with
+    explicit precedence notice), `Orchestration & Execution` (Runner &
+    interactive Event Routing with K8s image/CPU/memory tucked in a
+    closed `Collapsible`, honest `.boop/setup.yaml` template, Repos,
+    Budget), and `Workspace` (Members).
 - **Active item:** `--popover` fill with a 1px `--input` ring and
   `--foreground` text. The active key is derived from the path, so the
   sidebar tracks the URL without per-page wiring.
 - **Usage card:** pinned above the user row — monthly reviews as a
   percentage, a `SpendingBar`, and a detail line. Omitted when the
   layout has no usage figure to report.
-- **User row:** avatar, name, subtitle at the bottom of the sidebar.
-  The theme toggle sits in the topbar, not here — it is a global
-  control, not a per-workspace one.
-- **Topbar (59px, `Topbar`):** eyebrow + chevron + page title on the
-  left, page actions on the right, `--boop-surface-2` fill over a
-  1px `--boop-border` bottom edge. The `AppShell` has no top bar of
-  its own — `/login` and `/signup` render without the sidebar at all,
-  and `/t/[slug]/…` wraps everything in `TenantShell`.
+- **User row:** avatar, name, subtitle with `DropdownMenu` sign-out
+  (`POST /auth/logout`).
 - **Page content:** one primary action per page
   ([styleguide §7.1](./styleguide.md#71-the-component-set)).
 

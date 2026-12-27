@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Button, Input } from "@boop/ui";
 import { adminJson, adminFetch, BoopApiError, type components } from "@boop/api-client/admin";
 
@@ -20,10 +21,16 @@ function isTerminal(status: string): boolean {
 }
 
 function isCancelable(status: string): boolean {
-  return status === "pending" || status === "running";
+  return status === "pending" || status === "running" || status === "queued" || status === "parked";
 }
 
-export function RunControls({ run, onChanged }: { run: { id: string; status: string }; onChanged?: () => void }) {
+export function RunControls({
+  run,
+  onChanged,
+}: {
+  run: { id: string; status: string };
+  onChanged?: (fresh?: components["schemas"]["AdminRunWithDiagnostics"]) => void;
+}) {
   // adminFetch rides the same-origin proxy with the admin
   // session cookie — no provider needed (this component
   // renders inside a server page's tree; the AdminApiProvider
@@ -40,6 +47,7 @@ export function RunControls({ run, onChanged }: { run: { id: string; status: str
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [mintedRunId, setMintedRunId] = useState<string | null>(null);
 
   const terminal = isTerminal(run.status);
   const cancelable = isCancelable(run.status);
@@ -57,6 +65,7 @@ export function RunControls({ run, onChanged }: { run: { id: string; status: str
         setErr(`boop api ${res.status}: ${raw.slice(0, 200)}`);
       } else {
         const parsed = JSON.parse(raw || "{}") as { new_run_id: string };
+        setMintedRunId(parsed.new_run_id || null);
         setDone(`Re-run minted: ${parsed.new_run_id}`);
         setConfirming(false);
         setReason("");
@@ -84,17 +93,18 @@ export function RunControls({ run, onChanged }: { run: { id: string; status: str
           const fresh = await adminJson<components["schemas"]["AdminRunWithDiagnostics"]>(
             `/api/admin/runs/${encodeURIComponent(run.id)}`,
           );
-          run.status = fresh.status;
-          onChanged?.();
+          onChanged?.(fresh);
         } catch {
           // the polling path still owns refresh
         }
       } else if (!res.ok) {
         setErr(`boop api ${res.status}: ${raw.slice(0, 200)}`);
       } else {
+        setMintedRunId(null);
         setDone("Cancel recorded — the run transitions on the reconciler's next tick.");
         setConfirming(false);
         setReason("");
+        onChanged?.();
       }
     } catch (e) {
       setErr(errOf(e).body);
@@ -107,7 +117,23 @@ export function RunControls({ run, onChanged }: { run: { id: string; status: str
 
   return (
     <div className="flex flex-col gap-2">
-      {done ? <p className="m-0 text-sm text-status-succeeded-fg">{done}</p> : null}
+      {done ? (
+        <p className="m-0 text-sm text-status-succeeded-fg">
+          {mintedRunId ? (
+            <>
+              Re-run minted:{" "}
+              <Link
+                href={`/runs/${encodeURIComponent(mintedRunId)}`}
+                className="font-mono underline underline-offset-4 hover:opacity-80"
+              >
+                {mintedRunId}
+              </Link>
+            </>
+          ) : (
+            done
+          )}
+        </p>
+      ) : null}
       {confirming ? (
         <div className="flex flex-col gap-2">
           <label className="flex max-w-[420px] flex-col gap-1">

@@ -1,17 +1,35 @@
 "use client";
 
-import { EmptyState } from "@boop/ui";
-
-// BOOP-43: the secrets tab. The tenant_secrets store
-// (BOOP-40) has not landed, so there are no fingerprints to
-// mirror yet — the tab renders the honest empty state and
-// adopts the admin secrets mirror when 283 ships.
+import Link from "next/link";
+import { Alert, AlertDescription, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { buttonVariants } from "@boop/ui/components/ui/button";
 
 export function SecretsTab() {
   return (
-    <EmptyState
-      title="No tenant secrets registered"
-      description="Per-tenant secret storage (fingerprints + last-rotation stamps) lands with BOOP-40's tenant_secrets table; this tab mirrors it read-only from then on."
-    />
+    <Surface
+      header={
+        <SurfaceHeaderTitle
+          title="Credentials & secrets"
+          subtitle="Tenant-managed provider keys live in the tenant console; platform receiver secrets are tracked under Secret rotation."
+        />
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <Alert>
+          <AlertDescription>
+            Tenant BYOK provider keys and legacy secrets are encrypted at rest and never exposed in the admin console.
+            Tenant owners rotate them from their workspace under Settings → Providers.
+          </AlertDescription>
+        </Alert>
+        <div>
+          <Link
+            href="/settings/secret-rotation"
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            View platform secret rotation
+          </Link>
+        </div>
+      </div>
+    </Surface>
   );
 }

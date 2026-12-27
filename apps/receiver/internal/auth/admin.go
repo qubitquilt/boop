@@ -429,22 +429,60 @@ func clearAdminSessionCookie(w http.ResponseWriter) {
 	})
 }
 
-// writeNotPlatformAdminPage renders the 403 the ticket
-// names: a plain, clear "not a platform admin" page. The
-// styling budget matches the tenant flow's writeNotMemberPage
-// — the admin UI never sees this caller.
+// writeNotPlatformAdminPage renders a self-contained Obsidian Dark 403
+// page when a signed-in user does not hold platform admin access.
 func writeNotPlatformAdminPage(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
 	page := `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Not a platform admin — BoopPr</title></head>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Not a platform admin — BoopPr</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: #0B0914;
+    color: #F3F0FF;
+    font: 400 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  main {
+    width: 100%;
+    max-width: 440px;
+    background: #130F24;
+    border: 1px solid #261E42;
+    border-radius: 12px;
+    padding: 28px;
+  }
+  .brand { font-size: 13px; font-weight: 600; color: #A78BFA; margin-bottom: 12px; letter-spacing: 0.02em; }
+  h1 { margin: 0 0 10px; font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
+  p { margin: 0 0 20px; color: #9CA3AF; }
+  a {
+    display: inline-block;
+    padding: 9px 16px;
+    border-radius: 8px;
+    background: #8B5CF6;
+    color: #FFFFFF;
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  a:hover { background: #7C3AED; }
+</style>
+</head>
 <body>
-<h1>Not a platform admin</h1>
-<p>You signed in successfully, but your account is not on the
-BoopPr platform-admin allow list. Ask an operator to add your
-account (see docs/operations.md, "Seeding platform admins"),
-then sign in again.</p>
+<main>
+  <div class="brand">BoopPr Admin</div>
+  <h1>Not a platform admin</h1>
+  <p>You signed in successfully, but your account does not have platform admin access. Ask a platform operator to grant access through GitHub organization ownership, then sign in again.</p>
+  <a href="/login">Back to sign in</a>
+</main>
 </body>
 </html>`
 	_, _ = io.WriteString(w, page)

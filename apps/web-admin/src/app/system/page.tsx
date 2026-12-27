@@ -1,6 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import {
+  Alert,
+  AlertDescription,
   KpiCard,
   Surface,
   SurfaceHeaderTitle,
@@ -211,16 +213,22 @@ export default async function SystemPage() {
     error = err instanceof Error ? err.message : String(err);
   }
   // Recent failures are a separate read — the health endpoint counts
-  // failure classes but does not carry the error text. Best-effort:
-  // the health panels are the page's job.
+  // failure classes but does not carry the error text. Degrade explicitly
+  // rather than showing an empty success-looking table on error.
   let failures: AdminRunsResponse["runs"] = [];
+  let failuresUnavailable = false;
   try {
     failures = (await adminRunsList(api, "status=failed&limit=50")).runs;
   } catch {
-    // panel degrades to empty
+    failuresUnavailable = true;
   }
   const now = data?.now;
   const analysis = data?.analysis_conditions;
+  const rawSuccessRate30d = data?.performance.window_30d.success_rate;
+  const errorBudgetRemainingPct =
+    typeof rawSuccessRate30d === "number"
+      ? Math.max(0, Math.min(100, Math.round((1 - (1 - rawSuccessRate30d) / 0.05) * 100)))
+      : null;
   // The receiver stamp is required in the schema, but the payload is
   // cast JSON — a missing or empty field must degrade to no row, never
   // crash the render (same guard as the shell footer's parser). The
@@ -290,8 +298,8 @@ export default async function SystemPage() {
             {data?.performance.window_30d.completed_runs ?? 0} (30d) · percentiles need 10 completed runs and a
             recorded end
           </p>
-          {data?.performance.window_30d.completed_runs ? (
-            <BudgetBar pct={Math.round((data.performance.window_30d.success_rate ?? 0) * 100)} />
+          {data?.performance.window_30d.completed_runs && errorBudgetRemainingPct != null ? (
+            <BudgetBar pct={errorBudgetRemainingPct} />
           ) : null}
           <FailureClassTable rows={data?.performance.failure_classes ?? []} />
         </div>
@@ -305,7 +313,15 @@ export default async function SystemPage() {
           />
         }
       >
-        <RecentFailuresTable runs={failures} />
+        {failuresUnavailable ? (
+          <Alert variant="destructive">
+            <AlertDescription>
+              Could not load recent failed runs right now. Check receiver health and retry.
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <RecentFailuresTable runs={failures} />
+        )}
       </Surface>
 
       <Surface
@@ -315,7 +331,7 @@ export default async function SystemPage() {
             subtitle={
               analysis && analysis.sampled_runs > 0
                 ? `${analysis.sampled_runs} runs reported stats`
-                : "No run has reported analysis stats yet (BOOP-135)"
+                : "No analysis stats reported in the last 30 days."
             }
           />
         }
@@ -333,7 +349,7 @@ export default async function SystemPage() {
             </Figure>
           </dl>
         ) : (
-          <p className={EMPTY}>Greyed: no runs have posted run_stats yet, so there is nothing honest to show.</p>
+          <p className={EMPTY}>No analysis stats reported in the last 30 days.</p>
         )}
       </Surface>
 

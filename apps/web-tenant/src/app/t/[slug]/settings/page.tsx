@@ -1,69 +1,69 @@
 import Link from "next/link";
-import { PageContainer, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { PageContainer, PageHeader, Surface, SurfaceHeaderTitle } from "@boop/ui";
 
 export const metadata = { title: "Settings" };
 
 const groups = [
   {
-    title: "Review behavior",
-    description: "Shape the voice and scope of each review.",
+    title: "AI & Review",
+    description: "Choose model providers, voice, and review lenses.",
     sections: [
       {
-        href: "persona",
-        title: "Persona",
-        detail: "Voice, terms, and team-specific guidance.",
+        href: "providers",
+        title: "Providers & keys",
+        detail: "Bring your own LLM provider and key (overrides legacy key and platform default).",
       },
       {
         href: "models",
-        title: "Models",
-        detail: "Choose the model and limits for each stage.",
+        title: "Stage models",
+        detail: "Override the model, temperature, and limits for specific pipeline stages.",
+      },
+      {
+        href: "persona",
+        title: "Voice & persona",
+        detail: "Shape tone, vocabulary, and team-specific guidance.",
       },
       {
         href: "skills",
-        title: "Skills",
-        detail: "Choose built-in skills and write custom lenses.",
+        title: "Skills & lenses",
+        detail: "Select built-in review skills and write custom lenses.",
       },
     ],
   },
   {
-    title: "Execution",
-    description: "Control what the runner uses when a review starts.",
+    title: "Orchestration & Execution",
+    description: "Control event routing, runner profiles, repositories, and templates.",
     sections: [
       {
         href: "runner",
-        title: "Runner",
-        detail: "View available runner profiles and set the runner image and resource limits.",
-      },
-      {
-        href: "setup",
-        title: "Setup",
-        detail: "Configure commands run against the PR checkout.",
-      },
-      {
-        href: "providers",
-        title: "Providers",
-        detail: "Bring your own model provider and key.",
-      },
-      {
-        href: "secrets",
-        title: "Secrets",
-        detail: "Manage the legacy tenant OpenRouter key.",
-      },
-    ],
-  },
-  {
-    title: "Workspace",
-    description: "Manage spend, connected repositories, and access.",
-    sections: [
-      {
-        href: "budget",
-        title: "Budget",
-        detail: "Set a monthly cap and over-cap behavior.",
+        title: "Runners & routing",
+        detail: "Inspect runner profiles, toggle allowed event routes, and set advanced compute overrides.",
       },
       {
         href: "repos",
         title: "Repositories",
         detail: "Connect repositories and check sync status.",
+      },
+      {
+        href: "setup",
+        title: "Setup manifest",
+        detail: "Validate and store a .boop/setup.yaml template for your repositories.",
+      },
+      {
+        href: "secrets",
+        title: "Legacy secret",
+        detail: "Manage the legacy tenant OpenRouter key (used only if no review provider is set).",
+      },
+    ],
+  },
+  {
+    title: "Workspace",
+    description: "Manage spend limits and team access.",
+    sections: [
+      {
+        href: "budget",
+        title: "Budget",
+        detail: "Set a monthly cap and over-cap behavior.",
       },
       {
         href: "members",
@@ -77,22 +77,14 @@ const groups = [
 export default async function SettingsIndexPage(props: {
   params: Promise<{ slug: string }>;
 }) {
-  // The cards must be slug-scoped and rooted at /settings/. A bare
-  // relative href ("models") resolves against /t/<slug>/ and lands on
-  // /t/<slug>/models, a 404.
   const { slug } = await props.params;
   const base = `/t/${encodeURIComponent(slug)}/settings`;
   return (
     <PageContainer gap="gap-6" maxWidth={1180}>
-      <header className="flex flex-col gap-1">
-        <h2 className="text-xl font-semibold tracking-tight text-foreground">
-          Configure this workspace
-        </h2>
-        <p className="max-w-2xl text-sm text-muted-foreground">
-          These settings apply to new reviews. Choose a section to update how
-          Boop reviews your pull requests.
-        </p>
-      </header>
+      <PageHeader
+        title="Configure this workspace"
+        subtitle="These settings apply to new PR reviews and orchestrated workflows."
+      />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         {groups.map((group) => (
           <Surface

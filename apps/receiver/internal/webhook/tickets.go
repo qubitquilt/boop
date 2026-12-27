@@ -13,7 +13,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	openapi "github.com/michaelruelas/boop-receiver/internal/api"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -197,12 +199,152 @@ func (h *Handler) TenantTicketGet(w http.ResponseWriter, r *http.Request) {
 	for _, a := range adoptions {
 		outAdoptions = append(outAdoptions, ticketAdoptionOpenAPI(a))
 	}
+	var lineageSummary *openapi.TicketLineageSummary
+	if lineage, err := h.store.GetTicketLineage(ctx, tenantID, ticket.ID); err == nil {
+		prs := make([]string, 0, len(lineage.PRs))
+		runsSeen := make(map[string]struct{})
+		runs := []string{}
+		for _, pr := range lineage.PRs {
+			prs = append(prs, pr.PRRef)
+			for _, run := range pr.Runs {
+				if _, ok := runsSeen[run.RunID]; !ok {
+					runsSeen[run.RunID] = struct{}{}
+					runs = append(runs, run.RunID)
+				}
+			}
+		}
+		lineageSummary = &openapi.TicketLineageSummary{Prs: prs, Runs: runs}
+	} else {
+		h.logger.Warn("tenant ticket lineage", "tenant", tenantID, "ticket", ticketID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
 	outTicket := ticketOpenAPI(ticket, latestVerdict)
 	writeJSON(w, http.StatusOK, openapi.TenantTicketDetailResponse{
 		Ticket:        outTicket,
 		Adoptions:     outAdoptions,
 		TriageVerdict: outTicket.TriageVerdict,
+		Lineage:       lineageSummary,
 	})
+}
+
+// TenantTicketCreate handles POST /api/tenants/{id}/tickets.
+func (h *Handler) TenantTicketCreate(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("id")
+	raw, err := readAllBounded(r.Body, 1<<16)
+	if err != nil {
+		writeParamError(w, "body", err.Error())
+		return
+	}
+	var req openapi.CreateTicketRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		writeParamError(w, "body", "invalid json")
+		return
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		writeParamError(w, "title", "is required")
+		return
+	}
+	body := ""
+	if req.Body != nil {
+		body = *req.Body
+	}
+	owner := ""
+	if req.Owner != nil {
+		owner = strings.TrimSpace(*req.Owner)
+	}
+	repo := ""
+	if req.Repo != nil {
+		repo = strings.TrimSpace(*req.Repo)
+	}
+	goalID := ""
+	if req.GoalId != nil {
+		goalID = strings.TrimSpace(*req.GoalId)
+	}
+	var themeID *string
+	if req.ThemeId != nil && strings.TrimSpace(*req.ThemeId) != "" {
+		v := strings.TrimSpace(*req.ThemeId)
+		themeID = &v
+	}
+	if themeID != nil && goalID == "" {
+		writeParamError(w, "theme_id", "requires goal_id")
+		return
+	}
+	now := time.Now().UTC()
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+
+	if goalID != "" {
+		if _, err := h.store.GetGoal(ctx, tenantID, goalID); err != nil {
+			if errors.Is(err, store.ErrUnknownGoal) {
+				writeParamError(w, "goal_id", "unknown goal")
+				return
+			}
+			h.logger.Warn("tenant ticket create verify goal", "tenant", tenantID, "goal", goalID, "err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
+	}
+	if themeID != nil {
+		if _, err := h.store.GetTheme(ctx, tenantID, *themeID); err != nil {
+			if errors.Is(err, store.ErrUnknownTheme) {
+				writeParamError(w, "theme_id", "unknown theme")
+				return
+			}
+			h.logger.Warn("tenant ticket create verify theme", "tenant", tenantID, "theme", *themeID, "err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
+	}
+
+	ticket, err := h.store.UpsertTicket(ctx, store.UpsertTicketParams{
+		TenantID:   tenantID,
+		Source:     store.TicketSourceAuthored,
+		ExternalID: "authored-" + uuid.NewString(),
+		State:      store.TicketStateNew,
+		Title:      title,
+		Body:       body,
+		Owner:      owner,
+		Repo:       repo,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrInvalidTicket) {
+			writeParamError(w, "ticket", err.Error())
+			return
+		}
+		h.logger.Warn("tenant ticket create", "tenant", tenantID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if goalID != "" {
+		adopted, _, err := h.store.AdoptTicket(ctx, tenantID, ticket.ID, goalID, themeID, sessionActor(r))
+		if err != nil {
+			if errors.Is(err, store.ErrInvalidTicket) {
+				writeParamError(w, "ticket", err.Error())
+				return
+			}
+			h.logger.Warn("tenant ticket create adopt", "tenant", tenantID, "ticket", ticket.ID, "goal", goalID, "err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
+		ticket = adopted
+	}
+	if _, err := h.store.RecordAuditEvent(ctx, store.AuditEvent{
+		Action:   "ticket.create",
+		Actor:    sessionActor(r),
+		TargetID: tenantID,
+		Details:  store.MarshalDetails(map[string]any{"ticket_id": ticket.ID, "title": ticket.Title}),
+	}); err != nil {
+		h.logger.Warn("audit ticket.create", "tenant", tenantID, "err", err)
+	}
+	writeJSON(w, http.StatusCreated, ticketOpenAPI(ticket, nil))
 }
 
 // TenantTicketAdopt handles POST /api/tenants/{id}/tickets/{ticketId}/adopt.

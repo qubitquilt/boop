@@ -23,10 +23,10 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * BOOP-40 / D3: the .boop/setup.yaml editor. The parse +
  * validation run in the browser against the extracted
  * schema (setup-manifest.schema.json, mirrored from the
- * runner's validator), with no endpoint. The "Test on a sample
- * PR" button ships disabled: no setup-only Job endpoint
- * exists and it is not in the exit criterion (follow-up
- * ticket).
+ * runner's validator), with no endpoint. The "Copy template"
+ * action copies the current manifest YAML to the clipboard
+ * and confirms the result inline instead of offering a
+ * non-functional sample-PR test button.
  */
 
 const DEFAULT_YAML = `version: 1
@@ -146,11 +146,13 @@ export default function SetupSettingsPage(props: {
         }
       >
         <div className="flex flex-col gap-4">
-          <p className="m-0 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            The manifest is checked in your browser against the runner&apos;s
-            version 1 schema. Each step needs a name and command; timeouts are
-            capped at 30 minutes.
-          </p>
+          <Alert>
+            <AlertDescription>
+              Runners execute <code className="font-mono text-xs">.boop/setup.yaml</code> committed
+              in each repository. Use this editor to validate the version 1 schema and store a
+              workspace template, then copy it into your repository.
+            </AlertDescription>
+          </Alert>
           {loadError ? (
             <Alert variant="destructive">
               <AlertTitle>Saved setup could not be loaded</AlertTitle>
@@ -188,24 +190,22 @@ export default function SetupSettingsPage(props: {
             </div>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
-            {/* BOOP-478: the reason is helper text, not a title — a
-                permanently disabled control must be readable without
-                hover. */}
-            <div className="flex flex-col items-start gap-1">
-              <Button
-                variant="secondary"
-                disabled
-                aria-describedby="setup-sample-pr-reason"
-              >
-                Test on a sample PR
-              </Button>
-              <p
-                id="setup-sample-pr-reason"
-                className="m-0 text-xs text-muted-foreground"
-              >
-                A sample-PR test endpoint is not available yet.
-              </p>
-            </div>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                if (!navigator.clipboard) {
+                  setStatus({ kind: "err", text: "Clipboard access is unavailable." });
+                  return;
+                }
+                void navigator.clipboard
+                  .writeText(text)
+                  .then(() => setStatus({ kind: "ok", text: "Template copied to clipboard." }))
+                  .catch(() => setStatus({ kind: "err", text: "Could not copy to clipboard." }));
+              }}
+              disabled={loadState !== "ready"}
+            >
+              Copy template
+            </Button>
             <Button
               variant="secondary"
               onClick={runValidation}
@@ -244,7 +244,7 @@ export default function SetupSettingsPage(props: {
             ) : null}
             {saved ? (
               <p role="status" className="m-0 text-sm text-status-succeeded-fg">
-                Saved. New jobs will use this manifest.
+                Template saved. Commit it as .boop/setup.yaml in your repository for runners to execute it.
               </p>
             ) : null}
           </div>

@@ -8,6 +8,8 @@ import {
   AlertDescription,
   BoopMascot,
   CornerThemeToggle,
+  Input,
+  Label,
   Surface,
   SurfaceHeaderTitle,
 } from "@boop/ui";
@@ -55,6 +57,7 @@ function LoginInner() {
     "loading" | "signed-out" | "has-tenants" | "no-tenants" | "unavailable"
   >("loading");
   const [tenants, setTenants] = useState<{ id: string; role: string }[]>([]);
+  const [workspaceSlug, setWorkspaceSlug] = useState(slug);
 
   useEffect(() => {
     let alive = true;
@@ -104,7 +107,7 @@ function LoginInner() {
         </div>
       </div>
       <Surface
-        header={<SurfaceHeaderTitle title="Sign in" subtitle="GitHub OAuth via the receiver" />}
+        header={<SurfaceHeaderTitle title="Sign in" subtitle="Sign in with your GitHub account" />}
         padding="var(--boop-spacing-xl)"
       >
         {state === "loading" ? (
@@ -124,7 +127,7 @@ function LoginInner() {
         {state === "signed-out" ? (
           <div className="flex flex-col gap-4">
             <p className="m-0 text-sm text-muted-foreground">
-              Sign in with GitHub to review your tenant&apos;s runs.
+              Sign in with GitHub to open your workspace.
             </p>
             {slug ? (
               <div className="flex justify-end">
@@ -133,30 +136,69 @@ function LoginInner() {
                 </ShadcnButton>
               </div>
             ) : (
-              <p className="m-0 text-xs text-muted-foreground">
-                Open your tenant&apos;s URL (like /t/&lt;slug&gt;/home)
-                and you&apos;ll be asked to sign in.
-              </p>
+              <form
+                className="flex flex-col gap-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const trimmed = workspaceSlug.trim();
+                  if (!trimmed) return;
+                  window.location.href = tenantLoginURL(trimmed);
+                }}
+              >
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="login-workspace-slug">Workspace slug</Label>
+                  <Input
+                    id="login-workspace-slug"
+                    value={workspaceSlug}
+                    onChange={(e) => setWorkspaceSlug(e.target.value)}
+                    placeholder="your-org"
+                    autoComplete="organization"
+                    required
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <ShadcnButton
+                    type="submit"
+                    variant="default"
+                    disabled={!workspaceSlug.trim()}
+                  >
+                    Sign in with GitHub
+                  </ShadcnButton>
+                </div>
+              </form>
             )}
-            <p className="m-0 text-xs text-muted-foreground">
-              Signing in returns you to {returnTo}
+            {returnTo && returnTo !== "/" ? (
+              <p className="m-0 text-xs text-muted-foreground">
+                Signing in returns you to {returnTo}
+              </p>
+            ) : null}
+            <p className="m-0 border-t border-border pt-3 text-xs text-muted-foreground">
+              New to BoopPr?{" "}
+              <Link href="/signup" className="font-medium text-link hover:underline">
+                Install BoopPr on GitHub
+              </Link>
             </p>
           </div>
         ) : null}
 
         {state === "no-tenants" ? (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-3">
             <p className="m-0 text-sm text-foreground">
               <strong>
                 You&apos;re signed in, but you&apos;re not a member of any
-                tenant yet.
+                workspace yet.
               </strong>
             </p>
             <p className="m-0 text-sm leading-relaxed text-muted-foreground">
-              Ask a tenant admin to invite you by your GitHub login
+              Ask a workspace admin to invite you by your GitHub login
               (Members screen), or install the BoopPr GitHub App on
-              your own repositories to start a tenant.
+              your own repositories to start a workspace.
             </p>
+            <div className="flex justify-end">
+              <ShadcnButton asChild variant="default">
+                <Link href="/signup">Install BoopPr on GitHub</Link>
+              </ShadcnButton>
+            </div>
           </div>
         ) : null}
 

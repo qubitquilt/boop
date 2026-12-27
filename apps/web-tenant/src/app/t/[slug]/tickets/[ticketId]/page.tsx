@@ -69,6 +69,7 @@ export default async function TenantTicketDetailPage(props: {
       slug={slug}
       initialTicket={detail.ticket}
       initialAdoptions={detail.adoptions}
+      initialLineage={detail.lineage}
       themes={themesResult.themes}
       themesUnavailable={themesResult.unavailable}
       goals={goalsResult.goals}

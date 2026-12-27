@@ -2,6 +2,7 @@
 
 import type { AdminRunWithDiagnostics } from "@boop/api-client/admin";
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   LiveToggle,
   Surface,
@@ -51,6 +52,7 @@ function logSubtitle(liveState: RunLiveState): string {
 }
 
 export function RunDetailLive({ initial }: { initial: AdminRunWithDiagnostics }) {
+  const router = useRouter();
   const [run, setRun] = useState<AdminRunWithDiagnostics>(initial);
   const [tab, setTab] = useState<TabKey>("overview");
 
@@ -115,7 +117,13 @@ export function RunDetailLive({ initial }: { initial: AdminRunWithDiagnostics })
                 deadlineExceeded={polled.deadlineExceeded}
               />
             ) : null}
-            <RunControls run={run} onChanged={() => {}} />
+            <RunControls
+              run={run}
+              onChanged={(fresh) => {
+                if (fresh) setRun(fresh);
+                router.refresh();
+              }}
+            />
           </div>
         }
       />
@@ -123,8 +131,8 @@ export function RunDetailLive({ initial }: { initial: AdminRunWithDiagnostics })
       {/* BOOP-478: the panel id the Tabs bar's aria-controls points at. */}
       <div id={`boop-tabpanel-${tab}`} role="tabpanel" aria-labelledby={`boop-tab-${tab}`}>
         {tab === "overview" ? (
-          <OverviewPanel run={run} duration={duration} onOpenStages={() => setTab("stages")} />
-        ) : null}
+        <OverviewPanel run={run} duration={duration} onOpenStages={() => setTab("stages")} />
+      ) : null}
         {tab === "stages" ? <StagesPanel run={run} paused={paused} /> : null}
         {tab === "telemetry" ? <TelemetryPanel run={run} /> : null}
         {tab === "artifacts" ? <ArtifactsTab runID={run.id} artifacts={run.artifacts} /> : null}
@@ -180,17 +188,11 @@ function OverviewPanel({
         <Stat label="Attempt" value={run.parent_run_id ? "re-run" : "original"} />
       </div>
       {run.failure_class || run.error ? (
-        <div className="mt-6 rounded-sm border border-tier-blocking-border px-4 py-2 text-sm">
-          <strong>{run.failure_class || "failure"}</strong>
-          {run.error ? (
-            <div className="font-mono text-xs whitespace-pre-wrap">
-              {run.error}
-            </div>
-          ) : null}
+        <div className="mt-6">
           <button
             type="button"
             onClick={onOpenStages}
-            className="mt-2 cursor-pointer border-0 bg-transparent p-0 text-xs text-primary hover:underline"
+            className="cursor-pointer border-0 bg-transparent p-0 text-xs text-primary hover:underline"
           >
             Open the stage waterfall →
           </button>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, use } from "react";
+import { useCallback, useEffect, useState, use } from "react";
 import {
   runnerImageSchema,
   runnerResourcesSchema,
@@ -8,17 +8,27 @@ import {
   type RunnerResourcesDoc,
 } from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
-import type { RunnerProfile } from "@boop/api-client/tenant";
+import type { RunnerProfile, TenantRoutingRule } from "@boop/api-client/tenant";
 import {
   Alert,
   AlertDescription,
+  Badge,
   Button,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   Input,
   PageContainer,
   ProfileBadge,
   Skeleton,
   Surface,
   SurfaceHeaderTitle,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
   describeProfilePermissions,
 } from "@boop/ui";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
@@ -58,6 +68,48 @@ export default function RunnerSettingsPage(props: {
     "loading" | "ready" | "failed"
   >("loading");
   const [profilesError, setProfilesError] = useState<string | null>(null);
+  const [routingRules, setRoutingRules] = useState<TenantRoutingRule[]>([]);
+  const [routingState, setRoutingState] = useState<"loading" | "ready" | "failed">("loading");
+  const [routingError, setRoutingError] = useState<string | null>(null);
+  const [routingBusy, setRoutingBusy] = useState<string | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  const loadRouting = useCallback(async () => {
+    try {
+      const res = await tenantApi().listTenantRouting(slug);
+      setRoutingRules(res.rules ?? []);
+      setRoutingError(null);
+      setRoutingState("ready");
+    } catch {
+      setRoutingError("We could not load event routing rules. Reload to retry.");
+      setRoutingState("failed");
+    }
+  }, [slug]);
+
+  useEffect(() => {
+    void loadRouting();
+  }, [loadRouting]);
+
+  async function toggleRouting(rule: TenantRoutingRule) {
+    setRoutingBusy(rule.event_type);
+    setRoutingError(null);
+    try {
+      const updated = await tenantApi().putTenantRouting(slug, rule.event_type, {
+        enabled: !rule.enabled,
+      });
+      setRoutingRules((prev) =>
+        prev.map((r) => (r.event_type === updated.event_type ? updated : r)),
+      );
+    } catch (e) {
+      setRoutingError(
+        e instanceof BoopApiError && e.param
+          ? `${e.param.field}: ${e.param.message}`
+          : "We could not update this routing rule.",
+      );
+    } finally {
+      setRoutingBusy(null);
+    }
+  }
 
   useEffect(() => {
     let alive = true;
@@ -285,6 +337,76 @@ export default function RunnerSettingsPage(props: {
         </div>
       </Surface>
 
+      <Surface
+        data-testid="tenant-routing-rules"
+        header={
+          <SurfaceHeaderTitle
+            title="Event routing"
+            subtitle="Which GitHub events trigger each runner profile"
+          />
+        }
+      >
+        {routingError ? (
+          <Alert variant="destructive" className="mb-3">
+            <AlertDescription>{routingError}</AlertDescription>
+          </Alert>
+        ) : null}
+        {routingState === "loading" ? (
+          <Skeleton className="h-28 w-full" />
+        ) : routingRules.length === 0 ? (
+          <p className="m-0 text-sm text-muted-foreground">No routing rules returned.</p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Event</TableHead>
+                <TableHead>Profile</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Action</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {routingRules.map((rule) => (
+                <TableRow key={rule.event_type}>
+                  <TableCell className="font-mono text-xs">{rule.event_type}</TableCell>
+                  <TableCell>
+                    {rule.profile_name ? (
+                      <ProfileBadge profile={rule.profile_name} />
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Platform</span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={rule.enabled ? "default" : "outline"}>
+                      {rule.enabled ? "Enabled" : "Disabled"}
+                    </Badge>
+                    {rule.overridden ? (
+                      <span className="ml-2 text-xs text-muted-foreground">overridden</span>
+                    ) : null}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {rule.can_override ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={routingBusy === rule.event_type}
+                        onClick={() => void toggleRouting(rule)}
+                      >
+                        {rule.enabled ? "Disable" : "Enable"}
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">
+                        {rule.platform_enabled ? "Platform managed" : "Disabled platform-wide"}
+                      </span>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </Surface>
+
       {loadError ? (
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center gap-2">
@@ -299,9 +421,13 @@ export default function RunnerSettingsPage(props: {
           </AlertDescription>
         </Alert>
       ) : null}
-      {loadState === "loading" ? <Skeleton className="h-72 w-full" /> : null}
+      {loadState === "loading" ? <Skeleton className="h-24 w-full" /> : null}
       {loadState === "ready" ? (
-        <>
+        <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen} className="flex flex-col gap-4">
+          <CollapsibleTrigger className="flex w-fit cursor-pointer items-center gap-2 rounded-sm border border-border bg-card px-3 py-2 text-sm font-medium text-foreground hover:bg-accent">
+            {advancedOpen ? "▾" : "▸"} Advanced execution overrides (container image &amp; compute)
+          </CollapsibleTrigger>
+          <CollapsibleContent className="flex flex-col gap-4">
           <Surface
             header={
               <SurfaceHeaderTitle
@@ -493,7 +619,8 @@ export default function RunnerSettingsPage(props: {
               </div>
             </div>
           </Surface>
-        </>
+          </CollapsibleContent>
+        </Collapsible>
       ) : null}
     </PageContainer>
   );

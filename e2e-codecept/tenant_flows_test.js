@@ -107,7 +107,7 @@ Feature("Tenant repo writes");
 
 Scenario("resync posts for the selected row", async ({ I }) => {
   await openTenant(I, { path: "/settings/repos" });
-  await seeTextLoose(I, "2 onboarded");
+  await seeTextLoose(I, "2 connected");
 
   let resynced = null;
   I.mockRoute("**/api/tenants/acme/repos/**/resync", (route) => {
@@ -124,7 +124,7 @@ Scenario("resync posts for the selected row", async ({ I }) => {
 
 Scenario("remove explains its impact and cancel keeps the row", async ({ I }) => {
   await openTenant(I, { path: "/settings/repos" });
-  await seeTextLoose(I, "2 onboarded");
+  await seeTextLoose(I, "2 connected");
 
   // The mock answers a DELETE with 204 without dropping the row, so
   // "the row is still visible" would pass even if Cancel had written.
@@ -151,7 +151,7 @@ Scenario("remove explains its impact and cancel keeps the row", async ({ I }) =>
 
 Scenario("a failed removal reports the error inside the open dialog", async ({ I }) => {
   await openTenant(I, { path: "/settings/repos" });
-  await seeTextLoose(I, "2 onboarded");
+  await seeTextLoose(I, "2 connected");
 
   I.mockRoute("**/api/tenants/acme/repos/**", (route) =>
     route.continue({
@@ -175,7 +175,7 @@ Scenario("a failed removal reports the error inside the open dialog", async ({ I
 
 Scenario("the repo dialog cannot be dismissed while a removal is in flight", async ({ I }) => {
   await openTenant(I, { path: "/settings/repos" });
-  await seeTextLoose(I, "2 onboarded");
+  await seeTextLoose(I, "2 connected");
 
   // Hold the DELETE until the assertions release it. A fixed delay races
   // the busy-state wait: on a slow run the request can finish before
@@ -221,7 +221,7 @@ Scenario("the repo dialog cannot be dismissed while a removal is in flight", asy
 
 Scenario("accepting the removal sends the DELETE", async ({ I }) => {
   await openTenant(I, { path: "/settings/repos" });
-  await seeTextLoose(I, "2 onboarded");
+  await seeTextLoose(I, "2 connected");
 
   let removed = null;
   I.mockRoute("**/api/tenants/acme/repos/**", (route) => {
@@ -402,13 +402,29 @@ Scenario("changing a member's role PATCHes that member", async ({ I }) => {
 
 Feature("Tenant setup editor");
 
-Scenario("the sample-PR action stays disabled until an endpoint exists", async ({ I }) => {
+Scenario("the setup editor exposes an honest template copy action", async ({ I }) => {
   await openTenant(I, { path: "/settings/setup" });
   await seeTextLoose(I, ".boop/setup.yaml");
-  await I.usePlaywrightTo("the sample-PR button is disabled", async ({ page }) => {
-    const button = page.getByRole("button", { name: "Test on a sample PR" });
-    if (!(await button.isDisabled())) {
-      throw new Error("the sample-PR action is enabled without a supporting endpoint");
+  await I.usePlaywrightTo("clicking Copy template writes the editor manifest to the clipboard", async ({ page }) => {
+    await page.evaluate(() => {
+      window.__boopCopiedText = null;
+      const clipboard = {
+        writeText: async (text) => {
+          window.__boopCopiedText = text;
+        },
+      };
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: clipboard,
+      });
+    });
+    const expected = await page.getByRole("textbox", { name: "Setup manifest" }).inputValue();
+    const button = page.getByRole("button", { name: "Copy template" });
+    await button.click();
+    await page.getByText("Template copied to clipboard.").waitFor({ state: "visible", timeout: 5000 });
+    const copied = await page.evaluate(() => window.__boopCopiedText);
+    if (copied !== expected || !copied.includes("version")) {
+      throw new Error(`expected copied template to match editor content (${JSON.stringify(expected.slice(0, 80))}), got ${JSON.stringify(copied)}`);
     }
   });
 });

@@ -39,6 +39,15 @@ Two decisions drive this shape:
   on. When Stripe ships, a billing-setup step inserts between steps 3
   and 4 without changing the rest.
 
+- **Implemented flow (`/signup` & `/signup/done`):** both pages use
+  `@boop/ui` `Surface`, `BoopMascot`, `Alert`, and consistent `BoopPr`
+  branding. `/signup` states honestly that installing the GitHub App
+  creates the workspace immediately and places it in the activation
+  queue — users can sign in right away to configure repos, knowledge,
+  and settings while activation completes (no unwired email promise).
+  `/signup/done` polls for the install webhook and provides **Try again**
+  and **Go to sign in** recovery actions if polling fails or times out.
+
 ## Step 1 — `/signup`
 
 ```

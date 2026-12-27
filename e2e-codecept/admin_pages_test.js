@@ -27,10 +27,10 @@ Scenario("the shell footer shows the mock receiver stamp", async ({ I }) => {
 Scenario("the header renders the summary the row list promised", async ({ I }) => {
   await openAdmin(I, "/tenants/acme");
   I.waitForText("Acme Corp", 20);
-  I.seeElement({ role: "link", name: "← Tenants" });
+  I.seeElement({ role: "link", name: "Tenants" });
   I.seeElement('[data-testid="tenant-status-active"]');
   // The plan line reads from the summary response, not the list row.
-  I.see("plan");
+  await seeTextLoose(I, "Plan:");
   I.see("team");
   I.see("3 repos");
   I.see("boop-medium");
@@ -186,7 +186,7 @@ Scenario("the patterns tab rolls up signatures and links one back to Runs", asyn
   await openAdmin(I, "/retrospectives");
   I.waitForText("qubitquilt/boop#233", 20);
 
-  I.click({ role: "button", name: "Patterns", exact: true });
+  I.click({ role: "tab", name: "Patterns", exact: true });
   await seeTextLoose(I, "kill-filter.over-reject.no-anchor");
   I.see("kill_filter");
   I.see("9 of 34 rejected findings had no path:line anchor");
@@ -214,7 +214,7 @@ Scenario("the stratum-health tab breaks out statuses per stratum", async ({ I })
   await openAdmin(I, "/retrospectives");
   I.waitForText("qubitquilt/boop#233", 20);
 
-  I.click({ role: "button", name: "Stratum health", exact: true });
+  I.click({ role: "tab", name: "Stratum health", exact: true });
   await seeTextLoose(I, "Where the retrospective's own reliability shows up");
   I.see("baseline");
   I.see("run_failed");
@@ -227,7 +227,7 @@ Feature("Admin platform settings");
 
 Scenario("the admin list identifies rows and keeps the sign-in warning", async ({ I }) => {
   await openAdmin(I, "/settings/admins");
-  await seeTextLoose(I, "Not used for sign-in — GitHub org ownership decides access");
+  await seeTextLoose(I, "Legacy directory — GitHub org ownership controls real sign-in access");
   await seeTextLoose(I, "Michael Ruelas");
   I.see("michael@qubitquilt.dev");
   await seeTextLoose(I, "(keyed on email)");
@@ -238,7 +238,7 @@ Scenario("the admin list identifies rows and keeps the sign-in warning", async (
   I.fillField('input[type="email"]', "new-admin@qubitquilt.dev");
   // The display-name Input carries neither a type nor a placeholder.
   I.fillField('input:not([type]):not([placeholder])', "New Admin");
-  I.click({ role: "button", name: "Grant admin", exact: true });
+  I.click({ role: "button", name: "Add list entry", exact: true });
   await seeTextLoose(I, "List entry added. Sign-in access still needs org ownership on GitHub.");
   I.seeNoConsoleErrors();
 });
@@ -250,7 +250,7 @@ Scenario("secret rotation distinguishes configured from missing", async ({ I }) 
   I.see("ab12cd34ef56");
   I.see("openbao");
   I.see("BOOP_OPENROUTER_API_KEY");
-  I.see("NO");
+  I.see("Missing");
   await seeTextLoose(I, "unknown (env-stamped)");
   I.seeNoConsoleErrors();
 });

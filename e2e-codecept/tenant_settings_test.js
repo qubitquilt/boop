@@ -32,7 +32,7 @@ Scenario("every section is linked and a card routes into it", async ({ I }) => {
   for (const slug of SETTINGS_SECTIONS) {
     I.seeElement(`a[href="/t/acme/settings/${slug}"]`);
   }
-  I.see("Voice, terms, and team-specific guidance.");
+  I.see("Shape tone, vocabulary, and team-specific guidance.");
   I.see("Set a monthly cap and over-cap behavior.");
 
   await clickUntilUrl(
@@ -262,6 +262,8 @@ async function waitForRunner(I) {
 
 Scenario("the image mode and resource values come from the config", async ({ I }) => {
   await openTenant(I, { path: "/settings/runner" });
+  I.waitForText("Advanced execution overrides", 15);
+  I.click({ role: "button", name: /Advanced execution overrides/ });
   await seeTextLoose(I, "Runner image");
   await waitForRunner(I);
   await seeTextLoose(I, "Current mode:");
@@ -291,6 +293,8 @@ Scenario("the image mode and resource values come from the config", async ({ I }
 
 Scenario("each runner section saves independently", async ({ I }) => {
   await openTenant(I, { path: "/settings/runner" });
+  I.waitForText("Advanced execution overrides", 15);
+  I.click({ role: "button", name: /Advanced execution overrides/ });
   await waitForRunner(I);
   I.click({ role: "button", name: "Save image", exact: true });
   await seeTextLoose(I, "Runner image saved. New review jobs will use it.");
@@ -362,7 +366,7 @@ Feature("Repo settings");
 
 Scenario("onboarded repos render with their provisioning state", async ({ I }) => {
   await openTenant(I, { path: "/settings/repos" });
-  await seeTextLoose(I, "2 onboarded");
+  await seeTextLoose(I, "2 connected");
   I.see("qubitquilt/boop");
   I.see("higharc/product");
   I.seeElement({ role: "button", name: "Resync", exact: true });
@@ -372,7 +376,7 @@ Scenario("onboarded repos render with their provisioning state", async ({ I }) =
 
 Scenario("adding a repo requires both path halves", async ({ I }) => {
   await openTenant(I, { path: "/settings/repos" });
-  await seeTextLoose(I, "2 onboarded");
+  await seeTextLoose(I, "2 connected");
   await seeTextLoose(I, "Add a repo");
   I.click({ role: "button", name: "Add repo", exact: true });
   await seeTextLoose(I, "Enter both a GitHub owner and repository name.");
@@ -380,7 +384,7 @@ Scenario("adding a repo requires both path halves", async ({ I }) => {
 
 Scenario("a complete add hands off to provisioning", async ({ I }) => {
   await openTenant(I, { path: "/settings/repos" });
-  await seeTextLoose(I, "2 onboarded");
+  await seeTextLoose(I, "2 connected");
   await seeTextLoose(I, "Add a repo");
   I.fillField('input[placeholder="owner"]', "pugquilt");
   I.fillField('input[placeholder="name"]', "toys");

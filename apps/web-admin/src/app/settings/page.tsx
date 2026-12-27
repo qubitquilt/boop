@@ -1,24 +1,39 @@
 import Link from "next/link";
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
-
-// Static page title. The page renders as "Settings" via the root
-// layout's "%s · <app>" template.
 export const metadata = { title: "Settings" };
 
-// BOOP-44: the settings index. The four surfaces are
-// sibling routes; 287f's persona preview (BOOP-48
-// dependency) is a forward reference.
-
 const links = [
-  { href: "/settings/profiles", title: "Runner profiles", detail: "Inspect runner profiles, engines, token permissions, and limits." },
-  { href: "/settings/admins", title: "Admins", detail: "Manage the platform_admins rows." },
-  { href: "/settings/feature-flags", title: "Feature flags", detail: "Per-tenant toggles; the next Job picks them up." },
-  { href: "/settings/secret-rotation", title: "Secret rotation", detail: "Fingerprints + rotation status." },
-  { href: "/settings/persona-preview", title: "Persona preview", detail: "A fake review under each voice (BOOP-48)." },
-  // BOOP-103. Linked from Settings for discoverability but filed under the
-  // Platform nav group: retrospectives are platform data, and the tenant
-  // console never reads them.
+  {
+    href: "/settings/profiles",
+    title: "Runner profiles",
+    detail: "Inspect runner profiles, engines, token permissions, and limits.",
+  },
+  {
+    href: "/settings/feature-flags",
+    title: "Feature flags",
+    detail: "Per-tenant and per-repo toggles; the next Job picks them up.",
+  },
+  {
+    href: "/settings/admins",
+    title: "Admins",
+    detail: "View and manage the legacy platform admin directory (GitHub org ownership controls login).",
+  },
+  {
+    href: "/settings/secret-rotation",
+    title: "Secret rotation",
+    detail: "Fingerprints and rotation status for receiver secrets.",
+  },
+  {
+    href: "/settings/persona-preview",
+    title: "Persona preview",
+    detail: "Preview a sample review rendered under each narrator persona.",
+  },
+  {
+    href: "/settings/brand",
+    title: "Brand kit",
+    detail: "Color tokens, mascot variants, and surface contrast reference.",
+  },
   {
     href: "/retrospectives",
     title: "Retrospectives",
@@ -33,7 +48,7 @@ export default function SettingsPage() {
         header={
           <SurfaceHeaderTitle
             title="Platform settings"
-            subtitle="Configure admins, flags, secret rotation, and persona previews"
+            subtitle="Configure runner profiles, flags, admin directory, secrets, personas, and brand kit"
           />
         }
       >

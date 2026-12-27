@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { DataTable, downloadCsvFile, toCsvMatrix } from "@boop/ui";
 import type { components } from "@boop/api-client";
 
 // The platform audit table + CSV export (BOOP-44). Actor, action, and
-// target_type ride the DataTable tag filters (BOOP-128) instead of
-// repeating down three narrow columns; the raw details blob gets a
-// viewer rather than a truncated string.
+// target_type render as visible columns AND ride separate asFilter
+// dimensions so TagFilter strips remain available without hiding the
+// columns from the table body.
 
 type Event = components["schemas"]["PlatformAuditEvent"];
 
@@ -57,10 +58,29 @@ export function AuditTable({ events }: { events: Event[] }) {
           header: "When",
           value: (e) => e.occurred_at?.replace("T", " ").slice(0, 19) ?? "—",
         },
-        { key: "action", header: "Action", asFilter: true },
-        { key: "actor", header: "Actor", asFilter: true },
-        { key: "target_type", header: "Target type", asFilter: true },
-        { key: "target_id", header: "Target" },
+        { key: "action", header: "Action", value: (e) => e.action ?? "—" },
+        { key: "actor", header: "Actor", value: (e) => e.actor ?? "—" },
+        {
+          key: "target_id",
+          header: "Target",
+          value: (e) => e.target_id ?? "—",
+          render: (e) => {
+            if (!e.target_id) return <span className="text-muted-foreground">—</span>;
+            const href =
+              e.target_type === "tenant"
+                ? `/tenants/${encodeURIComponent(e.target_id)}`
+                : e.target_type === "rerun"
+                  ? `/runs/${encodeURIComponent(e.target_id)}`
+                  : null;
+            return href ? (
+              <Link href={href} className="font-mono text-xs text-primary underline-offset-4 hover:underline">
+                {e.target_id}
+              </Link>
+            ) : (
+              <span className="font-mono text-xs text-foreground">{e.target_id}</span>
+            );
+          },
+        },
         {
           key: "details",
           header: "Details",
@@ -69,6 +89,16 @@ export function AuditTable({ events }: { events: Event[] }) {
             return s.length > 80 ? `${s.slice(0, 80)}…` : s;
           },
           render: (e) => <DetailsCell event={e} />,
+        },
+        // Filter-only dimensions (TagFilter above the table). Separate
+        // keys so DataTable does not strip the visible columns above.
+        { key: "action_filter", header: "Action", asFilter: true, value: (e) => e.action ?? "" },
+        { key: "actor_filter", header: "Actor", asFilter: true, value: (e) => e.actor ?? "" },
+        {
+          key: "target_type_filter",
+          header: "Target type",
+          asFilter: true,
+          value: (e) => e.target_type ?? "",
         },
       ]}
       rows={events}
