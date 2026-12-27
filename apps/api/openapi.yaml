@@ -6438,10 +6438,10 @@ components:
     PutRepoLearningRequest:
       type: object
       additionalProperties: false
-      required: [body]
+      required: [body, expected_revision]
       properties:
         body: { type: string }
-        expected_revision: { type: integer, format: int64 }
+        expected_revision: { type: integer, format: int64, minimum: 0 }
     TenantLearningsResponse:
       type: object
       required: [learnings]

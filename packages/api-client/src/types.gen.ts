@@ -4871,7 +4871,7 @@ export interface components {
         PutRepoLearningRequest: {
             body: string;
             /** Format: int64 */
-            expected_revision?: number;
+            expected_revision: number;
         };
         TenantLearningsResponse: {
             learnings: components["schemas"]["RepoLearning"][];

@@ -107,7 +107,10 @@ func (h *Handler) TenantLearningPut(w http.ResponseWriter, r *http.Request) {
 		writeParamError(w, "body", err.Error())
 		return
 	}
-	var req openapi.PutRepoLearningRequest
+	var req struct {
+		Body             string `json:"body"`
+		ExpectedRevision *int64 `json:"expected_revision"`
+	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		writeParamError(w, "body", "invalid json")
 		return
@@ -117,14 +120,15 @@ func (h *Handler) TenantLearningPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var expectedRev int64
-	if req.ExpectedRevision != nil {
-		if *req.ExpectedRevision < 0 {
-			writeParamError(w, "expected_revision", "must be >= 0")
-			return
-		}
-		expectedRev = *req.ExpectedRevision
+	if req.ExpectedRevision == nil {
+		writeParamError(w, "expected_revision", "is required")
+		return
 	}
+	if *req.ExpectedRevision < 0 {
+		writeParamError(w, "expected_revision", "must be >= 0")
+		return
+	}
+	expectedRev := *req.ExpectedRevision
 
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()

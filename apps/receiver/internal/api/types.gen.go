@@ -1865,7 +1865,7 @@ type ProviderSlot string
 // PutRepoLearningRequest defines model for PutRepoLearningRequest.
 type PutRepoLearningRequest struct {
 	Body             string `json:"body"`
-	ExpectedRevision *int64 `json:"expected_revision,omitempty"`
+	ExpectedRevision int64  `json:"expected_revision"`
 }
 
 // PutTenantRoutingRequest defines model for PutTenantRoutingRequest.
