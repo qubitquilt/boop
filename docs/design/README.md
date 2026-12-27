@@ -27,11 +27,11 @@ generated from
 
 ## The three surfaces
 
-| Surface     | URL (prod)         | App                       | Audience        | Auth                             |
-| ----------- | ------------------ | ------------------------- | --------------- | -------------------------------- |
-| Public site | `booppr.com`       | `apps/web-site` (:3003)   | anyone          | none                             |
-| Tenant app  | `app.booppr.com`   | `apps/web-tenant` (:3002) | tenant members  | GitHub OAuth, `boop_session`     |
-| Admin app   | `admin.booppr.com` | `apps/web-admin` (:3001)  | platform admins | SSO (OIDC), `boop_admin_session` |
+| Surface     | URL (prod)         | App                       | Audience        | Auth                                               |
+| ----------- | ------------------ | ------------------------- | --------------- | -------------------------------------------------- |
+| Public site | `booppr.com`       | `apps/web-site` (:3003)   | anyone          | none                                               |
+| Tenant app  | `app.booppr.com`   | `apps/web-tenant` (:3002) | tenant members  | GitHub OAuth, `boop_session`                       |
+| Admin app   | `admin.booppr.com` | `apps/web-admin` (:3001)  | platform admins | GitHub OAuth (org ownership), `boop_admin_session` |
 
 One product, three front doors. The public site sells. The tenant
 app is where customers live. The admin app is where we run the
@@ -81,9 +81,9 @@ public site carries a fourth door into the tenant app.
    the first review.
 4. [tenant-app.md](./tenant-app.md) — the tenant-facing app, page by
    page.
-5. [tenant-ux-review.md](./tenant-ux-review.md) — the PR-first UX
-   review: evidence, findings, the target IA, and the shadcn
-   convention audit behind the tenant hub.
+5. [tenant-ux-review.md](./tenant-ux-review.md): the October 2026
+   tenant console UX review (evidence, findings), with its entity model
+   re-issued 2026-11-16.
 6. [admin-app.md](./admin-app.md) — the super-admin app, page by page.
 7. [mascot-prompts.md](./mascot-prompts.md) — generation prompts for
    Boop in every state, with the consistency workflow.
@@ -124,7 +124,7 @@ admin.booppr.com (platform, auth: GitHub org ownership)
 ├── /tenants/<id>         tenant 360° (overview, config, flags, secrets,
 │                         repos, members, billing, runs, reports,
 │                         audit, danger zone; URL-synced ?tab=)
-├── /queue                waiting & parked jobs
+├── /queue                waiting, parked & running jobs
 ├── /runs                 cross-tenant runs (+ /runs/<id>)
 ├── /system               fleet health, error budget, stuck runs
 ├── /metrics              platform KPIs (+ /metrics/series, /metrics/errors)

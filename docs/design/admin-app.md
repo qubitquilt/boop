@@ -12,8 +12,9 @@
 > `AppShell` from
 > [`packages/ui/src/app-shell/`](../../packages/ui/src/app-shell/)
 > at the root layout, with `AdminTopbar` in the main pane. The theme
-> toggle is in the topbar; dark is the default and the choice
-> persists.
+> starts dark and the choice persists; the system preference is
+> deliberately not consulted, and the standalone login and error pages
+> carry a corner theme toggle.
 
 ## Audience and auth
 
@@ -32,10 +33,10 @@ never collide). Middleware gates every route except `/login`.
 
 Same chrome grammar as the tenant app
 ([styleguide §7](./styleguide.md#7-components)), tuned for operators:
-dark + lavender canvas with no theme switch, denser tables, and a
-hardcoded `boop admin` / `Platform` workspace switcher in place of a
-real tenant switcher. There is no usage card — platform billing is
-its own page, not a sidebar widget.
+dark + lavender canvas by default, denser tables, and a hardcoded
+`boop admin` / `Platform` workspace identity in place of a tenant
+switcher. There is no usage card: platform billing is its own page, not
+a sidebar widget.
 
 ```
 ┌──────────┬───────────────────────────────────────────────┐
@@ -65,10 +66,10 @@ its own page, not a sidebar widget.
   - **`Platform`:** Runner profiles, Feature flags, Settings
     Below 900px it collapses to a 60px icon rail with a mobile `Sheet`
     drawer trigger.
-- **Topbar (59px):** clickable breadcrumbs on the left; actions, `⌘K`
+- **Topbar (59px):** clickable breadcrumbs on the left; actions, the `⌘K`
   Command Palette trigger (including Secret rotation, Persona preview,
-  Brand kit, and Platform admins), `?` Operator guide drawer
-  (`AdminHelpDrawer`), and `<ThemeToggle />` on the right.
+  Brand kit, and Platform admins), and the `?` Operator guide drawer
+  (`AdminHelpDrawer`) on the right.
 - **Branded boundaries:** `error.tsx`, `global-error.tsx`, `not-found.tsx`,
   and `loading.tsx` match the tenant console.
 - **Persistent Settings sub-nav:** `/settings/layout.tsx` renders a compact
@@ -85,10 +86,14 @@ its own page, not a sidebar widget.
 
 ## `/login`
 
-Centered card: the square brand mark, "BoopPr platform admin", one
-`Sign in with SSO` button. No tenant context, no signup link — this
-door is not for customers. The card renders inside the shell but
-without the workspace context a signed-in admin has.
+A full-screen centered column, 420px wide: a corner theme toggle, the
+vector pug head beside the `BoopPr admin` / `Platform` lockup, and a
+`Surface` titled `Sign in` with the subtitle `GitHub org owners only`.
+The copy asks for a GitHub account and says you must own the BoopPr
+organization; the one action is `Sign in with GitHub`. No tenant
+context, no signup link: this door is not for customers. The page
+renders outside the `AppShell`: `AdminChrome` returns it bare, so there
+is no sidebar and no topbar.
 
 ## `/tenants`
 
@@ -116,20 +121,21 @@ The fleet at a glance. `<CostTable>`-style grid, one row per tenant:
 
 Header: tenant name, slug, plan badge, status badge, created date;
 right side: `Pause` / `Resume` quick action + kebab to the danger
-zone. Ten tabs (BOOP-43):
+zone. Eleven tabs (BOOP-43):
 
-| Tab             | Content                                                                                                                                                                                                                       | Write?          |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| **Overview**    | The tenant's own home KPIs + recent runs, as they see them. Plus a platform-only card: priority class, cap usage, error rate, last webhook delivery.                                                                          | read            |
-| **Config**      | The same `FormField`-based forms as the tenant's settings pages. When the admin's value differs from the tenant's, the field carries a `platform override` badge; saving writes an `admin.config.<field>.override` audit row. | write (audited) |
-| **Secrets**     | Fingerprints + rotation stamps only. Rotation triggers, never plaintext.                                                                                                                                                      | rotate only     |
-| **Repos**       | The tenant's repo table + per-repo PVC status and sizes. Re-sync action.                                                                                                                                                      | re-sync         |
-| **Members**     | Member list, roles, last seen. Add/remove goes through the admin API and audits.                                                                                                                                              | write (audited) |
-| **Billing**     | Plan card, usage, invoices, Stripe customer link (external). Plan changes here re-stamp the tenant row per the pricing ladder.                                                                                                | write (audited) |
-| **Runs**        | The tenant's runs table + a platform-only column: Job name (links to cluster logs) and queue wait.                                                                                                                            | read + rerun    |
-| **Reports**     | The tenant's four report charts.                                                                                                                                                                                              | read            |
-| **Audit**       | The tenant's audit log.                                                                                                                                                                                                       | read            |
-| **Danger zone** | See below.                                                                                                                                                                                                                    | destructive     |
+| Tab               | Content                                                                                                                                                                                                                       | Write?          |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| **Overview**      | The tenant's own home KPIs + recent runs, as they see them. Plus a platform-only card: priority class, cap usage, error rate, last webhook delivery.                                                                          | read            |
+| **Config**        | The same `FormField`-based forms as the tenant's settings pages. When the admin's value differs from the tenant's, the field carries a `platform override` badge; saving writes an `admin.config.<field>.override` audit row. | write (audited) |
+| **Feature flags** | This tenant's flag rows (tenant-wide and repo-scoped) with their enabled state, and a `Manage all flags` link to the platform table.                                                                                          | write (audited) |
+| **Secrets**       | Fingerprints + rotation stamps only. Rotation triggers, never plaintext.                                                                                                                                                      | rotate only     |
+| **Repos**         | The tenant's repo table + per-repo PVC status and sizes. Re-sync action.                                                                                                                                                      | re-sync         |
+| **Members**       | Member list, roles, last seen. Add/remove goes through the admin API and audits.                                                                                                                                              | write (audited) |
+| **Billing**       | Plan card, usage, invoices, Stripe customer link (external). Plan changes here re-stamp the tenant row per the pricing ladder.                                                                                                | write (audited) |
+| **Runs**          | The tenant's runs table + a platform-only column: Job name (links to cluster logs) and queue wait.                                                                                                                            | read + rerun    |
+| **Reports**       | The tenant's four report charts.                                                                                                                                                                                              | read            |
+| **Audit**         | The tenant's audit log.                                                                                                                                                                                                       | read            |
+| **Danger zone**   | See below.                                                                                                                                                                                                                    | destructive     |
 
 ### Danger zone
 
@@ -157,30 +163,33 @@ what is stuck, while the runs feed asks what happened.
 The page makes three bounded reads of the receiver's cross-tenant runs
 feed (`GET /api/admin/runs`, one per live status) and never queries the
 orchestrator's system tables. The feed is newest-first, so each read
-walks up to four 200-row pages to reach older rows before sorting them
-by wait descending and showing at most 25. The oldest wait leads; a
-single page would have cut it off before the sort. A failed section
-says so beside the sections that loaded; it never erases them.
+walks up to four 200-row pages to reach older rows before sorting them by
+age descending (wait for Queued and Parked, running time for Running) and
+showing at most 25. The oldest wait leads; a single page would have cut
+it off before the sort. A failed section says so beside the sections
+that loaded; it never erases them. The page refreshes itself every 10
+seconds while the tab is visible, and carries a `Refresh` button.
 
 | Section | What it answers                                | Last column  |
 | ------- | ---------------------------------------------- | ------------ |
 | Queued  | Which reviews wait for a free repository slot  | Waits behind |
 | Parked  | Which reviews wait for an event                | Park reason  |
-| Running | What is in flight, for contrast with the waits | Waiting on   |
+| Running | What is in flight, for contrast with the waits | Run link     |
 
 Every section uses the same columns and the same `RunStatusBadge` as
 the runs list:
 
-| Column       | Rule                                                                                             |
-| ------------ | ------------------------------------------------------------------------------------------------ |
-| Waited       | Elapsed from `enqueued_at`, never from `started_at` or `created_at`. The only coloured column.   |
-| Running for  | Elapsed from `started_at`. Never coloured: a running Job at forty minutes is normal.             |
-| State        | The shared operator badge and label map. An unknown state reads "No runner", never "Unroutable". |
-| Tenant       | Links to the tenant detail.                                                                      |
-| Repo / PR    | `owner/repo` plus a GitHub pull-request link.                                                    |
-| Final column | What the run waits behind, its park reason, or a note that it is running.                        |
+| Column       | Rule                                                                                                                              |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| Waited       | Elapsed from `enqueued_at`, never from `started_at` or `created_at`. The only coloured column.                                    |
+| Running for  | Elapsed from `started_at`. Never coloured: a running Job at forty minutes is normal.                                              |
+| State        | The shared operator badge and label map. An unknown state reads "No runner", never "Unroutable".                                  |
+| Profile      | The runner profile that executed the run, as `ProfileBadge`.                                                                      |
+| Tenant       | Links to the tenant detail.                                                                                                       |
+| Repo / PR    | `owner/repo#N`, linking to the run, plus a GitHub pull-request link.                                                              |
+| Final column | What the run waits behind or its park reason, each with an `Open run` link; the Running section's final column is the link alone. |
 
-A wait past a display cap paints `tier-followup` amber. It never paints
+A wait past 30 minutes paints `tier-followup` amber. It never paints
 red: a queue wait is a ceiling, not a failure, and the cap is a
 presentation threshold in this page, not a platform setting. The cap
 and the row bound are named constants beside the wait helpers; unit
@@ -192,6 +201,59 @@ tracks and wrapping cells keep it inside its card with no horizontal
 scroll. Tenant, repo and PR links keep the focus ring and the shared
 badge test ids. Each section's empty state names its filter ("Nothing
 matches the queued filter") and says what the section would show.
+
+## `/runs` the split view
+
+The cross-tenant run feed: every tenant's runs over the admin runs
+endpoint, with the filters in the URL so a filtered view is a shareable
+link. Three parts, top to bottom:
+
+- **KPI strip:** four numbers, all derived from the rows the page already
+  fetched, never a second request: Filtered runs (`of <limit> fetched`),
+  Pass rate (the succeeded share, with the succeeded count), Tokens
+  processed (input tokens, abbreviated), and Window spend (USD, carrying
+  the failed count when there is one). Every number moves with the
+  filters above it.
+- **Filters surface:** a status `ToggleGroup` (All plus the seven
+  operator labels, one at a time), a `Window` `TimeRangePicker`, and a
+  GET form with the Tenant `Select`, Owner, `Repo / PR #`, `Filter`, and
+  `Reset filters`.
+- **The split:** below `xl` the table and the inspector stack; at `xl`
+  the grid is three columns wide, the runs table spans two, and the
+  inspector takes the third. The table's header reads "Runs" / "Click a
+  row to inspect it."
+
+The table is a `DataTable` with CSV export (`runs.csv`) and a default
+sort of `started_at` descending. Columns: Tenant (link to the tenant
+detail, or `legacy`), PR (link to GitHub), Profile, Status (the operator
+badge), Duration (elapsed, the waited age for a queued or parked row, or
+a live running age), Cost, Tokens in, Tokens out, Model, Failure, and
+Started / waited.
+
+**A row click selects, it does not navigate.** The inspector is a
+preview, not the detail:
+
+- **Nothing selected:** the vector pug head and "Pick a run to inspect
+  it."
+- **Selected:** the pug head, `owner/repo#N`, the tenant and short
+  commit; a verdict card (Run completed, Run failed, Run canceled, or Run
+  in progress) with the duration and the failure text when the run has
+  one; rows for Status, Profile, Model, Tokens (in / out), Cost, and
+  Started / waited; and a footer, "The full trace lives on the run page.",
+  with an `Open the run` link.
+
+## `/runs/<id>`
+
+The full trace. The header is a `Surface` titled by the run id and
+sub-titled `owner/repo#PR · <short commit>`, carrying the operator
+`RunStatusBadge`, the `ProfileBadge`, a tenant link (or `legacy run`), a
+GitHub PR link, the started / ended / duration line, a `stalled?` chip
+when a running run's last heartbeat is more than 90 seconds old (or
+absent), the failure class and error tail, lineage chips (`parent`,
+`superseded by`), and a link to the tenant page for the run's findings
+and feedback. The tabs
+are Overview, Stages, Telemetry, Artifacts, and Log: artifacts and logs
+are operator surfaces, which is why the tenant console has neither.
 
 ## `/metrics`
 

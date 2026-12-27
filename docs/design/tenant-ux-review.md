@@ -6,6 +6,11 @@
 > rendered DOM (computed styles, contrast pairs, palette shares), not
 > from memory. Captures live in `/tmp/opencode/design-analysis/out`
 > for the session; the durable findings are below.
+>
+> **The entity model was re-issued on 2026-11-16.** The October model is
+> kept as history under [Entity model (October 2026)](#entity-model-october-2026-the-pr-is-the-entity-kept-as-history);
+> the current model is [Entity model, re-issued](#entity-model-re-issued-2026-11-16-the-review-is-the-consoles-unit).
+> The rest of this review is the October record.
 
 ## Verdict
 
@@ -233,7 +238,7 @@ axes or separate them visually.
 
 ## Target design
 
-### Entity model
+### Entity model (October 2026: the PR is the entity, kept as history)
 
 ```
 Workspace
@@ -248,6 +253,61 @@ Workspace
         ├── summary          verdict, classification, narrative, confidence
         └── findings         per-run posted/rejected record
 ```
+
+### Entity model, re-issued (2026-11-16: the review is the console's unit)
+
+The factory changes what a console entry is, so the model above is
+superseded. The fields below are the shipped ones: every run row in both
+consoles carries its anchor (`anchor_type` of `pr`, `ticket`, `branch`,
+or `repo`, and `anchor_ref`), its repository, commit, review number,
+profile, and timing.
+
+```
+Review (the tenant console's unit)
+├── identity        run id (the Job name), review_number
+├── code target     what the review is about: anchor_type + anchor_ref
+│   ├── pr          owner/repo#N      (anchor_ref is the PR number)
+│   ├── ticket      the ticket reference
+│   ├── branch      the branch reference
+│   └── repo        the repository reference
+├── code            owner/repo, commit_sha, base_ref, stack_vector
+├── profile         review | review-autofix | triage | planning |
+│                   coding | coding-foreman | learning
+├── state           pending | queued | running | parked | succeeded |
+│                   failed | canceled
+├── timing          enqueued_at, started_at, ended_at, duration_ms
+├── summary         verdict, classification, narrative, confidence
+└── findings        per review: posted | rejected | not posted
+
+Code target (the platform's unit of work)
+├── subject         anchor_type + anchor_ref
+├── repository      owner/repo
+└── reviews         every run anchored to it, newest first
+```
+
+- **The tenant's unit is a review.** The tenant reads a review's state,
+  summary, findings, telemetry, and feedback, and the run detail is that
+  review's page. The nav and the URL still say `Runs`; the badges and
+  tables say review (`Review #N`, `Latest review`, `Reviews`).
+- **The platform's unit of work is the code target.** A workflow runs for
+  a subject, and a review is one pass over it. The subject is the anchor:
+  a pull request, a ticket, a branch, or a repository.
+- **The link between them is the anchor on the review.** A review carries
+  its target's identity (anchor, repository, PR number, commit), and a
+  target collects its reviews: the pull request hub lists them newest
+  first (by start time, with `review_number` as the row's identity), and
+  the run detail links back to the hub. A review without a PR anchor is
+  titled by its repository and has no PR link.
+- **The vocabulary is seven wire states, not five.** `pending`,
+  `queued`, `running`, `parked`, `succeeded`, `failed`, `canceled`. The
+  tenant reads three live words over the first four (Starting, Waiting,
+  Running); the operator keeps all seven. The old model's five-value run
+  status is history, and the review-state badge now has six values
+  (`none`, `queued`, `in_flight`, `reviewed`, `skipped`, `failed`).
+- **The findings ledger keeps its three states.** The pull request
+  findings ledger is the cross-review one (`open`, `resolved`,
+  `not-verifiable`); a single review's findings table records what
+  happened to each finding (`posted`, `rejected`, `not posted`).
 
 ### PR list (work queue)
 

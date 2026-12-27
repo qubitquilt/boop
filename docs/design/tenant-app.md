@@ -50,7 +50,7 @@ not the authority.
 │  Audit   │                                             │
 │          │                                             │
 │ ▨ Monthly│                                             │
-│   reviews│                                             │
+│   budget │                                             │
 │ ──────── │                                             │
 │ ◍ alice  │                                             │
 └──────────┴─────────────────────────────────────────────┘
@@ -58,7 +58,7 @@ not the authority.
 
 - **Sidebar (234px, `AppShell`):** the workspace identity header at the
   top (tenant name, subtitle), then grouped navigation:
-  - **Primary (`Overview`):** Home
+  - **Primary:** Overview (`/home`)
   - **`Build`:** Goals & Plans, Tickets, Knowledge
   - **`Review`:** Pull requests, Runs
   - **`Insights`:** Reports, Billing
@@ -67,9 +67,12 @@ not the authority.
     Below 900px it collapses to a 60px icon rail with a mobile `Sheet`
     drawer trigger.
 - **Topbar (59px, `Topbar`):** clickable breadcrumbs (`eyebrow` / `title`)
-  on the left; a single right cluster holding page actions, `⌘K` Command
-  Palette trigger, `?` Help Guide drawer trigger (`HelpDrawer`), and
-  `<ThemeToggle />`.
+  on the left; a single right cluster holding page actions, the `⌘K`
+  Command Palette trigger, and the `?` Help Guide drawer trigger
+  (`HelpDrawer`). The console chrome carries no theme toggle: the theme
+  starts dark and the toggle's choice persists; the system preference is
+  deliberately not consulted. The standalone auth, signup, and error
+  pages carry a `CornerThemeToggle`.
 - **Orientation & Factory surfaces:**
   - **Getting Started & Guides:** Home, Goals, Tickets, and Knowledge
     surface dismissible `GuideCallout` cards persisted in `localStorage`.
@@ -90,9 +93,10 @@ not the authority.
 - **Active item:** `--popover` fill with a 1px `--input` ring and
   `--foreground` text. The active key is derived from the path, so the
   sidebar tracks the URL without per-page wiring.
-- **Usage card:** pinned above the user row — monthly reviews as a
-  percentage, a `SpendingBar`, and a detail line. Omitted when the
-  layout has no usage figure to report.
+- **Usage card:** pinned above the user row and labelled
+  `Monthly budget`: the month's spend as a percentage, a `SpendingBar`,
+  and a detail line. Omitted when the layout has no usage figure to
+  report.
 - **User row:** avatar, name, subtitle with `DropdownMenu` sign-out
   (`POST /auth/logout`).
 - **Page content:** one primary action per page
@@ -128,51 +132,114 @@ The 30-second answer to "is Boop working, and what happened lately."
   Open a PR in an installed repo — Boop posts in one to three minutes."
   plus an `Open GitHub` button.
 
+## Run status: the tenant vocabulary
+
+The tenant console teaches three words for the four live states and
+keeps the finished states plain. The wire enum has seven values; the
+badge, the filter, and the run detail all read the same module
+(`TENANT_RUN_STATUS_LABELS`, `RUN_STATUS_SUBLINES`, and
+`TENANT_RUN_STATUS_FILTER_OPTIONS` in
+[`packages/ui/src/run-status-badge/`](../../packages/ui/src/run-status-badge/)).
+
+| Wire state  | Tenant word | Sub-line                                  | Shape                | Operator word |
+| ----------- | ----------- | ----------------------------------------- | -------------------- | ------------- |
+| `pending`   | Starting    | the review job is starting                | circle               | Pending       |
+| `queued`    | Waiting     | for a free slot in this repository        | clock                | Queued        |
+| `parked`    | Waiting     | for the review to finish, or for approval | pause                | Parked        |
+| `running`   | Running     | (none)                                    | circled dot, pulsing | Running       |
+| `succeeded` | Completed   | (none)                                    | check                | Completed     |
+| `failed`    | Failed      | (none)                                    | x                    | Failed        |
+| `canceled`  | Canceled    | (none)                                    | minus                | Canceled      |
+
+- **Three words, four live states.** Starting, Waiting, and Running cover
+  `pending`, `queued`, `parked`, and `running`. The sub-line carries the
+  difference between the two Waiting states, because the tenant's next
+  action is the same for both: wait, or go and look.
+- **The operator keeps seven.** The admin console's filter and queue use
+  the wire words, because a queued run (waiting for a repository slot)
+  and a parked run (waiting for an event) have different remedies.
+- **Colour never carries a state alone.** Every badge is an icon plus a
+  word. Queued reuses the pending palette and parked has its own slate;
+  the word and the icon are what separate them.
+- **One exception ships today.** The Reviews table on the pull request
+  hub renders `RunStatusBadge` with the default operator audience, so its
+  rows read Pending, Queued, Parked, Completed. The latest-review card
+  above it, the runs feed, the run detail, the History tab, and the home
+  recent runs all pass `audience="tenant"`. The operator vocabulary in
+  that one tenant table is a recorded code gap, not the intended model.
+
 ## `/t/<slug>/runs`
 
-The full history, and the operator counterpart to the PR queue.
-Cursor-paginated (25/page) over the same data the home table shows:
+The review history. Cursor-paginated (25/page) over the same data the
+home table shows:
 
-- **Toolbar (inside the card, not a second card):** repo `Input`,
-  status `Select` (labels Pending / Running / Completed / Failed),
-  `My PRs` and `Triggered by me` `Checkbox`es, and `Clear filters`.
-- **Row:** the PR title as the heading, `owner/repo#PR` beneath it as
-  the sub-heading, status, model, cost, duration, started. Desktop
-  uses a semantic `Table`; below 900px each run is a card with the
-  title first.
-- **Empty (filter) state:** `EmptyState` — "No runs match these
-  filters." — with `Clear filters`.
+- **Card header:** `Runs` and the loaded count (`N total`, or `N + more`
+  while a next page exists), with `Refresh` and, once a filter is set,
+  `Clear filters`.
+- **Toolbar (inside the card, not a second card):** the repo `Input`,
+  the status `Select`, the `My PRs` and `Triggered by me` `Checkbox`es.
+  The status options are `All statuses` plus the six tenant labels:
+  Starting, Waiting, Running, Completed, Failed, Canceled. One Waiting
+  option matches both
+  `queued` and `parked`; the receiver expands it before keyset
+  pagination.
+- **Row:** the PR title as the heading (joined best-effort from the PRs
+  feed, or the bare `owner/repo#N` when the join misses), `owner/repo#PR`
+  beneath it as the sub-heading, profile, status badge, model, cost,
+  duration, and `Started / waited`. Desktop is a semantic `Table`;
+  below 900px each run is a card with the title first.
+- **Started / waited:** a queued or parked run has no start time, so the
+  cell reads `Waited <duration>` measured from `enqueued_at` (the
+  timestamp is the cell's title). Every other run shows its start time,
+  or a dash when it has none.
+- **Empty states:** `EmptyState`, with "No runs match these filters."
+  and `Clear filters` when a filter is set, or "No reviews yet." with the
+  install hint when none is.
 
-## `/t/<slug>/runs/<id>` — run detail
+## `/t/<slug>/runs/<id>`: run detail
 
-The deepest screen, and the operator drill-down. Header + seven
+The review's own surface: a `← Back to runs` link, the header, and six
 tabs (BOOP-38, BOOP-375).
 
-**Header bar:** repo#PR + title (link to the PR hub and GitHub),
-`<RunStatusBadge>`, model, cost in `code`, started→ended, and the
-commit / review number / trigger line. The PR link is the way back to
-the entity; the run is not a destination of its own. `Prompt agent`
-sits with the header actions and opens the fix-prompt dialog described
-under the PR hub, scoped to this review.
+**Header bar:** the title is `owner/repo#PR`, or `owner/repo` when the
+run has no pull request; the subtitle is `Review #N` for a pull-request
+run, or `<facet> run` when the run has no pull request. The actions
+carry `<RunStatusBadge
+audience="tenant">`, `<ProfileBadge>`, the `Prompt agent` dialog (PR runs
+only), and a `View pull request` link to the PR hub (PR runs only).
+Below them, a fact grid: Model (or `Default model`), Cost, Started,
+Duration (or `In progress`), and the short Commit; a `Triggered by
+<reason>` line follows when the run records one. The pull request is a
+cross-link, not the parent: the review is its own destination, and the
+link is how a reader returns to the target it reviewed.
 
-| Tab           | Content                                                                                                                                                                                                               |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Summary**   | The tenant-safe structured summary (verdict, classification, narrative, findings by severity, coverage gaps, failed experts), with a `View on GitHub` link. Runs without a summary fall back to the derived findings. |
-| **Timeline**  | The agent timeline: each stage as a task, and inside it the expert, model, and tool spans the run recorded. Reasoning and tool output come from the curated per-span detail.                                          |
-| **Findings**  | Table of every finding: lens, severity, `path:line` (link to the inline comment on GitHub), rationale, posting state (`posted` / `rejected` / `not posted`). Rejected rows show the kill-filter reason.               |
-| **Telemetry** | Per-stage table: stage, model, prompt/completion tokens, cost, cache-hit %. STE polish panel: iterations + final drift count.                                                                                         |
-| **Feedback**  | Existing feedback list (rating, category, comment, finding chips, author, time) + `<FeedbackForm>`. Submit appends without reload.                                                                                    |
-| **History**   | Re-run lineage: this run's parent ↑ and superseding runs ↓ as linked rows with SHAs.                                                                                                                                  |
+| Tab           | Content                                                                                                                                                                                                                                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Summary**   | The tenant-safe structured summary, with the GitHub thread linked as the canonical review: verdict, classification, findings by severity, cost, narrative, and coverage (lenses run, files touched, coverage gaps, failed experts). A run without a summary says so and falls back to the derived findings. |
+| **Timeline**  | The run's own life and the agent's work. `RunLifecycleStrip` sits above the stage trace; each stage is a task row holding its expert, model, and tool spans, and unmatched events render in a second trace. Reasoning and tool output come from the curated per-span detail.                                |
+| **Findings**  | Table of every finding: lens, severity, `path:line` (link to the inline comment on GitHub), rationale, and state (`posted` / `rejected` / `not posted`). Rejected rows show the kill-filter reason.                                                                                                         |
+| **Telemetry** | `Run totals` (total tokens, cost, cache-hit ratio, steps, input/output, reasoning, prompt vs completion cost, key), then `Per skill` rows: lens, model, tokens, cache reads, cost, steps.                                                                                                                   |
+| **Feedback**  | The run's feedback entries (rating, category, comment, finding refs, time) plus `<FeedbackForm>` over the run's findings. Submit appends without a reload.                                                                                                                                                  |
+| **History**   | `Lineage`: the reviews of the same pull request (or of the same repository when the run has no PR), oldest first, each a card with its relation (`parent`, `→ this run`, `superseded by`), review number link, status badge, cost, and start time.                                                          |
 
 - **Artifacts are an operator surface.** The tenant console has no
   artifact tab and no artifact download. Raw artifacts stay in the
   admin console; the tenant sees the curated timeline and summary.
-- **Failed run:** the summary tab leads with the error tail in a
-  sunken well (`--boop-bg` inside a bordered `--boop-surface`) +
-  `Rerun` primary action.
-- **In-flight run:** the timeline animates (the pug's nose pulsing); tabs that
-  need finished data show skeletons. Poll every 5s; stop on terminal
-  state.
+- **Queued or parked run:** the header badge reads Waiting with its
+  sub-line, Started is a dash, and Duration reads `In progress`. The
+  Timeline tab shows a waiting notice instead of polling execution
+  events: the queued notice names the wait for an available review slot,
+  any `waiting on` reason, how long the run has waited, and that updates
+  start automatically once execution begins; the parked notice says the
+  run is waiting to resume, with the reason when there is one.
+- **Live run:** the `LiveToggle` pauses and resumes updates. Polling is
+  state-adaptive: run status every 15s while queued, 30s while parked,
+  5s while running; execution events are polled only while running.
+  Past the run's waiting or running window, an explicit notice says that
+  automatic updates have stopped. Everything stops on a terminal state.
+- **Failed run:** the header keeps the Failed badge and the Summary tab
+  renders whatever summary or derived findings the run recorded. There
+  is no rerun action on this page.
 
 ## `/t/<slug>/prs` — the review queue
 
@@ -260,13 +327,16 @@ JSON. `Export CSV` is the table's toolbar action; the footer is a quiet
 
 ## `/t/<slug>/settings/*`
 
-Settings has its own sub-nav (a wrapping row under a `Settings`
-heading, inside the content area): Persona, Models, Skills, Budget,
-Runner, Setup, Secrets, Repos, Members, then an `Audit log →` link
-out. The whole segment is admin-gated — a member sees
-"Admins only — your membership in `<slug>` is a member role." and no
-nav. Most pages are a form built on `FormField` with the sticky save
-bar; the fields and the save and error states are the page's own.
+Settings has its own sub-nav, grouped and wrapping inside the content
+area: `AI & Review` (Providers, Models, Persona, Skills),
+`Orchestration & Execution` (Runners & routing, Repositories, Setup,
+Legacy secret), and `Workspace` (Budget, Members). The whole segment is
+admin-gated: a member sees an `Alert` titled "Workspace settings require
+an admin" with "Your `<slug>` membership has the member role. You can
+still view the workspace and its audit log.", plus links back to the
+overview and to the audit log, and no sub-nav. Most pages are a form
+built on `FormField` with the sticky save bar; the fields and the save
+and error states are the page's own.
 
 ### Persona
 
