@@ -88,6 +88,30 @@ findings are live work and never pruned), and repo
 learnings not updated within the window. The billing page
 shows the window from the plan ladder.
 
+## Review depth and cost (#466)
+
+Depth is the second axis of the pricing story: a plan buys
+every depth up to its MaximumReviewDepth (Free: base; Team:
+plus; Business/Enterprise: apex), and the runner records
+the depth each run actually executed (`run_stats.
+review_depth`, validated base/plus/apex at ingest).
+
+Cost attribution is actuals, not a synthetic
+multiplier: the platform allowance (#464) draws each run's
+reported token cost (`cost_usd`) whatever depth it ran at,
+so a deeper review - more experts, more passes - draws
+more budget because it genuinely cost more. `/api/stats`
+breaks the window down by depth (`by_depth`: runs, average
+cost, total cost, average tokens per tier), which is the
+measured mapping #467 re-validates the $0.10 planning
+estimate against.
+
+| Depth | Buys                                   | Draws on allowance |
+| ----- | -------------------------------------- | ------------------ |
+| base  | the classifier's panel, capped         | actual run cost    |
+| plus  | base + review breadth                  | actual run cost    |
+| apex  | plus + the full panel and extra passes | actual run cost    |
+
 ## Unit economics
 
 - **Marginal compute cost per review: $0.10.** LLM tokens

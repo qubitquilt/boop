@@ -490,6 +490,66 @@ func (s *Store) PerModel(ctx context.Context, from, to time.Time) ([]ModelRollup
 // bucketFormatForParse exactly — hour buckets render as
 // "<date>T<hour>:00:00Z", day buckets as "<date>T00:00:00Z",
 // weeks as "YYYY-W<IW>".
+// DepthCostPoint is one depth tier's measured cost over a
+// window (#466): how many runs, what they cost on average,
+// and the token volume behind it. The depth ladder
+// (base/plus/apex) buys more review per run; this is where
+// that shows up as money.
+type DepthCostPoint struct {
+	Depth        string  `json:"depth"`
+	Runs         int64   `json:"runs"`
+	AvgCostUSD   float64 `json:"avg_cost_usd"`
+	TotalCostUSD float64 `json:"total_cost_usd"`
+	AvgTokens    float64 `json:"avg_tokens"`
+}
+
+// CostByDepth aggregates per-run cost by the depth the run
+// executed at (run_stats.review_depth, validated
+// base/plus/apex at telemetry ingest). Runs with no
+// recorded depth group under "(unrecorded)" so the
+// breakdown always sums to the window's total. Order is
+// the depth ladder (base → plus → apex), unrecorded last.
+func (s *Store) CostByDepth(ctx context.Context, from, to time.Time) ([]DepthCostPoint, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT COALESCE(NULLIF(rs.review_depth, ''), '(unrecorded)') AS depth,
+			COUNT(*),
+			COALESCE(AVG(t.cost_usd), 0),
+			COALESCE(SUM(t.cost_usd), 0),
+			COALESCE(AVG(COALESCE(t.input_tokens, 0) + COALESCE(t.output_tokens, 0)), 0)
+		FROM telemetry t
+		JOIN runs r ON r.id = t.run_id
+		LEFT JOIN run_stats rs ON rs.run_id = t.run_id
+		WHERE r.started_at >= $1 AND r.started_at <= $2
+		GROUP BY depth
+	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return nil, fmt.Errorf("store: cost by depth: %w", err)
+	}
+	defer rows.Close()
+	byDepth := map[string]DepthCostPoint{}
+	for rows.Next() {
+		var p DepthCostPoint
+		if err := rows.Scan(&p.Depth, &p.Runs, &p.AvgCostUSD, &p.TotalCostUSD, &p.AvgTokens); err != nil {
+			return nil, fmt.Errorf("store: cost by depth scan: %w", err)
+		}
+		byDepth[p.Depth] = p
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: cost by depth rows: %w", err)
+	}
+	out := make([]DepthCostPoint, 0, len(byDepth))
+	for _, d := range []ReviewDepth{ReviewDepthBase, ReviewDepthPlus, ReviewDepthApex} {
+		if p, ok := byDepth[string(d)]; ok {
+			out = append(out, p)
+			delete(byDepth, string(d))
+		}
+	}
+	for _, p := range byDepth {
+		out = append(out, p)
+	}
+	return out, nil
+}
+
 func bucketFormat(b StatsBucket) (string, error) {
 	switch b {
 	case BucketHour:
