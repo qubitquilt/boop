@@ -162,7 +162,7 @@ test("BOOP-1395: a range no contract card owns is covered by same-directory or a
   configureResolvedBundles(
     JSON.stringify({
       tenant_id: "acme",
-      plan: "solo",
+      plan: "free",
       quota: 3,
       bundles: [{ name: "failure", eligible_skills: ["silent-fallbacks"] }],
     }),
@@ -383,7 +383,7 @@ test("readCeiling reads a usable number and rejects the rest", () => {
 test("resolveCeiling prefers the Job's ceiling over the tier ladder", () => {
   assert.equal(resolveCeiling("5", "team"), 5);
   assert.equal(resolveCeiling(null, "team"), PACKET_CEILING.team);
-  assert.equal(resolveCeiling(undefined, "solo"), PACKET_CEILING.solo);
+  assert.equal(resolveCeiling(undefined, "free"), PACKET_CEILING.free);
   assert.equal(resolveCeiling(null, "enterprise"), PACKET_CEILING.enterprise);
   // A tier the ladder does not name, and no Job ceiling: no ceiling.
   assert.equal(resolveCeiling(null, "unknown_tier"), null);
@@ -490,7 +490,7 @@ test("BOOP-1395: the stage covers an unowned sibling file and rejects when no el
   configureResolvedBundles(
     JSON.stringify({
       tenant_id: "acme",
-      plan: "solo",
+      plan: "free",
       quota: 3,
       bundles: [{ name: "failure", eligible_skills: ["silent-fallbacks"] }],
     }),
@@ -513,7 +513,7 @@ test("the plan's reason names both causes when both are present", async () => {
   configureResolvedBundles(
     JSON.stringify({
       tenant_id: "acme",
-      plan: "solo",
+      plan: "free",
       quota: 3,
       bundles: [{ name: "failure", eligible_skills: ["silent-fallbacks"] }],
     }),
@@ -653,7 +653,7 @@ test("the stage applies the tier ladder ceiling when there is no Job quota", asy
   const ctx = {
     repoDir: "/repo",
     scope: { range: "base...head", changedFiles: ["src/a.ts", "src/b.ts"], crossChecked: false },
-    skillsTier: "team",
+    skillsTier: "business",
   } as unknown as Ctx;
   const state: State = {
     contractCards: [card("a", "api", ["src/a.ts"]), card("b", "ops", ["src/b.ts"])],
@@ -666,7 +666,7 @@ test("the stage applies the tier ladder ceiling when there is no Job quota", asy
   const result = await rangePartitionSubStage(ctx, deps, {}, state);
   assert.ok(result);
   assert.equal(result.plan?.ceiling, 8);
-  // Two packets against a team ceiling of 8: well within bounds.
+  // Two packets against a business ceiling of 8: well within bounds.
   assert.equal(result.plan?.ceilingExceeded, false);
 });
 
@@ -1036,7 +1036,7 @@ test("BOOP-1396: an unassigned deletion fails set-equality coverage over the who
   configureResolvedBundles(
     JSON.stringify({
       tenant_id: "acme",
-      plan: "solo",
+      plan: "free",
       quota: 3,
       bundles: [{ name: "failure", eligible_skills: ["silent-fallbacks"] }],
     }),
