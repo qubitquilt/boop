@@ -320,13 +320,16 @@ JSON. `Export CSV` is the table's toolbar action; the footer is a quiet
 
 ## `/t/<slug>/settings/*`
 
-Settings has its own sub-nav (a wrapping row under a `Settings`
-heading, inside the content area): Persona, Models, Skills, Budget,
-Runner, Setup, Secrets, Repos, Members, then an `Audit log →` link
-out. The whole segment is admin-gated — a member sees
-"Admins only — your membership in `<slug>` is a member role." and no
-nav. Most pages are a form built on `FormField` with the sticky save
-bar; the fields and the save and error states are the page's own.
+Settings has its own sub-nav, grouped and wrapping inside the content
+area: `AI & Review` (Providers, Models, Persona, Skills),
+`Orchestration & Execution` (Runners & routing, Repositories, Setup,
+Legacy secret), and `Workspace` (Budget, Members). The whole segment is
+admin-gated: a member sees an `Alert` titled "Workspace settings require
+an admin" with "Your `<slug>` membership has the member role. You can
+still view the workspace and its audit log.", plus links back to the
+overview and to the audit log, and no sub-nav. Most pages are a form
+built on `FormField` with the sticky save bar; the fields and the save
+and error states are the page's own.
 
 ### Persona
 
