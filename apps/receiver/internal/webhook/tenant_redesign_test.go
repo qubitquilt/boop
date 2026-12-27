@@ -282,12 +282,12 @@ func TestTenantTicketCreate_AuthoredAndLineage(t *testing.T) {
 	if code != http.StatusCreated {
 		t.Fatalf("create ticket got %d (%s), want 201", code, body)
 	}
-	var created openapi.TenantTicketDetailResponse
-	if err := json.Unmarshal([]byte(body), &created); err != nil || created.Ticket.Source != "authored" {
+	var created openapi.Ticket
+	if err := json.Unmarshal([]byte(body), &created); err != nil || created.Source != "authored" {
 		t.Fatalf("create ticket decode: %+v err=%v", created, err)
 	}
 
-	code, body = ticketAPI(t, fx.srv, memberTok, http.MethodGet, "/api/tenants/acme/tickets/"+created.Ticket.Id, "")
+	code, body = ticketAPI(t, fx.srv, memberTok, http.MethodGet, "/api/tenants/acme/tickets/"+created.Id, "")
 	if code != http.StatusOK || !strings.Contains(body, `"lineage"`) {
 		t.Fatalf("get ticket got %d (%s), want 200 with lineage", code, body)
 	}
