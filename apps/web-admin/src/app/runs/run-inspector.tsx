@@ -37,7 +37,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
       <span className="text-[length:var(--boop-font-size-xs)] text-muted-foreground">
         {label}
       </span>
-      <span className="truncate text-right font-code text-[length:var(--boop-font-size-xs)] text-foreground">
+      <span className="truncate text-right font-mono text-[length:var(--boop-font-size-xs)] text-foreground">
         {children}
       </span>
     </div>
@@ -58,7 +58,41 @@ export function RunInspector({ run }: RunInspectorProps) {
 
   const ms = runDurationMs(run);
   const telemetry = run.telemetry;
-  const passed = run.status === "succeeded";
+  const isSucceeded = run.status === "succeeded";
+  const isFailed = run.status === "failed";
+  const isCanceled = run.status === "canceled";
+  const isInFlight = !isSucceeded && !isFailed && !isCanceled;
+
+  const verdictCardClass = isSucceeded
+    ? "mt-4 rounded-md border border-tier-optional-border bg-tier-optional-bg p-4"
+    : isFailed
+      ? "mt-4 rounded-md border border-tier-blocking-border bg-tier-blocking-bg p-4"
+      : isCanceled
+        ? "mt-4 rounded-md border border-border bg-muted p-4"
+        : "mt-4 rounded-md border border-border bg-secondary p-4";
+  const verdictLabelClass = isSucceeded
+    ? "flex items-center gap-1.5 text-[length:var(--boop-font-size-2xs)] font-bold uppercase tracking-wider text-tier-optional"
+    : isFailed
+      ? "flex items-center gap-1.5 text-[length:var(--boop-font-size-2xs)] font-bold uppercase tracking-wider text-tier-blocking"
+      : isCanceled
+        ? "flex items-center gap-1.5 text-[length:var(--boop-font-size-2xs)] font-bold uppercase tracking-wider text-muted-foreground"
+        : "flex items-center gap-1.5 text-[length:var(--boop-font-size-2xs)] font-bold uppercase tracking-wider text-link";
+  const verdictHeading = isSucceeded
+    ? "Run completed"
+    : isFailed
+      ? "Run failed"
+      : isCanceled
+        ? "Run canceled"
+        : "Run in progress";
+  const verdictBody = isSucceeded
+    ? "This run completed without errors. Open it to inspect the full stage trace, telemetry, and findings."
+    : isFailed
+      ? (run.error ??
+          run.failure_class ??
+          "This run failed. Open it for failure details and logs.")
+      : isCanceled
+        ? "This run was canceled."
+        : "This run is in progress. Open it to follow live stages and logs.";
 
   return (
     <Surface className="flex h-full flex-col justify-between p-5" data-testid="run-inspector">
@@ -67,7 +101,7 @@ export function RunInspector({ run }: RunInspectorProps) {
           <BoopMascot variant="head" size={48} />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="truncate font-code text-[length:var(--boop-font-size-sm)] font-bold text-tier-optional">
+              <span className="truncate font-mono text-[length:var(--boop-font-size-sm)] font-bold text-foreground">
                 {run.owner}/{run.repo}#{run.pr_number}
               </span>
             </div>
@@ -77,24 +111,12 @@ export function RunInspector({ run }: RunInspectorProps) {
           </div>
         </div>
 
-        {/* The verdict — the one thing the reader came for. */}
-        <div
-          className={
-            passed
-              ? "mt-4 rounded-md border border-tier-optional-border bg-tier-optional-bg p-4"
-              : "mt-4 rounded-md border border-tier-blocking-border bg-tier-blocking-bg p-4"
-          }
-        >
+        {/* Status summary — reflects the run's actual lifecycle state. */}
+        <div className={verdictCardClass}>
           <div className="mb-2 flex items-center justify-between">
-            <span
-              className={
-                passed
-                  ? "flex items-center gap-1.5 text-[length:var(--boop-font-size-2xs)] font-bold uppercase tracking-wider text-tier-optional"
-                  : "flex items-center gap-1.5 text-[length:var(--boop-font-size-2xs)] font-bold uppercase tracking-wider text-tier-blocking"
-              }
-            >
+            <span className={verdictLabelClass}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden>
-                {passed ? (
+                {isSucceeded ? (
                   <path
                     d="m5 12 4 4L19 6"
                     stroke="currentColor"
@@ -102,27 +124,27 @@ export function RunInspector({ run }: RunInspectorProps) {
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
-                ) : (
+                ) : isFailed ? (
                   <path
                     d="M12 8v5m0 3.5v.5"
                     stroke="currentColor"
                     strokeWidth="2.2"
                     strokeLinecap="round"
                   />
+                ) : isInFlight ? (
+                  <circle cx="12" cy="12" r="7" stroke="currentColor" strokeWidth="2.2" />
+                ) : (
+                  <path d="M7 12h10" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
                 )}
               </svg>
-              Boop review verdict
+              {verdictHeading}
             </span>
-            <span className="font-code text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
+            <span className="font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
               {ms != null ? fmtDuration(ms) : "—"}
             </span>
           </div>
           <p className="text-[length:var(--boop-font-size-xs)] leading-relaxed text-foreground">
-            {passed
-              ? "Boop reviewed the pull request and left the findings on the thread. Nothing blocked the merge."
-              : (run.error ??
-                run.failure_class ??
-                "This run did not complete. Open it for the failure detail.")}
+            {verdictBody}
           </p>
         </div>
 

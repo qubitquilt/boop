@@ -7,6 +7,9 @@ import {
   AlertDescription,
   Badge,
   Button,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   ExternalLinkIcon,
   Input,
   Label,
@@ -25,13 +28,12 @@ import type {
   Theme,
   Ticket,
   TicketAdoption,
+  TicketLineageSummary,
 } from "@boop/api-client/tenant";
 import { tenantApi } from "@/lib/client-api";
 import { tenantActionError } from "@/lib/action-error";
 import {
-  ACCEPTANCE_RESULT_EMPTY_LABEL,
   LINKED_PRS_EMPTY_LABEL,
-  PLAN_ITEM_EMPTY_LABEL,
   safeTicketUrl,
   ticketCoordinate,
   ticketDisplayTitle,
@@ -49,6 +51,7 @@ export function TicketDetailClient({
   slug,
   initialTicket,
   initialAdoptions,
+  initialLineage,
   themes,
   themesUnavailable,
   goals = [],
@@ -57,6 +60,7 @@ export function TicketDetailClient({
   slug: string;
   initialTicket: Ticket;
   initialAdoptions: TicketAdoption[];
+  initialLineage?: TicketLineageSummary;
   themes: Theme[];
   themesUnavailable: boolean;
   goals?: Goal[];
@@ -76,6 +80,8 @@ export function TicketDetailClient({
 
   const ticketsHref = `/t/${encodeURIComponent(slug)}/tickets`;
   const goalsHref = `/t/${encodeURIComponent(slug)}/goals`;
+  const knowledgeHref = `/t/${encodeURIComponent(slug)}/knowledge`;
+  const runsHref = `/t/${encodeURIComponent(slug)}/runs`;
   const title = ticketDisplayTitle(ticket);
   const coord = ticketCoordinate(ticket);
   const verdict = ticket.triage_verdict;
@@ -93,6 +99,9 @@ export function TicketDetailClient({
     goals.some((g) => g.id === goalId) || goalId === legacyGoalId;
   const matchedGoal = ticket.goal_id
     ? goals.find((g) => g.id === ticket.goal_id)
+    : undefined;
+  const matchedTheme = ticket.theme_id
+    ? themes.find((t) => t.id === ticket.theme_id)
     : undefined;
   const useThemeSelect = !themesUnavailable && themes.length > 0;
   const legacyThemeId =
@@ -125,9 +134,11 @@ export function TicketDetailClient({
       setAdoptions((prev) => [result.adoption, ...prev]);
       setGoalId(result.ticket.goal_id ?? trimmedGoal);
       setThemeId(result.ticket.theme_id ?? "");
+      const resolvedGoalTitle =
+        goals.find((g) => g.id === result.adoption.goal_id)?.title ?? "the selected goal";
       setNotice({
         kind: "ok",
-        text: `Ticket adopted onto ${result.adoption.goal_id}.`,
+        text: `Ticket linked to ${resolvedGoalTitle}.`,
       });
     } catch (err) {
       setNotice({
@@ -214,16 +225,15 @@ export function TicketDetailClient({
               <dt className="text-xs text-muted-foreground">Theme</dt>
               <dd className="mt-0.5 break-all text-foreground">
                 {ticket.theme_id ? (
-                  <span className="font-mono">{ticket.theme_id}</span>
+                  <Link
+                    href={`${knowledgeHref}?tab=themes`}
+                    className="font-medium text-link hover:underline"
+                  >
+                    {matchedTheme ? matchedTheme.title : "View theme"}
+                  </Link>
                 ) : (
                   <span className="text-muted-foreground">None</span>
                 )}
-              </dd>
-            </div>
-            <div className="min-w-0">
-              <dt className="text-xs text-muted-foreground">Body digest</dt>
-              <dd className="mt-0.5 break-all font-mono text-xs text-muted-foreground">
-                {ticket.body_digest}
               </dd>
             </div>
             <div className="min-w-0">
@@ -239,6 +249,15 @@ export function TicketDetailClient({
               </dd>
             </div>
           </dl>
+          <Collapsible>
+            <CollapsibleTrigger className="cursor-pointer border-0 bg-transparent p-0 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground">
+              Technical details
+            </CollapsibleTrigger>
+            <CollapsibleContent className="mt-2 rounded-sm border border-border bg-muted/40 p-2.5 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">Body digest: </span>
+              <span className="break-all font-mono">{ticket.body_digest}</span>
+            </CollapsibleContent>
+          </Collapsible>
         </div>
       </Surface>
 
@@ -298,7 +317,12 @@ export function TicketDetailClient({
             ) : null}
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
-              <span className="break-all font-mono">Run: {verdict.run_id}</span>
+              <Link
+                href={`${runsHref}/${encodeURIComponent(verdict.run_id)}`}
+                className="break-all font-mono text-link hover:underline"
+              >
+                View triage run ({verdict.run_id})
+              </Link>
               <LocalTime iso={verdict.recorded_at} />
             </div>
           </div>
@@ -309,29 +333,61 @@ export function TicketDetailClient({
         )}
       </Surface>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Surface header={<SurfaceHeaderTitle title="Plan item" />}>
-          <p className="text-sm text-muted-foreground">
-            {PLAN_ITEM_EMPTY_LABEL}.
-          </p>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Surface header={<SurfaceHeaderTitle title="Linked pull requests" />}>
+          {initialLineage && initialLineage.prs.length > 0 ? (
+            <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-sm">
+              {initialLineage.prs.map((prRef) => {
+                const match = /^([^/]+)\/([^#]+)#(\d+)$/.exec(prRef);
+                return (
+                  <li key={prRef} className="font-mono text-xs">
+                    {match ? (
+                      <Link
+                        href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(match[1]!)}/${encodeURIComponent(match[2]!)}/${match[3]!}`}
+                        className="text-link hover:underline"
+                      >
+                        {prRef}
+                      </Link>
+                    ) : (
+                      prRef
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="m-0 text-sm text-muted-foreground">
+              {LINKED_PRS_EMPTY_LABEL}.
+            </p>
+          )}
         </Surface>
-        <Surface header={<SurfaceHeaderTitle title="Pull requests" />}>
-          <p className="text-sm text-muted-foreground">
-            {LINKED_PRS_EMPTY_LABEL}.
-          </p>
-        </Surface>
-        <Surface header={<SurfaceHeaderTitle title="Acceptance result" />}>
-          <p className="text-sm text-muted-foreground">
-            {ACCEPTANCE_RESULT_EMPTY_LABEL}.
-          </p>
+        <Surface header={<SurfaceHeaderTitle title="Linked runs" />}>
+          {initialLineage && initialLineage.runs.length > 0 ? (
+            <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-sm">
+              {initialLineage.runs.map((runId) => (
+                <li key={runId} className="font-mono text-xs">
+                  <Link
+                    href={`${runsHref}/${encodeURIComponent(runId)}`}
+                    className="text-link hover:underline"
+                  >
+                    {runId}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="m-0 text-sm text-muted-foreground">
+              No runs linked to this ticket yet.
+            </p>
+          )}
         </Surface>
       </div>
 
       <Surface
         header={
           <SurfaceHeaderTitle
-            title={ticket.goal_id ? "Update adoption" : "Adopt ticket"}
-            subtitle="Attach this ticket to a goal and optional theme"
+            title={ticket.goal_id ? "Update goal link" : "Link to goal"}
+            subtitle="Attach this ticket to a goal and optional product theme"
           />
         }
       >
@@ -348,9 +404,7 @@ export function TicketDetailClient({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-1.5">
               <div className="flex items-center justify-between gap-2">
-                <Label htmlFor="adopt-goal-id">
-                  {useGoalSelect ? "Goal" : "Goal ID"}
-                </Label>
+                <Label htmlFor="adopt-goal-id">Goal</Label>
                 <Link
                   href={goalsHref}
                   className="text-xs font-medium text-primary hover:underline"
@@ -438,7 +492,15 @@ export function TicketDetailClient({
             </div>
 
             <div className="flex min-w-0 flex-col gap-1.5">
-              <Label htmlFor="adopt-theme-id">Theme (optional)</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="adopt-theme-id">Theme (optional)</Label>
+                <Link
+                  href={`${knowledgeHref}?tab=themes`}
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  Manage themes
+                </Link>
+              </div>
               {useThemeSelect ? (
                 <Select
                   value={
@@ -525,27 +587,37 @@ export function TicketDetailClient({
           </p>
         ) : (
           <ul className="flex flex-col divide-y divide-border">
-            {adoptions.map((adoption) => (
-              <li
-                key={adoption.id}
-                className="flex min-w-0 flex-col gap-1 py-3 first:pt-0 last:pb-0 text-sm"
-              >
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="break-all font-mono text-foreground">
-                    {adoption.goal_id}
-                  </span>
-                  {adoption.theme_id ? (
-                    <span className="break-all font-mono text-xs text-muted-foreground">
-                      theme: {adoption.theme_id}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                  <span>Adopted by {adoption.adopted_by}</span>
-                  <LocalTime iso={adoption.adopted_at} />
-                </div>
-              </li>
-            ))}
+            {adoptions.map((adoption) => {
+              const goalTitle =
+                goals.find((g) => g.id === adoption.goal_id)?.title ?? adoption.goal_id;
+              const themeTitle = adoption.theme_id
+                ? (themes.find((t) => t.id === adoption.theme_id)?.title ?? adoption.theme_id)
+                : null;
+              return (
+                <li
+                  key={adoption.id}
+                  className="flex min-w-0 flex-col gap-1 py-3 first:pt-0 last:pb-0 text-sm"
+                >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <Link
+                      href={`${goalsHref}/${encodeURIComponent(adoption.goal_id)}`}
+                      className="break-words font-medium text-link hover:underline"
+                    >
+                      {goalTitle}
+                    </Link>
+                    {themeTitle ? (
+                      <span className="break-words text-xs text-muted-foreground">
+                        Theme: {themeTitle}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span>Linked by {adoption.adopted_by}</span>
+                    <LocalTime iso={adoption.adopted_at} />
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </Surface>

@@ -122,6 +122,7 @@ function DimensionCard({
   const [rows, setRows] = useState<ReportBucket[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
+  const [metric, setMetric] = useState<"runs" | "cost">("runs");
 
   useEffect(() => {
     let alive = true;
@@ -156,9 +157,10 @@ function DimensionCard({
   const totalsByKey = new Map<string, { runs: number; cost: number }>();
   for (const r of rows ?? []) {
     const rec = r as unknown as Record<string, unknown>;
+    const val = metric === "cost" ? (r.cost_usd ?? 0) : r.runs;
     totalsByTs.set(
       r.bucket_start,
-      (totalsByTs.get(r.bucket_start) ?? 0) + r.runs,
+      (totalsByTs.get(r.bucket_start) ?? 0) + val,
     );
     const key = labelFor(dim, rec);
     const prev = totalsByKey.get(key) ?? { runs: 0, cost: 0 };
@@ -168,11 +170,14 @@ function DimensionCard({
   }
   const series = [...totalsByTs.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([ts, runs]) => ({ ts, value: runs }));
+    .map(([ts, value]) => ({ ts, value }));
   const bars = [...totalsByKey.entries()]
-    .sort(([, a], [, b]) => b.runs - a.runs)
+    .sort(([, a], [, b]) => (metric === "cost" ? b.cost - a.cost : b.runs - a.runs))
     .slice(0, 8)
-    .map(([label, v]) => ({ label, value: v.runs }));
+    .map(([label, v]) => ({
+      label,
+      value: metric === "cost" ? Number(v.cost.toFixed(4)) : v.runs,
+    }));
 
   const title = DIMENSIONS.find(([d]) => d === dim)?.[1] ?? dim;
 
@@ -185,15 +190,30 @@ function DimensionCard({
         />
       }
       actions={
-        rows && rows.length > 0 ? (
-          <Button
+        <div className="flex flex-wrap items-center gap-2">
+          <ToggleGroup
+            type="single"
+            value={metric}
+            onValueChange={(v) => {
+              if (v === "runs" || v === "cost") setMetric(v);
+            }}
+            variant="outline"
             size="sm"
-            variant="ghost"
-            onClick={() => download(rows ?? [], dim, slug)}
+            aria-label="Chart metric"
           >
-            Export CSV
-          </Button>
-        ) : null
+            <ToggleGroupItem value="runs">Runs</ToggleGroupItem>
+            <ToggleGroupItem value="cost">Cost (USD)</ToggleGroupItem>
+          </ToggleGroup>
+          {rows && rows.length > 0 ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => download(rows ?? [], dim, slug)}
+            >
+              Export CSV
+            </Button>
+          ) : null}
+        </div>
       }
     >
       {error ? (

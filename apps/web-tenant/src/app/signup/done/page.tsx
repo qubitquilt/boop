@@ -1,35 +1,17 @@
 "use client";
 
-/**
- * Free-signup PoC (docs/design/signup.md, steps 5-6): the
- * provisioning page the App's setup_url redirect lands on.
- *
- * GitHub appends ?installation_id=<n>&setup_action=install to
- * the setup URL when the install completes. The page polls
- * GET /api/signup/status?installation_id=<n> (the same-origin
- * /api proxy to the receiver, unauthenticated by design: it
- * answers only the tenant id string tied to that id) until the
- * webhook-driven onboarding (BOOP-23 legacy branch) has
- * landed the tenant row, then hands the browser to the
- * per-tenant OAuth leg with the slug prefilled:
- * /auth/tenant/<slug>/login → boop_session → /t/<slug>/home.
- *
- * Without an installation_id (a user who walked over from
- * /signup), the page polls /api/me/tenants instead, so a user
- * who already signed in sees their tenant list as soon as the
- * webhook lands.
- */
-
 import { Suspense, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-
-import { BoopMascot, CornerThemeToggle } from "@boop/ui";
-
-const PAGE = "flex min-h-screen flex-col items-center justify-center gap-4 p-8";
-const CARD = "flex max-w-[420px] flex-col gap-4 rounded-lg border bg-card p-8 text-center";
-const CTA =
-  "inline-block rounded-lg bg-primary px-5 py-2.5 font-semibold text-primary-foreground hover:opacity-90";
-const MUTED = "text-sm text-muted-foreground";
+import {
+  Alert,
+  AlertDescription,
+  BoopMascot,
+  Button,
+  CornerThemeToggle,
+  Surface,
+} from "@boop/ui";
+import { buttonVariants } from "@boop/ui/components/ui/button";
 
 type Status =
   | { kind: "waiting" }
@@ -52,7 +34,11 @@ function pollOnce(resume: string | null, signal: AbortSignal): Promise<Status> {
         tenant?: { id?: string; display_name?: string };
       };
       if (body.ready && body.tenant?.id) {
-        return { kind: "ready", slug: String(body.tenant.id), displayName: String(body.tenant.display_name ?? body.tenant.id) };
+        return {
+          kind: "ready",
+          slug: String(body.tenant.id),
+          displayName: String(body.tenant.display_name ?? body.tenant.id),
+        };
       }
       return { kind: "waiting" };
     }
@@ -74,88 +60,143 @@ function DoneInner() {
   const installationID = params.get("installation_id");
   const [status, setStatus] = useState<Status>({ kind: "waiting" });
   const [elapsed, setElapsed] = useState(0);
+  const [retryCount, setRetryCount] = useState(0);
   const startedAt = useRef(Date.now());
 
   useEffect(() => {
+    startedAt.current = Date.now();
+    setElapsed(0);
+    setStatus({ kind: "waiting" });
     const controller = new AbortController();
     let cancelled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
     const tick = async () => {
       if (cancelled) return;
       if (Date.now() - startedAt.current > POLL_MAX_MS) {
-        if (!cancelled) setStatus({ kind: "error", message: "Timed out waiting for the install webhook. Try signing in anyway, or reinstall." });
+        if (!cancelled) {
+          setStatus({
+            kind: "error",
+            message: "Timed out waiting for the install webhook. Try again, or sign in to check your workspace.",
+          });
+        }
         return;
       }
       try {
         const next = await pollOnce(installationID, controller.signal);
         if (!cancelled) {
           setStatus(next);
-          if (next.kind === "waiting") setTimeout(tick, POLL_INTERVAL_MS);
+          if (next.kind === "waiting") {
+            timeoutId = setTimeout(tick, POLL_INTERVAL_MS);
+          }
         }
       } catch (e) {
         if (!cancelled && (e as Error).name !== "AbortError") {
           setStatus({ kind: "error", message: "Could not reach the status endpoint. Retrying." });
-          setTimeout(tick, POLL_INTERVAL_MS * 2);
+          timeoutId = setTimeout(tick, POLL_INTERVAL_MS * 2);
         }
       }
     };
     void tick();
     return () => {
       cancelled = true;
+      if (timeoutId) clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [installationID]);
+  }, [installationID, retryCount]);
 
   useEffect(() => {
     const timer = setInterval(() => setElapsed(Math.round((Date.now() - startedAt.current) / 1000)), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [retryCount]);
 
   return (
-    <div className={PAGE}>
+    <div className="flex min-h-screen flex-col items-center justify-center bg-background p-6">
       <CornerThemeToggle />
-      <div className={CARD}>
-        <strong className="text-2xl">boop</strong>
-        {status.kind === "waiting" ? (
-          <>
-            <p>Setting up your Boop… {elapsed}s</p>
-            <p className={MUTED}>
-              The install webhook is landing (GitHub fires it right after the install screen). This page finishes on its own.
-            </p>
-          </>
-        ) : null}
-        {status.kind === "ready" ? (
-          <>
-            <p className="flex items-center justify-center gap-2">
-              <BoopMascot variant="head" size={28} />
-              <strong>Boop is in.</strong>
-            </p>
-            <p className={MUTED}>Workspace: {status.displayName}</p>
-            <a href={`/auth/tenant/${encodeURIComponent(status.slug)}/login`} className={CTA}>
-              Continue with GitHub
-            </a>
-            <p className={MUTED}>Signs you in and drops you on your dashboard.</p>
-          </>
-        ) : null}
-        {status.kind === "signed-out" ? (
-          <>
-            <p>Install recorded. Sign in to see your workspace.</p>
-            <a href="/login" className={CTA}>
-              Sign in with GitHub
-            </a>
-            <p className={MUTED}>Waiting for the install webhook? Refresh in a minute.</p>
-          </>
-        ) : null}
-        {status.kind === "error" ? (
-          <p role="alert">{status.message}</p>
-        ) : null}
-      </div>
+      <Surface className="w-full max-w-[440px] text-center" padding="var(--boop-spacing-lg)">
+        <div className="flex flex-col items-center gap-4">
+          <div className="flex items-center gap-2.5">
+            <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg">
+              <BoopMascot variant="head" size={32} />
+            </span>
+            <strong className="text-lg font-semibold text-foreground">BoopPr</strong>
+          </div>
+
+          {status.kind === "waiting" ? (
+            <>
+              <p className="m-0 font-medium text-foreground">
+                Setting up your BoopPr workspace… {elapsed}s
+              </p>
+              <p className="m-0 text-sm text-muted-foreground">
+                The install webhook is landing (GitHub sends it right after the install screen). This page finishes on its own.
+              </p>
+            </>
+          ) : null}
+
+          {status.kind === "ready" ? (
+            <>
+              <p className="m-0 text-base font-semibold text-foreground">
+                BoopPr is ready.
+              </p>
+              <p className="m-0 text-sm text-muted-foreground">
+                Workspace: <strong className="text-foreground">{status.displayName}</strong>
+              </p>
+              <a
+                href={`/auth/tenant/${encodeURIComponent(status.slug)}/login`}
+                className={buttonVariants({ size: "lg", className: "w-full" })}
+              >
+                Continue with GitHub
+              </a>
+              <p className="m-0 text-xs text-muted-foreground">
+                Signs you in and takes you straight to your workspace.
+              </p>
+            </>
+          ) : null}
+
+          {status.kind === "signed-out" ? (
+            <>
+              <p className="m-0 font-medium text-foreground">
+                Install recorded. Sign in to see your workspace.
+              </p>
+              <Link href="/login" className={buttonVariants({ size: "lg", className: "w-full" })}>
+                Sign in with GitHub
+              </Link>
+              <p className="m-0 text-xs text-muted-foreground">
+                Waiting for the install webhook? Refresh in a minute.
+              </p>
+            </>
+          ) : null}
+
+          {status.kind === "error" ? (
+            <div className="flex w-full flex-col gap-3 text-left">
+              <Alert variant="destructive" role="alert">
+                <AlertDescription>{status.message}</AlertDescription>
+              </Alert>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button variant="primary" onClick={() => setRetryCount((c) => c + 1)}>
+                  Try again
+                </Button>
+                <Link href="/login" className={buttonVariants({ variant: "outline" })}>
+                  Go to sign in
+                </Link>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </Surface>
     </div>
   );
 }
 
 export default function SignupDonePage() {
   return (
-    <Suspense fallback={<div className={PAGE}>Loading…</div>}>
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-background p-6 text-sm text-muted-foreground">
+          Loading…
+        </div>
+      }
+    >
       <DoneInner />
     </Suspense>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
+import Link from "next/link";
 import {
   Alert,
   AlertDescription,
@@ -19,23 +20,13 @@ import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
- * BOOP-40 / D4-D5: the secrets screen. The OpenRouter
+ * BOOP-40 / D4-D5: the secrets screen. The legacy OpenRouter
  * key replaces through <SecretInput> → PUT (fingerprint +
  * stamp only ever render; the value never comes back).
- * Rotation suggestions are generated client-side (D4 has no
- * endpoint). GitHub App credentials are render-only (they
- * were provisioned at install; the receiver holds the
- * encrypted blobs). The write trail lists
- * listTenantAudit?action=secret.update.
+ * GitHub App credentials are render-only (they were provisioned
+ * at install; the receiver holds the encrypted blobs). The write
+ * trail lists listTenantAudit?action=secret.update.
  */
-
-function randomKeySuggestion(): string {
-  // sk-or-v1- + 48 hex chars, generated locally (D4).
-  const hex = [...crypto.getRandomValues(new Uint8Array(24))]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-  return `sk-or-v1-${hex}`;
-}
 
 export default function SecretsSettingsPage(props: {
   params: Promise<{ slug: string }>;
@@ -100,32 +91,24 @@ export default function SecretsSettingsPage(props: {
     }
   }
 
-  async function copyKeySuggestion() {
-    if (!navigator.clipboard) {
-      setStatus({
-        kind: "err",
-        text: "Clipboard access is unavailable. Create the key in OpenRouter instead.",
-      });
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(randomKeySuggestion());
-      setStatus({
-        kind: "ok",
-        text: "A new key suggestion was copied. Add it in OpenRouter, then replace the key above.",
-      });
-    } catch {
-      setStatus({
-        kind: "err",
-        text: "Clipboard access is unavailable. Create the key in OpenRouter instead.",
-      });
-    }
-  }
-
   const openrouter = stamps.find((s) => s.kind === "openrouter");
 
   return (
     <PageContainer gap="gap-4" maxWidth={900}>
+      <Alert>
+        <AlertDescription>
+          Key precedence: a review profile configured in{" "}
+          <Link
+            href={`/t/${encodeURIComponent(slug)}/settings/providers`}
+            className="font-medium text-link underline underline-offset-4"
+          >
+            Settings → Providers
+          </Link>{" "}
+          overrides this legacy OpenRouter key. If neither is set, the platform
+          default key is used.
+        </AlertDescription>
+      </Alert>
+
       {loadError ? (
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center gap-2">
@@ -175,18 +158,10 @@ export default function SecretsSettingsPage(props: {
               onReplace={replaceOpenRouter}
             />
             <p className="m-0 max-w-3xl text-sm text-muted-foreground">
-              The key is encrypted and never shown again after saving. It
-              replaces the platform key for this workspace. For rotation, create
-              a key at OpenRouter first, then paste it above.
+              The key is encrypted and never shown again after saving. It is
+              used when no review provider is configured in Providers. To rotate
+              it, create a new key in OpenRouter first, then paste it above.
             </p>
-            <Button
-              variant="secondary"
-              size="sm"
-              className="w-fit"
-              onClick={() => void copyKeySuggestion()}
-            >
-              Copy a local key suggestion
-            </Button>
             {status ? (
               <p
                 role={status.kind === "err" ? "alert" : "status"}

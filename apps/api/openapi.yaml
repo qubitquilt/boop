@@ -1390,6 +1390,28 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    post:
+      tags: [tenant]
+      operationId: createTenantTicket
+      summary: Author a new tenant ticket (source=authored; tenant member).
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTicketRequest" }
+      responses:
+        "201":
+          description: The created ticket.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ticket" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/tickets/{ticketId}:
     get:
       tags: [tenant]
@@ -1642,6 +1664,177 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    post:
+      tags: [tenant]
+      operationId: kickoffTenantGoalPlan
+      summary: Enqueue a durable planning run for a goal (tenant admin).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: goalId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "202":
+          description: Planning workflow enqueued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KickoffPlanResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/knowledge/learnings:
+    get:
+      tags: [tenant]
+      operationId: listTenantLearnings
+      summary: List per-repository learnings documents for a tenant (tenant member).
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: Per-repository learnings documents.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantLearningsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/knowledge/learnings/{owner}/{repo}:
+    put:
+      tags: [tenant]
+      operationId: putTenantLearning
+      summary: Create or update a repository learnings document with optimistic revision locking (tenant admin).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: owner, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: repo, in: path, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PutRepoLearningRequest" }
+      responses:
+        "200":
+          description: The saved learnings document.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RepoLearning" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: Revision conflict — reload the document before saving.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ParamError" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/knowledge/rules:
+    get:
+      tags: [tenant]
+      operationId: listTenantMinedRules
+      summary: List approved and candidate mined review rules for a tenant (tenant member).
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: Approved and candidate mined rules.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantMinedRulesResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/knowledge/rules/{ruleId}/approve:
+    post:
+      tags: [tenant]
+      operationId: approveTenantMinedRule
+      summary: Approve a candidate mined rule for future reviews (tenant admin).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: ruleId, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "200":
+          description: The approved rule.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MinedRule" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/knowledge/rules/{ruleId}:
+    delete:
+      tags: [tenant]
+      operationId: deleteTenantMinedRule
+      summary: Dismiss or delete a mined rule (tenant admin).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: ruleId, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/knowledge/risk-areas:
+    get:
+      tags: [tenant]
+      operationId: listTenantRiskAreas
+      summary: List known bug-prone risk areas across a tenant's repositories (tenant member).
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: Risk areas recorded for the tenant.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantRiskAreasResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/routing:
+    get:
+      tags: [tenant]
+      operationId: listTenantRouting
+      summary: List effective event-to-profile routing rules for a tenant (tenant member).
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: Effective routing rules with override bounds.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantRoutingResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/routing/{eventType}:
+    put:
+      tags: [tenant]
+      operationId: putTenantRouting
+      summary: Enable or disable a platform-allowed webhook event route for a tenant (tenant admin).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: eventType, in: path, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PutTenantRoutingRequest" }
+      responses:
+        "200":
+          description: The updated effective routing rule.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantRoutingRule" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/repos:
     get:
@@ -5915,6 +6108,113 @@ components:
       properties:
         tickets: { type: array, items: { $ref: "#/components/schemas/Ticket" } }
         next_cursor: { type: string }
+    CreateTicketRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1 }
+        body: { type: string }
+        owner: { type: string }
+        repo: { type: string }
+        goal_id: { type: string }
+        theme_id: { type: string }
+    TicketLineageSummary:
+      type: object
+      required: [prs, runs]
+      properties:
+        prs: { type: array, items: { type: string } }
+        runs: { type: array, items: { type: string } }
+    KickoffPlanResponse:
+      type: object
+      required: [status, workflow_id, run_id, goal_id]
+      properties:
+        status: { type: string, enum: [queued] }
+        workflow_id: { type: string }
+        run_id: { type: string }
+        goal_id: { type: string }
+    RepoLearning:
+      type: object
+      required: [owner, repo, body, revision, updated_run_id, created_at, updated_at]
+      properties:
+        owner: { type: string }
+        repo: { type: string }
+        body: { type: string }
+        revision: { type: integer, format: int64 }
+        updated_run_id: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    PutRepoLearningRequest:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: { type: string }
+        expected_revision: { type: integer, format: int64 }
+    TenantLearningsResponse:
+      type: object
+      required: [learnings]
+      properties:
+        learnings: { type: array, items: { $ref: "#/components/schemas/RepoLearning" } }
+    MinedRule:
+      type: object
+      required: [id, rule_body, source_prs, confidence, approved, approved_by, created_at, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        rule_body: { type: string }
+        source_prs: { type: array, items: { type: integer } }
+        confidence: { type: number, format: double }
+        approved: { type: boolean }
+        approved_by: { type: string }
+        approved_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TenantMinedRulesResponse:
+      type: object
+      required: [approved, candidates]
+      properties:
+        approved: { type: array, items: { $ref: "#/components/schemas/MinedRule" } }
+        candidates: { type: array, items: { $ref: "#/components/schemas/MinedRule" } }
+    RiskArea:
+      type: object
+      required: [owner, repo, path, line_start, line_end, fixing_pr, bug_kind, severity_at_fix, created_at]
+      properties:
+        owner: { type: string }
+        repo: { type: string }
+        path: { type: string }
+        line_start: { type: integer, format: int64 }
+        line_end: { type: integer, format: int64 }
+        fixing_pr: { type: string }
+        bug_kind: { type: string }
+        severity_at_fix: { type: string }
+        created_at: { type: string, format: date-time }
+    TenantRiskAreasResponse:
+      type: object
+      required: [risk_areas]
+      properties:
+        risk_areas: { type: array, items: { $ref: "#/components/schemas/RiskArea" } }
+    TenantRoutingRule:
+      type: object
+      required: [event_type, profile_name, enabled, platform_enabled, can_override, overridden, updated_at]
+      properties:
+        event_type: { type: string }
+        profile_name: { type: string }
+        enabled: { type: boolean }
+        platform_enabled: { type: boolean }
+        can_override: { type: boolean }
+        overridden: { type: boolean }
+        updated_at: { type: string, format: date-time }
+    PutTenantRoutingRequest:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    TenantRoutingResponse:
+      type: object
+      required: [rules]
+      properties:
+        rules: { type: array, items: { $ref: "#/components/schemas/TenantRoutingRule" } }
     TenantTicketDetailResponse:
       type: object
       required: [ticket, adoptions]
@@ -5922,6 +6222,7 @@ components:
         ticket: { $ref: "#/components/schemas/Ticket" }
         adoptions: { type: array, items: { $ref: "#/components/schemas/TicketAdoption" } }
         triage_verdict: { $ref: "#/components/schemas/TriageVerdict" }
+        lineage: { $ref: "#/components/schemas/TicketLineageSummary" }
     TenantTicketAdoptRequest:
       type: object
       additionalProperties: false

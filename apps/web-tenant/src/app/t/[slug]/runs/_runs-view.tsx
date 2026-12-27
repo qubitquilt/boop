@@ -158,7 +158,7 @@ export function RunsView({
   }
 
   const runKey = (run: TenantRunsResponse["runs"][number]) =>
-    `${run.owner}/${run.repo}#${run.pr_number}`;
+    run.pr_number > 0 ? `${run.owner}/${run.repo}#${run.pr_number}` : `${run.owner}/${run.repo}`;
 
   return (
     <PageContainer gap="gap-4">
@@ -185,11 +185,16 @@ export function RunsView({
           />
         }
         actions={
-          hasFilters ? (
-            <Button variant="ghost" size="sm" onClick={clearFilters}>
-              Clear filters
+          <div className="flex items-center gap-2">
+            {hasFilters ? (
+              <Button variant="ghost" size="sm" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            ) : null}
+            <Button variant="secondary" size="sm" onClick={reload}>
+              Refresh
             </Button>
-          ) : undefined
+          </div>
         }
       >
         <div className="flex flex-wrap items-center gap-2 pb-4">

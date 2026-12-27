@@ -88,6 +88,19 @@ export type Plan = components["schemas"]["Plan"];
 export type RecordPlanItemInput = components["schemas"]["RecordPlanItemInput"];
 export type RecordPlanRequest = components["schemas"]["RecordPlanRequest"];
 export type TenantGoalPlanResponse = { plan: Plan | null };
+export type CreateTicketRequest = components["schemas"]["CreateTicketRequest"];
+export type TicketLineageSummary = components["schemas"]["TicketLineageSummary"];
+export type KickoffPlanResponse = components["schemas"]["KickoffPlanResponse"];
+export type RepoLearning = components["schemas"]["RepoLearning"];
+export type PutRepoLearningRequest = components["schemas"]["PutRepoLearningRequest"];
+export type TenantLearningsResponse = components["schemas"]["TenantLearningsResponse"];
+export type MinedRule = components["schemas"]["MinedRule"];
+export type TenantMinedRulesResponse = components["schemas"]["TenantMinedRulesResponse"];
+export type RiskArea = components["schemas"]["RiskArea"];
+export type TenantRiskAreasResponse = components["schemas"]["TenantRiskAreasResponse"];
+export type TenantRoutingRule = components["schemas"]["TenantRoutingRule"];
+export type PutTenantRoutingRequest = components["schemas"]["PutTenantRoutingRequest"];
+export type TenantRoutingResponse = components["schemas"]["TenantRoutingResponse"];
 export type ListTenantTicketsParams = NonNullable<
   operations["listTenantTickets"]["parameters"]["query"]
 >;
@@ -473,6 +486,106 @@ export class TenantApiClient extends BoopApiClient {
       "GET",
       `/api/tenants/${encodeURIComponent(id)}/goals/${encodeURIComponent(goalId)}/plan`,
     )) as TenantGoalPlanResponse;
+  }
+
+  /** POST /api/tenants/{id}/goals/{goalId}/plan — enqueue a durable planning run. */
+  async kickoffTenantGoalPlan(
+    id: string,
+    goalId: string,
+  ): Promise<KickoffPlanResponse> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(id)}/goals/${encodeURIComponent(goalId)}/plan`,
+      {},
+    )) as KickoffPlanResponse;
+  }
+
+  /** POST /api/tenants/{id}/tickets — author a new tenant ticket. */
+  async createTenantTicket(
+    id: string,
+    body: CreateTicketRequest,
+  ): Promise<Ticket> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(id)}/tickets`,
+      body,
+    )) as Ticket;
+  }
+
+  /** GET /api/tenants/{id}/knowledge/learnings — list repo learnings documents. */
+  async listTenantLearnings(id: string): Promise<TenantLearningsResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/knowledge/learnings`,
+    )) as TenantLearningsResponse;
+  }
+
+  /** PUT /api/tenants/{id}/knowledge/learnings/{owner}/{repo} — update repo learnings. */
+  async putTenantLearning(
+    id: string,
+    owner: string,
+    repo: string,
+    body: PutRepoLearningRequest,
+  ): Promise<RepoLearning> {
+    return (await this.dispatchJSON(
+      "PUT",
+      `/api/tenants/${encodeURIComponent(id)}/knowledge/learnings/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+      body,
+    )) as RepoLearning;
+  }
+
+  /** GET /api/tenants/{id}/knowledge/rules — list approved and candidate mined rules. */
+  async listTenantMinedRules(id: string): Promise<TenantMinedRulesResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/knowledge/rules`,
+    )) as TenantMinedRulesResponse;
+  }
+
+  /** POST /api/tenants/{id}/knowledge/rules/{ruleId}/approve — approve a mined rule. */
+  async approveTenantMinedRule(id: string, ruleId: number): Promise<MinedRule> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(id)}/knowledge/rules/${encodeURIComponent(String(ruleId))}/approve`,
+      {},
+    )) as MinedRule;
+  }
+
+  /** DELETE /api/tenants/{id}/knowledge/rules/{ruleId} — dismiss/delete a mined rule. */
+  async deleteTenantMinedRule(id: string, ruleId: number): Promise<void> {
+    await this.dispatchJSON(
+      "DELETE",
+      `/api/tenants/${encodeURIComponent(id)}/knowledge/rules/${encodeURIComponent(String(ruleId))}`,
+    );
+  }
+
+  /** GET /api/tenants/{id}/knowledge/risk-areas — list bug-prone risk areas. */
+  async listTenantRiskAreas(id: string): Promise<TenantRiskAreasResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/knowledge/risk-areas`,
+    )) as TenantRiskAreasResponse;
+  }
+
+  /** GET /api/tenants/{id}/routing — list effective event-to-profile routing rules. */
+  async listTenantRouting(id: string): Promise<TenantRoutingResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/routing`,
+    )) as TenantRoutingResponse;
+  }
+
+  /** PUT /api/tenants/{id}/routing/{eventType} — enable/disable a routing rule within bounds. */
+  async putTenantRouting(
+    id: string,
+    eventType: string,
+    enabled: boolean,
+  ): Promise<TenantRoutingRule> {
+    return (await this.dispatchJSON(
+      "PUT",
+      `/api/tenants/${encodeURIComponent(id)}/routing/${encodeURIComponent(eventType)}`,
+      { enabled },
+    )) as TenantRoutingRule;
   }
 
   /** GET .../repos — rows and onboarding state. */

@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   Alert,
@@ -7,25 +8,38 @@ import {
   Badge,
   Button,
   EmptyState,
+  FormField,
+  GuideCallout,
+  Input,
   LoadMoreButton,
   PageContainer,
+  PageHeader,
   Select,
   SelectContent,
   SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
   Skeleton,
   Surface,
   SurfaceHeaderTitle,
+  TextArea,
 } from "@boop/ui";
-import type { Ticket, TicketState } from "@boop/api-client/tenant";
+import type {
+  Goal,
+  TenantRepo,
+  Theme,
+  Ticket,
+  TicketState,
+} from "@boop/api-client/tenant";
 import { tenantApi } from "@/lib/client-api";
 import { tenantActionError } from "@/lib/action-error";
 import {
-  ACCEPTANCE_RESULT_EMPTY_LABEL,
-  LINKED_PRS_EMPTY_LABEL,
-  PLAN_ITEM_EMPTY_LABEL,
   TICKET_STATES,
   TICKET_STATE_LABELS,
   ticketCoordinate,
@@ -62,11 +76,17 @@ export function TicketsLedger({
   initialTickets,
   initialCursor,
   initialError,
+  goals = [],
+  themes = [],
+  repos = [],
 }: {
   slug: string;
   initialTickets: Ticket[];
   initialCursor: string | null;
   initialError: string | null;
+  goals?: Goal[];
+  themes?: Theme[];
+  repos?: TenantRepo[];
 }) {
   const {
     query,
@@ -97,11 +117,88 @@ export function TicketsLedger({
     errorFor: (err) => tenantActionError(err, "load tickets"),
   });
 
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newBody, setNewBody] = useState("");
+  const [newRepo, setNewRepo] = useState("__none__");
+  const [newGoalId, setNewGoalId] = useState("__none__");
+  const [newThemeId, setNewThemeId] = useState("__none__");
+  const [createBusy, setCreateBusy] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [createSuccess, setCreateSuccess] = useState<string | null>(null);
+
+  const goalById = useMemo(() => new Map(goals.map((g) => [g.id, g])), [goals]);
+  const themeById = useMemo(() => new Map(themes.map((t) => [t.id, t])), [themes]);
+
   const hasFilters = query.adoption !== "all" || Boolean(query.state);
   const baseHref = `/t/${encodeURIComponent(slug)}/tickets`;
+  const goalsHref = `/t/${encodeURIComponent(slug)}/goals`;
+  const knowledgeHref = `/t/${encodeURIComponent(slug)}/knowledge`;
+
+  async function handleCreateTicket(e: FormEvent) {
+    e.preventDefault();
+    const title = newTitle.trim();
+    if (!title) {
+      setCreateError("Title is required.");
+      return;
+    }
+    setCreateBusy(true);
+    setCreateError(null);
+    const [owner, repo] = newRepo !== "__none__" ? newRepo.split("/") : ["", ""];
+    try {
+      const created = await tenantApi().createTenantTicket(slug, {
+        title,
+        body: newBody.trim() || undefined,
+        owner: owner || undefined,
+        repo: repo || undefined,
+        goal_id: newGoalId !== "__none__" ? newGoalId : undefined,
+        theme_id: newThemeId !== "__none__" ? newThemeId : undefined,
+      });
+      setNewTitle("");
+      setNewBody("");
+      setNewRepo("__none__");
+      setNewGoalId("__none__");
+      setNewThemeId("__none__");
+      setSheetOpen(false);
+      setCreateSuccess(`Ticket "${created.title}" created.`);
+      reload();
+    } catch (err) {
+      setCreateError(tenantActionError(err, "create ticket"));
+    } finally {
+      setCreateBusy(false);
+    }
+  }
 
   return (
     <PageContainer gap="gap-4">
+      <PageHeader
+        title="Tickets"
+        subtitle="Work items from GitHub issues or authored directly in Boop."
+        actions={
+          <Button variant="primary" onClick={() => setSheetOpen(true)}>
+            New ticket
+          </Button>
+        }
+      />
+
+      <GuideCallout
+        id="tickets-guide"
+        title="How tickets connect to goals and plans"
+        badge={{ label: "Intake & Planning", tone: "preview" }}
+        description="GitHub issues arrive automatically via webhook, or you can author tickets directly here. Link each ticket to a Goal so Boop can include it when generating a plan."
+        steps={[
+          { label: "Capture work", detail: "GitHub issues arrive automatically, or click New ticket." },
+          { label: "Link to a Goal", detail: "Open a ticket and attach it to a Goal & Theme.", href: goalsHref },
+          { label: "Generate a Plan", detail: "Open the Goal's Plan tab to kick off planning." },
+        ]}
+      />
+
+      {createSuccess ? (
+        <Alert role="status">
+          <AlertDescription>{createSuccess}</AlertDescription>
+        </Alert>
+      ) : null}
+
       {error ? (
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center gap-2">
@@ -116,10 +213,10 @@ export function TicketsLedger({
       <Surface
         header={
           <SurfaceHeaderTitle
-            title="Tickets"
+            title="All tickets"
             subtitle={
               loading && tickets.length === 0
-                ? "Loading..."
+                ? "Loading…"
                 : error && tickets.length === 0
                   ? "Unavailable"
                   : `${tickets.length} ${cursor ? "+ more" : "total"}`
@@ -144,16 +241,13 @@ export function TicketsLedger({
               }))
             }
           >
-            <SelectTrigger
-              aria-label="Filter by adoption"
-              className="w-full sm:w-[180px]"
-            >
+            <SelectTrigger aria-label="Filter by adoption" className="w-full sm:w-[180px]">
               <SelectValue placeholder="All tickets" />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
                 <SelectItem value="all">All</SelectItem>
-                <SelectItem value="not_adopted">Not adopted</SelectItem>
+                <SelectItem value="not_adopted">Not linked to a goal</SelectItem>
               </SelectGroup>
             </SelectContent>
           </Select>
@@ -167,10 +261,7 @@ export function TicketsLedger({
               }))
             }
           >
-            <SelectTrigger
-              aria-label="Filter by state"
-              className="w-full sm:w-[180px]"
-            >
+            <SelectTrigger aria-label="Filter by state" className="w-full sm:w-[180px]">
               <SelectValue placeholder="All states" />
             </SelectTrigger>
             <SelectContent>
@@ -198,20 +289,22 @@ export function TicketsLedger({
           </p>
         ) : tickets.length === 0 ? (
           <EmptyState
-            title={
-              hasFilters ? "No tickets match these filters." : "No tickets yet."
-            }
+            title={hasFilters ? "No tickets match these filters." : "No tickets yet."}
             description={
               hasFilters
                 ? "Clear the filters to see every ticket in this workspace."
-                : "GitHub issues, Linear issues, and authored work items will appear here."
+                : "Author a ticket here or open a GitHub issue in a connected repository."
             }
             action={
               hasFilters ? (
                 <Button variant="ghost" onClick={clearFilters}>
                   Clear filters
                 </Button>
-              ) : undefined
+              ) : (
+                <Button variant="primary" onClick={() => setSheetOpen(true)}>
+                  New ticket
+                </Button>
+              )
             }
           />
         ) : (
@@ -219,7 +312,7 @@ export function TicketsLedger({
             rows={tickets}
             rowKey={(ticket) => ticket.id}
             titleKey="title"
-            tableClassName="min-w-[960px]"
+            tableClassName="min-w-[720px]"
             columns={[
               {
                 key: "title",
@@ -235,8 +328,8 @@ export function TicketsLedger({
                         href={`${baseHref}/${encodeURIComponent(ticket.id)}`}
                         className={
                           layout === "desktop"
-                            ? "block max-w-[380px] truncate font-medium text-foreground hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
-                            : "block min-w-0 break-words font-medium text-foreground hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
+                            ? "block max-w-[380px] truncate font-medium text-foreground hover:text-primary hover:underline"
+                            : "block min-w-0 break-words font-medium text-foreground hover:text-primary hover:underline"
                         }
                       >
                         {title}
@@ -267,9 +360,6 @@ export function TicketsLedger({
                     ticket.state === "not_run" && verdict?.reason
                       ? verdict.reason
                       : ticketStateReason(ticket.state);
-                  const verdictTag = verdict
-                    ? `${verdict.is_bug ? "Bug" : "Non-bug"} · ${verdict.is_actionable ? "Actionable" : "Not actionable"}`
-                    : null;
                   return (
                     <div className="flex min-w-0 flex-col gap-1">
                       <Badge variant={ticketStateBadgeVariant(ticket.state)}>
@@ -279,10 +369,6 @@ export function TicketsLedger({
                         <span className="text-xs text-muted-foreground">
                           {reason}
                         </span>
-                      ) : verdictTag ? (
-                        <span className="text-xs text-muted-foreground">
-                          {verdictTag}
-                        </span>
                       ) : null}
                     </div>
                   );
@@ -291,53 +377,38 @@ export function TicketsLedger({
               {
                 key: "goal",
                 header: "Goal",
-                render: (ticket) =>
-                  ticket.goal_id ? (
-                    <span className="break-all font-mono text-xs text-foreground">
-                      {ticket.goal_id}
-                    </span>
-                  ) : (
-                    <Badge variant="outline">Not adopted</Badge>
-                  ),
+                render: (ticket) => {
+                  if (!ticket.goal_id) {
+                    return <Badge variant="outline">Not linked</Badge>;
+                  }
+                  const goal = goalById.get(ticket.goal_id);
+                  return (
+                    <Link
+                      href={`${goalsHref}/${encodeURIComponent(ticket.goal_id)}`}
+                      className="text-sm font-medium text-link hover:underline"
+                    >
+                      {goal ? goal.title : "View goal"}
+                    </Link>
+                  );
+                },
               },
               {
                 key: "theme",
                 header: "Theme",
-                render: (ticket) =>
-                  ticket.theme_id ? (
-                    <span className="break-all font-mono text-xs text-foreground">
-                      {ticket.theme_id}
-                    </span>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">None</span>
-                  ),
-              },
-              {
-                key: "plan",
-                header: "Plan item",
-                render: () => (
-                  <span className="text-xs text-muted-foreground">
-                    {PLAN_ITEM_EMPTY_LABEL}
-                  </span>
-                ),
-              },
-              {
-                key: "prs",
-                header: "Pull requests",
-                render: () => (
-                  <span className="text-xs text-muted-foreground">
-                    {LINKED_PRS_EMPTY_LABEL}
-                  </span>
-                ),
-              },
-              {
-                key: "acceptance",
-                header: "Acceptance",
-                render: () => (
-                  <span className="text-xs text-muted-foreground">
-                    {ACCEPTANCE_RESULT_EMPTY_LABEL}
-                  </span>
-                ),
+                render: (ticket) => {
+                  if (!ticket.theme_id) {
+                    return <span className="text-xs text-muted-foreground">None</span>;
+                  }
+                  const theme = themeById.get(ticket.theme_id);
+                  return (
+                    <Link
+                      href={`${knowledgeHref}?tab=themes`}
+                      className="text-sm text-link hover:underline"
+                    >
+                      {theme ? theme.title : "View theme"}
+                    </Link>
+                  );
+                },
               },
             ]}
           />
@@ -352,12 +423,115 @@ export function TicketsLedger({
             onClick={loadMore}
             className="hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
           >
-            {loading ? "Loading..." : "Load more"}
+            {loading ? "Loading…" : "Load more"}
           </LoadMoreButton>
         ) : !error && tickets.length > 0 ? (
           <p className="text-sm text-muted-foreground">End of list</p>
         ) : null}
       </div>
+
+      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+        <SheetContent side="right" className="flex max-w-lg flex-col gap-4 overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle>New ticket</SheetTitle>
+            <SheetDescription>
+              Author a work item directly in Boop and optionally link it to a
+              goal and product theme.
+            </SheetDescription>
+          </SheetHeader>
+          <form className="flex flex-col gap-4" onSubmit={(e) => void handleCreateTicket(e)}>
+            {createError ? (
+              <Alert variant="destructive">
+                <AlertDescription>{createError}</AlertDescription>
+              </Alert>
+            ) : null}
+            <FormField id="new-ticket-title" label="Title">
+              <Input
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value)}
+                placeholder="Validate SSO state token on callback"
+                disabled={createBusy}
+                required
+              />
+            </FormField>
+            <FormField id="new-ticket-body" label="Description (optional)">
+              <TextArea
+                value={newBody}
+                onChange={(e) => setNewBody(e.target.value)}
+                placeholder="Acceptance details, reproduction steps, or scope…"
+                rows={5}
+                disabled={createBusy}
+              />
+            </FormField>
+            {repos.length > 0 ? (
+              <FormField id="new-ticket-repo" label="Repository (optional)">
+                <Select value={newRepo} onValueChange={setNewRepo} disabled={createBusy}>
+                  <SelectTrigger id="new-ticket-repo">
+                    <SelectValue placeholder="None" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="__none__">None</SelectItem>
+                      {repos.map((r) => {
+                        const key = `${r.owner}/${r.name}`;
+                        return (
+                          <SelectItem key={key} value={key}>
+                            {key}
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </FormField>
+            ) : null}
+            <FormField id="new-ticket-goal" label="Link to goal (optional)">
+              <Select value={newGoalId} onValueChange={setNewGoalId} disabled={createBusy}>
+                <SelectTrigger id="new-ticket-goal">
+                  <SelectValue placeholder="No goal yet" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="__none__">No goal yet</SelectItem>
+                    {goals.map((g) => (
+                      <SelectItem key={g.id} value={g.id}>
+                        {g.title}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </FormField>
+            <FormField id="new-ticket-theme" label="Product theme (optional)">
+              <Select value={newThemeId} onValueChange={setNewThemeId} disabled={createBusy}>
+                <SelectTrigger id="new-ticket-theme">
+                  <SelectValue placeholder="No theme" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="__none__">No theme</SelectItem>
+                    {themes
+                      .filter((t) => t.state !== "archived")
+                      .map((t) => (
+                        <SelectItem key={t.id} value={t.id}>
+                          {t.title}
+                        </SelectItem>
+                      ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </FormField>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="secondary" disabled={createBusy} onClick={() => setSheetOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={createBusy}>
+                {createBusy ? "Creating…" : "Create ticket"}
+              </Button>
+            </div>
+          </form>
+        </SheetContent>
+      </Sheet>
     </PageContainer>
   );
 }

@@ -5,10 +5,13 @@
 > funnel, the tenant app, and the super-admin app.
 
 Status: **active, and shipping.** The three surfaces were ticketed as
-BOOP-34 through BOOP-44 and the dark + lavender redesign landed
-across all of them in October 2026. The violet + mint rebrand onto
-Tailwind v4 + shadcn/ui is landing now, under BOOP-417. `packages/ui` carries the tokens
-and the primitives; `apps/web-site`, `apps/web-tenant`, and
+BOOP-34 through BOOP-44, rebranded onto Tailwind v4 + shadcn/ui under
+BOOP-417, and expanded in the 2026 UI/UX redesign to add grouped
+navigation, the unified Knowledge Hub, Tickets authoring + lineage,
+Goal plan kickoff, consolidated 3-pillar Settings + Event Routing,
+operator 360° tenant controls, the `#artifact` landing showcase, and
+aligned Receiver 403 / `boop-local` TUI styling. `packages/ui` carries
+the tokens and the primitives; `apps/web-site`, `apps/web-tenant`, and
 `apps/web-admin` consume them. This directory is the design contract
 and the shipped apps are the implementation — where the two disagree,
 the apps win and the fix lands here.
@@ -94,37 +97,42 @@ still holds them if anyone needs the old cream canvas.
 ```
 booppr.com (public, apps/web-site)
 └── /                     the whole site, one route
-    in-page anchors: #how, #artifact, #pricing, #cta
+    in-page anchors: #how, #artifact, #next, #cta
     off-site: Sign in / Get Boop → app.booppr.com
 
 app.booppr.com (tenant, auth: GitHub OAuth + membership)
 ├── /login
 ├── /                     → redirect to /t/<slug>/home (last tenant)
 ├── /signup               the funnel entry (+ /signup/done)
-├── /t/<slug>/home        KPIs + recent runs
-├── /t/<slug>/runs        all runs, cursor-paginated, filters
-├── /t/<slug>/runs/<id>   run detail (summary, findings, telemetry,
-│                         artifacts, feedback, history)
+├── /t/<slug>/home        getting started, waiting on you, KPIs, goals, recent runs
+├── /t/<slug>/goals       goals & plans ledger (+ /t/<slug>/goals/<id> plan kickoff)
+├── /t/<slug>/tickets     tickets ledger with New ticket sheet (+ /t/<slug>/tickets/<id> lineage)
+├── /t/<slug>/knowledge   4-tab hub: Themes, Repo learnings, Learned rules, Risk areas
 ├── /t/<slug>/prs         tracked PRs + "Review now"
-├── /t/<slug>/reports     by-model / by-skill / by-user / by-repo
+├── /t/<slug>/runs        all runs, cursor-paginated, filters (+ /t/<slug>/runs/<id>)
+├── /t/<slug>/reports     by-model / by-skill / by-user / by-repo (Runs | Cost toggle)
 ├── /t/<slug>/billing     plan, usage, invoices
 ├── /t/<slug>/audit       tenant audit log
-└── /t/<slug>/settings/   persona, models, skills, budget, runner,
-                          setup, secrets, repos, members
+└── /t/<slug>/settings/   3 pillars: AI & Review (persona, models, skills, providers, secrets),
+                          Orchestration & Execution (runner + event routing, setup, repos, budget),
+                          Workspace (members)
 
-admin.booppr.com (platform, auth: SSO + platform_admins)
+admin.booppr.com (platform, auth: GitHub org ownership)
 ├── /login
-├── /                     → redirect to /tenants
+├── /                     platform overview (KPIs + quick links)
 ├── /tenants              tenant list
-├── /tenants/<id>         tenant detail (overview, config, secrets,
+├── /tenants/<id>         tenant 360° (overview, config, flags, secrets,
 │                         repos, members, billing, runs, reports,
-│                         audit, danger zone)
-├── /metrics              platform KPIs (+ /metrics/series,
-│                         /metrics/errors)
+│                         audit, danger zone; URL-synced ?tab=)
+├── /queue                waiting & parked jobs
+├── /runs                 cross-tenant runs (+ /runs/<id>)
+├── /system               fleet health, error budget, stuck runs
+├── /metrics              platform KPIs (+ /metrics/series, /metrics/errors)
+├── /retrospectives       effectiveness by sampling stratum
 ├── /audit                platform audit log
-├── /billing              per-tenant billing overview
-└── /settings/            admins, feature-flags, secret-rotation,
-                          persona-preview
+├── /billing              per-tenant billing overview + MRR/spend KPIs
+└── /settings/            profiles, feature-flags, admins, secret-rotation,
+                          persona-preview, brand
 ```
 
 ## The one-paragraph user story

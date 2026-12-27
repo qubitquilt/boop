@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { notFound } from "next/navigation";
 import { ServerApiError, serverGet, serverGetTyped } from "@/lib/server-api";
-import type { MeTenantsResponse, TenantSummary } from "@boop/api-client/tenant";
+import { fmtUSD } from "@/lib/client-api";
+import type { MeTenantsResponse, TenantKpi, TenantSummary } from "@boop/api-client/tenant";
 import { TenantShell } from "../../_components/tenant-shell";
 import { TenantTopbar } from "../../_components/tenant-topbar";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
@@ -75,10 +76,15 @@ export default async function TenantLayout(props: {
   const slug = decodeUrlSegment(params.slug);
   let summary: TenantSummary | null = null;
   let memberships: MeTenantsResponse["tenants"] = [];
+  let kpis: TenantKpi | null = null;
+  const kpisPromise = serverGet<TenantKpi>(
+    `/api/tenants/${encodeURIComponent(slug)}/kpis`,
+  ).catch(() => null);
   try {
-    [summary, memberships] = await Promise.all([
+    [summary, memberships, kpis] = await Promise.all([
       serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
       fetchMembershipsForShell(),
+      kpisPromise,
     ]);
   } catch (err) {
     // BOOP-474: 401/403/404 are answers, not faults: an auth answer
@@ -104,13 +110,30 @@ export default async function TenantLayout(props: {
   const role =
     memberships.find((tenant) => tenant.id === slug)?.role ?? "member";
 
+  const monthlyUsagePct =
+    kpis != null && kpis.monthly_budget_usd > 0
+      ? Math.max(0, Math.min(1, kpis.cost_this_month / kpis.monthly_budget_usd))
+      : undefined;
+  const monthlyUsageDetail =
+    kpis != null && kpis.monthly_budget_usd > 0
+      ? `${fmtUSD(kpis.cost_this_month)} of ${fmtUSD(kpis.monthly_budget_usd)}`
+      : undefined;
+
   return (
     <TenantShell
       slug={slug}
       workspaceName={summary?.display_name ?? slug}
-      workspaceSubtitle={role === "admin" ? "Workspace admin" : "Member"}
+      workspaceSubtitle={
+        summary?.paused
+          ? "Paused"
+          : role === "admin"
+            ? "Workspace admin"
+            : "Member"
+      }
       currentRole={role}
       workspaces={memberships}
+      monthlyUsagePct={monthlyUsagePct}
+      monthlyUsageDetail={monthlyUsageDetail}
       user={{
         initials: "ME",
         name: "You",

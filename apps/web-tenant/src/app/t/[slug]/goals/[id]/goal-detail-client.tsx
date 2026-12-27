@@ -110,6 +110,11 @@ export function GoalDetailClient({
   const [plan, setPlan] = useState<Plan | null>(initialPlan);
   const [planError, setPlanError] = useState<string | null>(initialPlanError);
   const [planBusy, setPlanBusy] = useState(false);
+  const [kickoffBusy, setKickoffBusy] = useState(false);
+  const [kickoffNotice, setKickoffNotice] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
   const [stateBusy, setStateBusy] = useState(false);
   const [editingCriteria, setEditingCriteria] = useState(false);
   const [drafts, setDrafts] = useState<CriterionDraft[]>(() =>
@@ -141,6 +146,25 @@ export function GoalDetailClient({
 
   const totalCriteria = goal.criteria.length;
   const progressLabel = formatCriteriaProgress(0, totalCriteria);
+
+  async function handleKickoffPlan() {
+    setKickoffBusy(true);
+    setKickoffNotice(null);
+    try {
+      const res = await tenantApi().kickoffTenantGoalPlan(slug, goal.id);
+      setKickoffNotice({
+        kind: "ok",
+        text: `Planning queued (workflow ${res.workflow_id}). Refresh shortly to see the plan board.`,
+      });
+    } catch (err) {
+      setKickoffNotice({
+        kind: "err",
+        text: tenantActionError(err, "start planning for this goal"),
+      });
+    } finally {
+      setKickoffBusy(false);
+    }
+  }
 
   async function handleRefreshPlan() {
     setPlanBusy(true);
@@ -251,9 +275,9 @@ export function GoalDetailClient({
 
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1 basis-[240px]">
-              <h1 className="m-0 break-words text-[length:var(--boop-font-size-2xl)] font-[570] leading-tight tracking-[-0.025em] text-foreground">
+              <h2 className="m-0 break-words text-[length:var(--boop-font-size-2xl)] font-[570] leading-tight tracking-[-0.025em] text-foreground">
                 {goal.title}
-              </h1>
+              </h2>
               {goal.why ? (
                 <p className="mt-1.5 mb-0 break-words text-sm text-muted-foreground">
                   {goal.why}
@@ -490,25 +514,87 @@ export function GoalDetailClient({
             </Alert>
           ) : null}
 
+          {kickoffNotice ? (
+            <Alert
+              variant={kickoffNotice.kind === "err" ? "destructive" : "default"}
+              role={kickoffNotice.kind === "err" ? "alert" : "status"}
+            >
+              <AlertDescription>{kickoffNotice.text}</AlertDescription>
+            </Alert>
+          ) : null}
+
           {!planError && plan === null ? (
-            <Surface>
-              <EmptyState
-                title="No plan recorded yet"
-                description="When the planning runner or coding foreman writes a plan for this goal, its theme groups and items appear here."
-                action={
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    disabled={planBusy}
-                    aria-busy={planBusy}
-                    onClick={() => void handleRefreshPlan()}
-                  >
-                    {planBusy ? "Refreshing..." : "Refresh"}
-                  </Button>
+            <div className="flex flex-col gap-4">
+              <Surface>
+                <EmptyState
+                  title="No plan recorded yet"
+                  description="When the planning runner or coding foreman writes a plan for this goal, its theme groups and items appear here."
+                  action={
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        disabled={kickoffBusy}
+                        aria-busy={kickoffBusy}
+                        onClick={() => void handleKickoffPlan()}
+                      >
+                        {kickoffBusy ? "Starting…" : "Generate plan"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={planBusy}
+                        aria-busy={planBusy}
+                        onClick={() => void handleRefreshPlan()}
+                      >
+                        {planBusy ? "Refreshing…" : "Refresh"}
+                      </Button>
+                    </div>
+                  }
+                />
+              </Surface>
+              <Surface
+                header={
+                  <SurfaceHeaderTitle
+                    title="Plan readiness checklist"
+                    subtitle="Check these prerequisites before kicking off planning"
+                  />
                 }
-              />
-            </Surface>
+              >
+                <ul className="m-0 flex list-none flex-col gap-2 p-0 text-sm">
+                  <li className="flex items-center justify-between gap-2">
+                    <span className="text-foreground">
+                      1. Acceptance criteria defined ({totalCriteria})
+                    </span>
+                    <Badge variant={totalCriteria > 0 ? "default" : "outline"}>
+                      {totalCriteria > 0 ? "Ready" : "Optional"}
+                    </Badge>
+                  </li>
+                  <li className="flex items-center justify-between gap-2">
+                    <span className="text-foreground">
+                      2. Tickets linked to this goal ({tickets.length})
+                    </span>
+                    {tickets.length > 0 ? (
+                      <Badge variant="default">Ready</Badge>
+                    ) : (
+                      <Link href={ticketsHref} className="text-xs font-medium text-link hover:underline">
+                        Link a ticket →
+                      </Link>
+                    )}
+                  </li>
+                  <li className="flex items-center justify-between gap-2">
+                    <span className="text-foreground">
+                      3. Confirmed product themes in Knowledge
+                    </span>
+                    <Link href={`${knowledgeHref}?tab=themes`} className="text-xs font-medium text-link hover:underline">
+                      Review themes →
+                    </Link>
+                  </li>
+                </ul>
+              </Surface>
+            </div>
           ) : null}
 
           {plan !== null ? (
@@ -608,10 +694,33 @@ export function GoalDetailClient({
           role="tabpanel"
           aria-labelledby="boop-tab-prs"
         >
-          <Surface header={<SurfaceHeaderTitle title="Pull requests" />}>
-            <p className="m-0 text-sm text-muted-foreground">
-              No pull requests linked to this goal yet.
-            </p>
+          <Surface header={<SurfaceHeaderTitle title="Pull requests" subtitle="PRs produced by this goal's plan items" />}>
+            {plan && plan.items.some((item) => Boolean(item.pr_url)) ? (
+              <ul className="m-0 flex list-none flex-col divide-y divide-border p-0 text-sm">
+                {plan.items
+                  .filter((item) => Boolean(item.pr_url))
+                  .map((item) => (
+                    <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+                      <span className="font-medium text-foreground">{item.title}</span>
+                      <a
+                        href={item.pr_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono text-xs text-link hover:underline"
+                      >
+                        PR #{item.pr_number || ""} ↗
+                      </a>
+                    </li>
+                  ))}
+              </ul>
+            ) : (
+              <div className="flex flex-col gap-2 text-sm text-muted-foreground">
+                <p className="m-0">No pull requests linked to this goal yet.</p>
+                <p className="m-0 text-xs">
+                  Pull requests appear here once plan items open branches and PRs.
+                </p>
+              </div>
+            )}
           </Surface>
         </div>
       ) : null}
@@ -622,10 +731,34 @@ export function GoalDetailClient({
           role="tabpanel"
           aria-labelledby="boop-tab-knowledge"
         >
-          <Surface header={<SurfaceHeaderTitle title="Knowledge" />}>
-            <p className="m-0 text-sm text-muted-foreground">
-              No knowledge entries linked to this goal yet.
-            </p>
+          <Surface
+            header={<SurfaceHeaderTitle title="Knowledge" subtitle="Product themes referenced by this goal's plan and tickets" />}
+            actions={
+              <Link href={`${knowledgeHref}?tab=themes`} className="text-sm font-medium text-link hover:underline">
+                Open Knowledge hub
+              </Link>
+            }
+          >
+            {plan && (plan.theme_groups.length > 0 || plan.proposed_themes.length > 0) ? (
+              <ul className="m-0 flex list-none flex-col divide-y divide-border p-0 text-sm">
+                {plan.theme_groups.map((group) => (
+                  <li key={group.theme_id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+                    <span className="font-medium text-foreground">{group.title}</span>
+                    <Badge variant="outline">Confirmed</Badge>
+                  </li>
+                ))}
+                {plan.proposed_themes.map((pt) => (
+                  <li key={pt.title} className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+                    <span className="font-medium text-foreground">{pt.title}</span>
+                    <Badge variant="secondary">Proposed</Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="m-0 text-sm text-muted-foreground">
+                No themes linked to this goal yet. Confirm themes in the Knowledge hub to group plans and learnings.
+              </p>
+            )}
           </Surface>
         </div>
       ) : null}

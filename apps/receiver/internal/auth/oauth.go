@@ -554,20 +554,62 @@ func clearFlowCookie(w http.ResponseWriter, name string) {
 	})
 }
 
-// writeNotMemberPage renders the 403 the ticket names: a
-// plain, clear "not a member" page. No styling budget — the
-// Next.js tenant UI (BOOP-37) replaces the Go-rendered
-// surface wholesale in BOOP-45.
+// writeNotMemberPage renders a self-contained Obsidian Dark 403
+// page when a GitHub user signs in for a workspace they do not
+// belong to.
 func writeNotMemberPage(w http.ResponseWriter, slug string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
 	page := `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Not a member — BoopPr</title></head>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Not a member — BoopPr</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: #0B0914;
+    color: #F3F0FF;
+    font: 400 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  main {
+    width: 100%;
+    max-width: 440px;
+    background: #130F24;
+    border: 1px solid #261E42;
+    border-radius: 12px;
+    padding: 28px;
+  }
+  .brand { font-size: 13px; font-weight: 600; color: #A78BFA; margin-bottom: 12px; letter-spacing: 0.02em; }
+  h1 { margin: 0 0 10px; font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
+  p { margin: 0 0 20px; color: #9CA3AF; }
+  strong { color: #F3F0FF; }
+  a {
+    display: inline-block;
+    padding: 9px 16px;
+    border-radius: 8px;
+    background: #8B5CF6;
+    color: #FFFFFF;
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  a:hover { background: #7C3AED; }
+</style>
+</head>
 <body>
-<h1>Not a member</h1>
-<p>Your GitHub account is not a member of the <strong>` + htmlEscape(slug) + `</strong> workspace.
-Ask a workspace admin to add you, then sign in again.</p>
+<main>
+  <div class="brand">BoopPr</div>
+  <h1>Not a member</h1>
+  <p>Your GitHub account is not a member of the <strong>` + htmlEscape(slug) + `</strong> workspace. Ask a workspace admin to add you, then sign in again.</p>
+  <a href="/login">Back to sign in</a>
+</main>
 </body>
 </html>`
 	_, _ = io.WriteString(w, page)

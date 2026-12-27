@@ -1,6 +1,11 @@
 import { Nav } from "@/components/nav";
 import { Hero } from "@/components/hero";
-import { HowItWorks, HonestList, WhatHappensNext } from "@/components/sections";
+import {
+  HowItWorks,
+  ProductShowcase,
+  HonestList,
+  WhatHappensNext,
+} from "@/components/sections";
 import { CtaBand, Footer } from "@/components/footer";
 
 export default function Home() {
@@ -9,6 +14,7 @@ export default function Home() {
       <Nav />
       <Hero />
       <HowItWorks />
+      <ProductShowcase />
       <HonestList />
       <WhatHappensNext />
       <CtaBand />

@@ -360,3 +360,81 @@ func (h *Handler) TenantGoalPlanGet(w http.ResponseWriter, r *http.Request) {
 	dto := planOpenAPI(plan)
 	writeJSON(w, http.StatusOK, openapi.TenantGoalPlanResponse{Plan: &dto})
 }
+
+// TenantGoalPlanKickoff handles POST /api/tenants/{id}/goals/{goalId}/plan.
+func (h *Handler) TenantGoalPlanKickoff(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("id")
+	goalID := r.PathValue("goalId")
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+
+	goal, err := h.store.GetGoal(ctx, tenantID, goalID)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownGoal) {
+			http.Error(w, "goal not found", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("tenant goal plan kickoff: verify goal", "tenant", tenantID, "goal", goalID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+
+	tickets, _, err := h.store.ListTickets(ctx, tenantID, store.TicketFilter{GoalID: goalID}, "", 10)
+	if err != nil {
+		h.logger.Warn("tenant goal plan kickoff: list tickets", "tenant", tenantID, "goal", goalID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if len(tickets) == 0 {
+		writeParamError(w, "tickets", "Link at least one ticket to this goal before generating a plan.")
+		return
+	}
+	if h.workflowDispatcher == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"field":   "orchestrator",
+			"message": "The durable planning orchestrator is not enabled on this cluster yet.",
+		})
+		return
+	}
+
+	anchor := tickets[0]
+	intent := DispatchIntent{
+		CallerProfile: "console",
+		TenantID:      tenantID,
+		Owner:         anchor.Owner,
+		Repo:          anchor.Repo,
+		AnchorType:    "ticket",
+		AnchorRef:     anchor.ID,
+		Facet:         "planning",
+		Workflow:      "planning",
+		Payload: map[string]any{
+			"goal_id":   goal.ID,
+			"ticket_id": anchor.ID,
+			"source":    "tenant_console",
+		},
+	}
+	wfID, err := h.workflowDispatcher.EnqueueDispatch(ctx, intent)
+	if err != nil {
+		h.logger.Warn("tenant goal plan kickoff: enqueue", "tenant", tenantID, "goal", goalID, "err", err)
+		http.Error(w, "failed to enqueue planning workflow", http.StatusInternalServerError)
+		return
+	}
+	if _, err := h.store.RecordAuditEvent(ctx, store.AuditEvent{
+		Action:   "goal.plan.kickoff",
+		Actor:    sessionActor(r),
+		TargetID: tenantID,
+		Details:  store.MarshalDetails(map[string]any{"goal_id": goal.ID, "workflow_id": wfID}),
+	}); err != nil {
+		h.logger.Warn("audit goal.plan.kickoff", "tenant", tenantID, "err", err)
+	}
+	writeJSON(w, http.StatusAccepted, openapi.KickoffPlanResponse{
+		Status:     openapi.KickoffPlanResponseStatus("queued"),
+		WorkflowId: wfID,
+		RunId:      intent.RunID(),
+		GoalId:     goal.ID,
+	})
+}

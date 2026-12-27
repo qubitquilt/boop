@@ -1,10 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, use } from "react";
+import Link from "next/link";
 import {
   Alert,
   AlertDescription,
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   Input,
   Label,
   PageContainer,
@@ -53,7 +60,7 @@ const SLOTS: { slot: ProviderSlot; title: string; subtitle: string }[] = [
     slot: "classification",
     title: "Classification provider (optional)",
     subtitle:
-      "Answers the pipeline’s closed questions. Leave unset to run without Decisions.",
+      "Fast secondary model for structured review questions and criteria evaluation.",
   },
 ];
 
@@ -83,6 +90,7 @@ export default function ProvidersSettingsPage(props: {
   const [status, setStatus] = useState<
     Record<string, { kind: "ok" | "err"; text: string }>
   >({});
+  const [confirmRemoveSlot, setConfirmRemoveSlot] = useState<ProviderSlot | null>(null);
 
   const reload = useCallback(async () => {
     setLoadError(null);
@@ -177,18 +185,12 @@ export default function ProvidersSettingsPage(props: {
 
   async function remove(slot: ProviderSlot) {
     if (!bySlot.has(slot)) return;
-    const consequence =
-      slot === "review"
-        ? "New reviews will fail until one is configured."
-        : "Decisions will be turned off.";
-    if (!window.confirm(`Remove the ${slot} provider? ${consequence}`)) {
-      return;
-    }
     setSlotBusy(slot, true);
     try {
       await tenantApi().deleteTenantProvider(slug, slot);
       setProfiles((prev) => prev.filter((p) => p.slot !== slot));
       setForms((prev) => ({ ...prev, [slot]: { ...EMPTY } }));
+      setConfirmRemoveSlot(null);
       setStatus((prev) => ({
         ...prev,
         [slot]: { kind: "ok", text: "Removed." },
@@ -207,13 +209,36 @@ export default function ProvidersSettingsPage(props: {
     <PageContainer gap="gap-4" maxWidth={900}>
       <header className="flex flex-col gap-1">
         <h2 className="text-xl font-semibold tracking-tight text-foreground">
-          Model providers
+          Providers &amp; keys
         </h2>
         <p className="max-w-2xl text-sm text-muted-foreground">
           Bring your own provider and key. Keys are encrypted, never shown
-          again, and only used for this workspace’s reviews.
+          again, and only used for this workspace.
         </p>
       </header>
+
+      <Alert>
+        <AlertDescription>
+          Credential precedence (highest to lowest):{" "}
+          <strong>1. Review provider here</strong> →{" "}
+          <strong>
+            <Link
+              href={`/t/${encodeURIComponent(slug)}/settings/secrets`}
+              className="text-link underline underline-offset-4"
+            >
+              2. Legacy OpenRouter secret
+            </Link>
+          </strong>{" "}
+          → <strong>3. Platform default key</strong>. Per-stage model overrides live in{" "}
+          <Link
+            href={`/t/${encodeURIComponent(slug)}/settings/models`}
+            className="text-link underline underline-offset-4"
+          >
+            Stage models
+          </Link>
+          .
+        </AlertDescription>
+      </Alert>
 
       {loadError ? (
         <Alert variant="destructive">
@@ -263,8 +288,8 @@ export default function ProvidersSettingsPage(props: {
                   ) : (
                     <p className="m-0 text-sm text-muted-foreground">
                       {slot === "review"
-                        ? "No provider configured. Reviews will fail until one is saved."
-                        : "No classification provider. Decisions are off."}
+                        ? "No custom review provider set. Falls back to the legacy OpenRouter secret or platform default key."
+                        : "No classification provider set. Structured criteria checks use defaults."}
                     </p>
                   )}
 
@@ -411,7 +436,7 @@ export default function ProvidersSettingsPage(props: {
                     {stamp ? (
                       <Button
                         variant="secondary"
-                        onClick={() => void remove(slot)}
+                        onClick={() => setConfirmRemoveSlot(slot)}
                         disabled={busy[slot]}
                       >
                         Remove
@@ -427,6 +452,36 @@ export default function ProvidersSettingsPage(props: {
             );
           })
         : null}
+
+      <Dialog
+        open={confirmRemoveSlot !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmRemoveSlot(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Remove {confirmRemoveSlot} provider?</DialogTitle>
+            <DialogDescription>
+              {confirmRemoveSlot === "review"
+                ? "New runs will fall back to the legacy OpenRouter secret or platform default key."
+                : "Structured criteria classification will revert to default behavior."}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setConfirmRemoveSlot(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={!confirmRemoveSlot || Boolean(confirmRemoveSlot && busy[confirmRemoveSlot])}
+              onClick={() => confirmRemoveSlot && void remove(confirmRemoveSlot)}
+            >
+              Remove provider
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </PageContainer>
   );
 }

@@ -235,14 +235,21 @@ export function PrsView({
             description={
               hasFilters
                 ? "Clear the filters to see every tracked PR."
-                : "Open a pull request in a repo with the BoopPr app installed, or trigger a review from the runs feed."
+                : "Open a pull request in a repository with the BoopPr GitHub App installed."
             }
             action={
               hasFilters ? (
                 <Button variant="ghost" onClick={clearFilters}>
                   Clear filters
                 </Button>
-              ) : undefined
+              ) : (
+                <Link
+                  href={`/t/${encodeURIComponent(slug)}/settings/repos`}
+                  className="text-sm font-medium text-link underline-offset-4 hover:underline"
+                >
+                  Check connected repositories
+                </Link>
+              )
             }
           />
         ) : (

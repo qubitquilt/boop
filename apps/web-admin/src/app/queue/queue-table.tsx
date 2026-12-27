@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {
   Badge,
+  ProfileBadge,
   RunStatusBadge,
   Table,
   TableBody,
@@ -39,8 +40,9 @@ const AMBER = "font-semibold text-tier-followup";
 const LINK = "font-medium text-primary underline-offset-4 hover:underline";
 const DASH = "text-muted-foreground";
 
-/** The widths sum to 100: a fixed grid, so long repo paths wrap in place. */
-const TRACK_WIDTHS = ["16%", "16%", "13%", "14%", "26%", "15%"];
+/** Track widths per section, summing to 100%, so long repo paths wrap in place. */
+const WAITING_WIDTHS = ["14%", "13%", "13%", "14%", "24%", "22%"];
+const RUNNING_WIDTHS = ["15%", "13%", "15%", "16%", "28%", "13%"];
 
 function reasonFor(section: QueueSection, run: QueueRun): string {
   switch (section) {
@@ -49,10 +51,7 @@ function reasonFor(section: QueueSection, run: QueueRun): string {
     case "parked":
       return parkReason();
     case "running":
-      // A running Job is not waiting behind anything. Leaving the cell
-      // blank would hide why the column exists; saying so keeps the two
-      // columns distinct without inventing a state.
-      return "not waiting; the Job is running";
+      return "";
   }
 }
 
@@ -75,8 +74,9 @@ export type QueueTableProps = {
 };
 
 export function QueueTable({ section, runs, now }: QueueTableProps) {
-  const reasonHeader =
-    section === "parked" ? "Park reason" : section === "queued" ? "Waits behind" : "Waiting on";
+  const isRunning = section === "running";
+  const reasonHeader = section === "parked" ? "Park reason" : "Waits behind";
+  const widths = isRunning ? RUNNING_WIDTHS : WAITING_WIDTHS;
 
   return (
     <Table
@@ -85,20 +85,20 @@ export function QueueTable({ section, runs, now }: QueueTableProps) {
       aria-label={`${section} runs`}
     >
       <colgroup>
-        {TRACK_WIDTHS.map((width, i) => (
+        {widths.map((width, i) => (
           <col key={i} style={{ width }} />
         ))}
       </colgroup>
       <TableHeader>
         <TableRow className="bg-muted hover:bg-muted">
           <TableHead className={HEAD} scope="col">
-            Waited
-          </TableHead>
-          <TableHead className={HEAD} scope="col">
-            Running for
+            {isRunning ? "Running for" : "Waited"}
           </TableHead>
           <TableHead className={HEAD} scope="col">
             State
+          </TableHead>
+          <TableHead className={HEAD} scope="col">
+            Profile
           </TableHead>
           <TableHead className={HEAD} scope="col">
             Tenant
@@ -107,38 +107,45 @@ export function QueueTable({ section, runs, now }: QueueTableProps) {
             Repo / PR
           </TableHead>
           <TableHead className={HEAD} scope="col">
-            {reasonHeader}
+            {isRunning ? "Run" : reasonHeader}
           </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {runs.map((run) => {
-          const wait = section === "running" ? null : waitCell(run, now);
-          const running = section === "running" ? runningForCell(run, now) : null;
+          const wait = isRunning ? null : waitCell(run, now);
+          const running = isRunning ? runningForCell(run, now) : null;
+          const runHref = `/runs/${encodeURIComponent(run.id)}`;
           return (
             <TableRow
               key={run.id}
               data-boop-touch
               data-testid={`queue-row-${run.id}`}
             >
-              <TableCell
-                className={`${CELL} tabular-nums`}
-                data-testid={`queue-wait-${run.id}`}
-              >
-                {wait ? (
-                  <span className={wait.long ? AMBER : undefined}>{wait.text}</span>
-                ) : (
-                  <span className={DASH}>&mdash;</span>
-                )}
-              </TableCell>
-              <TableCell
-                className={`${CELL} ${MUTED} tabular-nums`}
-                data-testid={`queue-running-for-${run.id}`}
-              >
-                {running ?? <span className={DASH}>&mdash;</span>}
-              </TableCell>
+              {isRunning ? (
+                <TableCell
+                  className={`${CELL} ${MUTED} tabular-nums`}
+                  data-testid={`queue-running-for-${run.id}`}
+                >
+                  {running ?? <span className={DASH}>&mdash;</span>}
+                </TableCell>
+              ) : (
+                <TableCell
+                  className={`${CELL} tabular-nums`}
+                  data-testid={`queue-wait-${run.id}`}
+                >
+                  {wait ? (
+                    <span className={wait.long ? AMBER : undefined}>{wait.text}</span>
+                  ) : (
+                    <span className={DASH}>&mdash;</span>
+                  )}
+                </TableCell>
+              )}
               <TableCell className={CELL} data-testid={`queue-state-${run.id}`}>
                 <StateCell run={run} />
+              </TableCell>
+              <TableCell className={CELL}>
+                <ProfileBadge profile={run.facet ?? "review"} />
               </TableCell>
               <TableCell className={CELL}>
                 {run.tenant_id ? (
@@ -150,22 +157,33 @@ export function QueueTable({ section, runs, now }: QueueTableProps) {
                 )}
               </TableCell>
               <TableCell className={CELL}>
-                <span data-boop-break className="block">
-                  {run.owner}/{run.repo}
-                </span>
+                <Link href={runHref} className={`${LINK} block`} data-boop-break>
+                  {run.owner}/{run.repo}#{run.pr_number}
+                </Link>
                 <a
                   href={`https://github.com/${run.owner}/${run.repo}/pull/${run.pr_number}`}
                   target="_blank"
                   rel="noreferrer"
-                  className={LINK}
+                  className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                   data-boop-break
                 >
-                  #{run.pr_number}
+                  GitHub ↗
                 </a>
               </TableCell>
-              <TableCell className={`${CELL} ${MUTED}`} data-testid={`queue-reason-${run.id}`}>
-                {reasonFor(section, run)}
-              </TableCell>
+              {isRunning ? (
+                <TableCell className={CELL}>
+                  <Link href={runHref} className={LINK}>
+                    Open run
+                  </Link>
+                </TableCell>
+              ) : (
+                <TableCell className={`${CELL} ${MUTED}`} data-testid={`queue-reason-${run.id}`}>
+                  <span className="block">{reasonFor(section, run)}</span>
+                  <Link href={runHref} className={`${LINK} mt-1 inline-block text-xs`}>
+                    Open run
+                  </Link>
+                </TableCell>
+              )}
             </TableRow>
           );
         })}

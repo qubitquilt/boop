@@ -1,46 +1,64 @@
 "use client";
 
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   ActivityIcon,
   AppShell,
+  BookOpenIcon,
   ChartLineIcon,
   CircleDotIcon,
+  CommandPalette,
   CreditCardIcon,
   GitPullRequestIcon,
+  HelpCircleIcon,
   HomeIcon,
   ScrollTextIcon,
   SettingsIcon,
   SparklesIcon,
+  useCommandPaletteShortcut,
+  type CommandItem,
 } from "@boop/ui";
 import type { MeTenantsResponse } from "@boop/api-client/tenant";
-import type { MouseEvent, ReactNode } from "react";
+import { HelpDrawer } from "./help-drawer";
 import { WorkspaceSwitcher } from "./workspace-switcher";
 
-/**
- * The tenant AppShell. The sidebar carries the primary work destinations
- * and a short workspace section. The active nav key is derived from
- * the current path so the sidebar stays in sync with the URL
- * without per-page wiring.
- *
- * The shell is reusable for both the /t/[slug] home segment
- * and the /t/[slug]/settings/* sub-segment: the
- * workspace name + user come from the parent layout, and
- * the activeKeyFor() helper handles both shapes.
- */
+type ShellControls = {
+  openCommandPalette: () => void;
+  openHelp: () => void;
+};
+
+const TenantShellControlsContext = createContext<ShellControls | null>(null);
+
+export function useTenantShellControls(): ShellControls | null {
+  return useContext(TenantShellControlsContext);
+}
 
 type NavLink = { key: string; label: string; href: string };
 
-// The work queue comes before the history. A tenant opens the console
-// to see what Boop found on a PR; the runs feed is the operator view.
-const PRIMARY: NavLink[] = [
-  { key: "home", label: "Overview", href: "/home" },
-  { key: "goals", label: "Goals", href: "/goals" },
+const PRIMARY: NavLink[] = [{ key: "home", label: "Overview", href: "/home" }];
+
+const BUILD_ITEMS: NavLink[] = [
+  { key: "goals", label: "Goals & Plans", href: "/goals" },
   { key: "tickets", label: "Tickets", href: "/tickets" },
+  { key: "knowledge", label: "Knowledge", href: "/knowledge" },
+];
+
+const REVIEW_ITEMS: NavLink[] = [
   { key: "prs", label: "Pull requests", href: "/prs" },
   { key: "runs", label: "Runs", href: "/runs" },
+];
+
+const INSIGHTS_ITEMS: NavLink[] = [
   { key: "reports", label: "Reports", href: "/reports" },
-  { key: "knowledge", label: "Knowledge", href: "/knowledge" },
   { key: "billing", label: "Billing", href: "/billing" },
 ];
 
@@ -55,11 +73,9 @@ function activeKeyFor(path: string): string {
   if (path.endsWith("/tickets") || path.endsWith("/tickets/")) return "tickets";
   if (path.includes("/runs/")) return "runs";
   if (path.endsWith("/runs") || path.endsWith("/runs/")) return "runs";
-  // The PR detail path carries owner/repo/#N after /prs: the
-  // endsWith("/prs") check missed it and the sidebar highlighted
-  // "Home" while the reader was on a PR.
   if (path.includes("/prs/")) return "prs";
   if (path.endsWith("/prs") || path.endsWith("/prs/")) return "prs";
+  if (path.includes("/knowledge")) return "knowledge";
   if (path.endsWith("/reports") || path.endsWith("/reports/")) return "reports";
   if (path.endsWith("/billing") || path.endsWith("/billing/")) return "billing";
   if (path.includes("/settings")) return "settings";
@@ -67,11 +83,6 @@ function activeKeyFor(path: string): string {
   return "home";
 }
 
-// The icon set is lucide (the shadcn iconLibrary). The previous
-// hand-drawn set had one fallback dot for every Workspace item, so the
-// settings section was a column of identical bullets. Distinct icons
-// and one library is the convention the rest of the registry already
-// follows.
 const NAV_ICONS: Record<string, typeof HomeIcon> = {
   home: HomeIcon,
   goals: SparklesIcon,
@@ -79,6 +90,7 @@ const NAV_ICONS: Record<string, typeof HomeIcon> = {
   prs: GitPullRequestIcon,
   runs: ActivityIcon,
   reports: ChartLineIcon,
+  knowledge: BookOpenIcon,
   billing: CreditCardIcon,
   audit: ScrollTextIcon,
   settings: SettingsIcon,
@@ -89,11 +101,6 @@ function NavIcon({ name }: { name: string }): ReactNode {
   return <Icon size={14} aria-hidden />;
 }
 
-// AppShell renders href as a real anchor; onClick preventDefaults and
-// hands the hop to the Next router so nav stays client-side. Without
-// the href the item is a <button> and every click is a full document
-// load, and cmd-click / middle-click open nothing. The admin shell
-// does this; the tenant shell did not, until now.
 function spaNav(router: ReturnType<typeof useRouter>, href: string) {
   return (e: MouseEvent) => {
     e.preventDefault();
@@ -101,9 +108,12 @@ function spaNav(router: ReturnType<typeof useRouter>, href: string) {
   };
 }
 
-function buildItems(slug: string, router: ReturnType<typeof useRouter>) {
-  const base = `/t/${encodeURIComponent(slug)}`;
-  return PRIMARY.map((p) => ({
+function mapNavLinks(
+  links: NavLink[],
+  base: string,
+  router: ReturnType<typeof useRouter>,
+) {
+  return links.map((p) => ({
     key: p.key,
     label: p.label,
     href: `${base}${p.href}`,
@@ -112,31 +122,24 @@ function buildItems(slug: string, router: ReturnType<typeof useRouter>) {
   }));
 }
 
-function buildSections(
-  slug: string,
-  router: ReturnType<typeof useRouter>,
-  canManageWorkspace: boolean,
-) {
-  const base = `/t/${encodeURIComponent(slug)}`;
-  const items: SectionItem[] = [
-    ...(canManageWorkspace
-      ? [{ key: "settings", label: "Settings", href: "/settings" }]
-      : []),
-    { key: "audit", label: "Audit log", href: "/audit" },
-  ];
-  return [
-    {
-      label: "Workspace",
-      items: items.map((it) => ({
-        key: it.key,
-        label: it.label,
-        href: `${base}${it.href}`,
-        icon: <NavIcon name={it.key} />,
-        onClick: spaNav(router, `${base}${it.href}`),
-      })),
-    },
-  ];
-}
+const SETTINGS_QUICK_JUMPS: {
+  id: string;
+  label: string;
+  href: string;
+  keywords: string[];
+}[] = [
+  { id: "settings-index", label: "Settings overview", href: "/settings", keywords: ["config"] },
+  { id: "settings-providers", label: "Providers & keys", href: "/settings/providers", keywords: ["byok", "openrouter", "opencode", "llm"] },
+  { id: "settings-models", label: "Stage models", href: "/settings/models", keywords: ["stage", "temperature", "tokens"] },
+  { id: "settings-persona", label: "Voice & persona", href: "/settings/persona", keywords: ["voice", "tone"] },
+  { id: "settings-skills", label: "Skills & lenses", href: "/settings/skills", keywords: ["lens", "packet"] },
+  { id: "settings-runner", label: "Runners & routing", href: "/settings/runner", keywords: ["routing", "events", "image", "resources"] },
+  { id: "settings-setup", label: "Setup manifest", href: "/settings/setup", keywords: ["yaml", "setup.yaml"] },
+  { id: "settings-secrets", label: "Legacy OpenRouter secret", href: "/settings/secrets", keywords: ["key", "byok"] },
+  { id: "settings-budget", label: "Budget", href: "/settings/budget", keywords: ["cap", "spend", "cost"] },
+  { id: "settings-repos", label: "Repositories", href: "/settings/repos", keywords: ["github", "sync"] },
+  { id: "settings-members", label: "Members", href: "/settings/members", keywords: ["invite", "rbac", "roles"] },
+];
 
 export function TenantShell({
   slug,
@@ -161,40 +164,134 @@ export function TenantShell({
 }) {
   const pathname = usePathname() ?? "/";
   const router = useRouter();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  const togglePalette = useCallback(() => setPaletteOpen((v) => !v), []);
+  useCommandPaletteShortcut(togglePalette);
+
+  const openCommandPalette = useCallback(() => setPaletteOpen(true), []);
+  const openHelp = useCallback(() => setHelpOpen(true), []);
+  const controls = useMemo(
+    () => ({ openCommandPalette, openHelp }),
+    [openCommandPalette, openHelp],
+  );
+
   const activeKey = activeKeyFor(pathname);
   const canManageWorkspace = currentRole === "admin";
-  const items = buildItems(slug, router);
-  const sections = buildSections(slug, router, canManageWorkspace);
+  const base = `/t/${encodeURIComponent(slug)}`;
+
+  const items = mapNavLinks(PRIMARY, base, router);
+  const workspaceItems: SectionItem[] = [
+    ...(canManageWorkspace
+      ? [{ key: "settings", label: "Settings", href: "/settings" }]
+      : []),
+    { key: "audit", label: "Audit log", href: "/audit" },
+  ];
+  const sections = [
+    { label: "Build", items: mapNavLinks(BUILD_ITEMS, base, router) },
+    { label: "Review", items: mapNavLinks(REVIEW_ITEMS, base, router) },
+    { label: "Insights", items: mapNavLinks(INSIGHTS_ITEMS, base, router) },
+    { label: "Workspace", items: mapNavLinks(workspaceItems, base, router) },
+  ];
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      await fetch("/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+    } catch {
+      // Navigate to /login regardless so the user leaves the console.
+    }
+    window.location.href = "/login";
+  }, []);
+
+  const commandItems = useMemo<CommandItem[]>(() => {
+    const allNav = [
+      ...PRIMARY.map((p) => ({ ...p, group: "Home" })),
+      ...BUILD_ITEMS.map((p) => ({ ...p, group: "Build" })),
+      ...REVIEW_ITEMS.map((p) => ({ ...p, group: "Review" })),
+      ...INSIGHTS_ITEMS.map((p) => ({ ...p, group: "Insights" })),
+      { key: "audit", label: "Audit log", href: "/audit", group: "Workspace" },
+    ];
+    const navCommands: CommandItem[] = allNav.map((p) => ({
+      id: `nav-${p.key}`,
+      label: p.label,
+      group: p.group,
+      icon: <NavIcon name={p.key} />,
+      onSelect: () => router.push(`${base}${p.href}`),
+    }));
+    const helpCommands: CommandItem[] = [
+      {
+        id: "help-guide",
+        label: "How Boop works",
+        group: "Help",
+        keywords: ["guide", "docs", "knowledge", "plan", "tickets", "onboarding"],
+        icon: <HelpCircleIcon size={14} aria-hidden />,
+        onSelect: () => setHelpOpen(true),
+      },
+    ];
+    const settingsCommands: CommandItem[] = canManageWorkspace
+      ? SETTINGS_QUICK_JUMPS.map((s) => ({
+          id: s.id,
+          label: s.label,
+          group: "Settings",
+          keywords: s.keywords,
+          icon: <SettingsIcon size={14} aria-hidden />,
+          onSelect: () => router.push(`${base}${s.href}`),
+        }))
+      : [];
+    return [...navCommands, ...helpCommands, ...settingsCommands];
+  }, [base, canManageWorkspace, router]);
+
   return (
-    <AppShell
-      workspace={{
-        name: workspaceName,
-        subtitle: workspaceSubtitle,
-        switcher: (
-          <WorkspaceSwitcher
-            currentID={slug}
-            currentName={workspaceName}
-            currentRole={currentRole}
-            workspaces={workspaces}
-          />
-        ),
-      }}
-      primary={items}
-      sections={sections}
-      activeKey={activeKey}
-      usage={
-        monthlyUsagePct != null && monthlyUsageDetail
-          ? {
-              label: "Monthly reviews",
-              value: `${Math.round(monthlyUsagePct * 100)}%`,
-              used: monthlyUsagePct,
-              detail: monthlyUsageDetail,
-            }
-          : undefined
-      }
-      user={user}
-    >
-      {children}
-    </AppShell>
+    <TenantShellControlsContext.Provider value={controls}>
+      <AppShell
+        workspace={{
+          name: workspaceName,
+          subtitle: workspaceSubtitle,
+          switcher: (
+            <WorkspaceSwitcher
+              currentID={slug}
+              currentName={workspaceName}
+              currentRole={currentRole}
+              workspaces={workspaces}
+            />
+          ),
+        }}
+        primary={items}
+        sections={sections}
+        activeKey={activeKey}
+        usage={
+          monthlyUsagePct != null && monthlyUsageDetail
+            ? {
+                label: "Monthly budget",
+                value: `${Math.round(monthlyUsagePct * 100)}%`,
+                used: monthlyUsagePct,
+                detail: monthlyUsageDetail,
+                onClick: () => router.push(`${base}/billing`),
+              }
+            : undefined
+        }
+        user={
+          user
+            ? {
+                ...user,
+                onSignOut: () => void handleSignOut(),
+              }
+            : undefined
+        }
+      >
+        {children}
+      </AppShell>
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        items={commandItems}
+        placeholder="Jump to a page, guide, or setting…"
+      />
+      <HelpDrawer slug={slug} open={helpOpen} onOpenChange={setHelpOpen} />
+    </TenantShellControlsContext.Provider>
   );
 }

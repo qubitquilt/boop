@@ -16,6 +16,7 @@ import {
   useRunLifecycle,
 } from "@boop/ui";
 import type { AdminRunWithDiagnostics, components } from "@boop/api-client/admin";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { CostRow } from "@boop/ui";
 import { fmtDuration } from "@boop/ui/lib/duration";
@@ -115,15 +116,21 @@ export function RunHeader({
   const start = runExecutionStart(run);
 
   return (
-    <Surface
-      header={
-        <SurfaceHeaderTitle
-          title={run.id}
-          subtitle={`${run.owner}/${run.repo}#${run.pr_number} · ${run.commit_sha.slice(0, 7)}`}
-        />
-      }
-      actions={actions}
-    >
+    <div className="flex flex-col gap-3">
+      <div>
+        <Link href="/runs" className="text-sm text-primary underline-offset-4 hover:underline">
+          ← Runs
+        </Link>
+      </div>
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title={run.id}
+            subtitle={`${run.owner}/${run.repo}#${run.pr_number} · ${run.commit_sha.slice(0, 7)}`}
+          />
+        }
+        actions={actions}
+      >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-6 text-sm">
           <RunStatusBadge status={run.status} />
@@ -205,7 +212,8 @@ export function RunHeader({
           </div>
         )}
       </div>
-    </Surface>
+      </Surface>
+    </div>
   );
 }
 

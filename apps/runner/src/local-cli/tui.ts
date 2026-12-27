@@ -34,15 +34,15 @@ import {
 } from "./stream-activity.ts";
 
 const COLORS = {
-  foreground: "#E2E8F0",
-  muted: "#94A3B8",
-  accent: "#60A5FA",
-  success: "#4ADE80",
-  warning: "#FBBF24",
+  foreground: "#F3F0FF",
+  muted: "#9CA3AF",
+  accent: "#A78BFA",
+  success: "#10B981",
+  warning: "#D6B45F",
   failed: "#F87171",
-  background: "#0B1220",
-  panel: "#111C2E",
-  border: "#334155",
+  background: "#0B0914",
+  panel: "#130F24",
+  border: "#261E42",
 };
 
 const MACRO_STAGE_IDS = [

@@ -54,17 +54,18 @@ Centered on the same 1120px column as the page: `.wrap` is
 other band.
 
 - Left: the vector pug (32px) + **BoopPr** wordmark, links to `/`.
-- Center-right links: **How it works** (`#how`), **Pricing**
-  (`#pricing`), **Docs** (→ the repo on GitHub), **Sign in** (→
-  `app.booppr.com/login`).
+- Center-right links: **How it works** (`#how`), **See a review**
+  (`#artifact`), **Sign in** (→ `app.booppr.com/login`), `<ThemeToggle />`.
 - Right: **Get Boop** — the violet gradient pill (`.btn-dark` →
   `--boop-gradient-button`), linking to the signup funnel on
   `app.booppr.com`. One primary action in the nav.
-- `Sign in` and **Docs** are both on-site links in the nav row; the
-  shipped nav renders all five in one right-aligned group.
-- Below 768px the in-page links (**How it works**, **Pricing**,
-  **Docs**) are dropped — they wrap mid-word at that width and every
-  one is reachable from the page body or the footer. **Sign in** and
+- The `#artifact` section (`ProductShowcase`) pairs a realistic PR review
+  summary and inline diff snippet (semantic `--tier-*` tokens) with a
+  Workspace & Factory card (Knowledge, Tickets & Goals, Plan & Review).
+- The CTA band uses the vector `<BoopMascot variant="head" size={20} />`
+  badge — no paw emoji anywhere on the site.
+- Below 768px the in-page links (**How it works**, **See a review**) are
+  dropped — every one is reachable from the page body. **Sign in** and
   **Get Boop** stay.
 
 ## Section 2 — Hero

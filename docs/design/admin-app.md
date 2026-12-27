@@ -58,17 +58,30 @@ its own page, not a sidebar widget.
 └──────────┴───────────────────────────────────────────────┘
 ```
 
-- **Sidebar (234px, `AppShell`):** primary nav — Tenants, Metrics,
-  Audit, Billing — then a `PLATFORM` section — Settings, Feature
-  flags, Secret rotation, Persona preview. The active key comes from
-  the path. Nav items render as real anchors with `onClick` +
-  `preventDefault` handing the hop to the Next router, so middle-click
-  and cmd-click still open a new tab. Below 900px it collapses to a
-  60px icon rail — see [styleguide §5.1](./styleguide.md#51-breakpoints).
-- **Topbar (59px):** eyebrow + chevron + page title on the left,
-  actions on the right.
-- **`/`** redirects to `/tenants`; `activeKeyFor` treats the bare
-  path as `tenants` so the nav highlights correctly on first paint.
+- **Sidebar (234px, `AppShell`):** grouped navigation preserving every
+  `data-testid="boop-nav-*"` anchor:
+  - **Primary (`Operations`):** Overview (`/`), Tenants, Queue, Runs, System
+  - **`Analytics & Governance`:** Metrics, Retrospectives, Billing, Audit
+  - **`Platform`:** Runner profiles, Feature flags, Settings
+    Below 900px it collapses to a 60px icon rail with a mobile `Sheet`
+    drawer trigger.
+- **Topbar (59px):** clickable breadcrumbs on the left; actions, `⌘K`
+  Command Palette trigger (including Secret rotation, Persona preview,
+  Brand kit, and Platform admins), `?` Operator guide drawer
+  (`AdminHelpDrawer`), and `<ThemeToggle />` on the right.
+- **Branded boundaries:** `error.tsx`, `global-error.tsx`, `not-found.tsx`,
+  and `loading.tsx` match the tenant console.
+- **Persistent Settings sub-nav:** `/settings/layout.tsx` renders a compact
+  horizontal pill strip linking Overview, Runner profiles, Feature flags,
+  Admins, Secret rotation, Persona preview, and Brand kit.
+- **Tenant 360° (`/tenants/<id>`):** URL-synced `?tab=` tabs (`overview`,
+  `config`, `flags`, `secrets`, `repos`, `members`, `billing`, `runs`,
+  `reports`, `audit`, `danger`), `PageHeader` with live paused/active
+  badge refresh on Danger zone actions, inline Feature flags tab,
+  clickable Run/PR links, `<Skeleton>` loading states, and clickable
+  Stripe Dashboard links.
+- **`/`** renders the Platform overview (`PageHeader`, 4 KPI cards, and
+  quick links including Queue and Retrospectives).
 
 ## `/login`
 

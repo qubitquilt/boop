@@ -1,12 +1,19 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import Link from "next/link";
-import { Tabs, TenantStatusBadge } from "@boop/ui";
+import { useRouter } from "next/navigation";
+import {
+  Alert,
+  AlertDescription,
+  PageHeader,
+  Tabs,
+  TenantStatusBadge,
+} from "@boop/ui";
 import type { TenantSummary } from "@boop/api-client/admin-tenant";
 import { AdminApiProvider } from "../../../lib/admin-api-client";
 import { OverviewTab } from "./overview-tab";
 import { ConfigTab } from "./config-tab";
+import { FlagsTab } from "./flags-tab";
 import { SecretsTab } from "./secrets-tab";
 import { ReposTab } from "./repos-tab";
 import { MembersTab } from "./members-tab";
@@ -16,13 +23,10 @@ import { ReportsTab } from "./reports-tab";
 import { AuditTab } from "./audit-tab";
 import { DangerZone } from "./danger-zone";
 
-// BOOP-43: the tab shell. Local state drives the active
-// tab (no URL round trip per click); each tab fetches its
-// own data through the provider on first render.
-
 const TABS = [
   { key: "overview", label: "Overview" },
   { key: "config", label: "Config" },
+  { key: "flags", label: "Feature flags" },
   { key: "secrets", label: "Secrets" },
   { key: "repos", label: "Repos" },
   { key: "members", label: "Members" },
@@ -35,77 +39,99 @@ const TABS = [
 
 type TabKey = (typeof TABS)[number]["key"];
 
+function resolveTab(raw?: string): TabKey {
+  if (raw && TABS.some((t) => t.key === raw)) {
+    return raw as TabKey;
+  }
+  return "overview";
+}
+
 export function TenantDetail({
   tenantId,
   summary,
   error,
+  initialTab,
 }: {
   tenantId: string;
   summary: TenantSummary | null;
   error: string | null;
+  initialTab?: string;
 }) {
-  const [tab, setTab] = useState<TabKey>("overview");
+  const router = useRouter();
+  const [tab, setTab] = useState<TabKey>(() => resolveTab(initialTab));
+  const [pausedState, setPausedState] = useState<boolean>(summary?.paused ?? false);
+
+  const selectTab = (nextKey: string) => {
+    const resolved = resolveTab(nextKey);
+    setTab(resolved);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (resolved === "overview") {
+        url.searchParams.delete("tab");
+      } else {
+        url.searchParams.set("tab", resolved);
+      }
+      window.history.replaceState(null, "", url.toString());
+    }
+  };
+
+  const subtitle = summary
+    ? `Plan: ${summary.plan} · ${summary.repo_count} repos · priority ${summary.plan_limits?.priority_class ?? "—"} · ${summary.plan_limits?.storage_quota_gb ?? "—"} GB`
+    : undefined;
+
   return (
     <AdminApiProvider>
-      <div className="mx-auto w-full max-w-[1200px] p-[var(--boop-gutter)]">
-        <div className="mb-6 flex flex-wrap items-center gap-4">
-          {/* This link is the page's only in-page way back to the list:
-            the topbar's "Tenants" breadcrumb is a label, not a link. */}
-          <Link
-            href="/tenants"
-            className="text-xs text-muted-foreground no-underline hover:text-foreground"
-          >
-            ← Tenants
-          </Link>
-          <span className="text-muted-foreground">·</span>
-          <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
-            {summary?.display_name || tenantId}
-          </h2>
-          {/* A tenant is active or paused — not a run status. Until
-              the summary arrives the badge says so instead of
-              guessing "Active". */}
-          <TenantStatusBadge
-            status={summary ? (summary.paused ? "paused" : "active") : "unknown"}
-          />
-        </div>
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 p-[var(--boop-gutter)]">
+        <PageHeader
+          backHref="/tenants"
+          backLabel="Tenants"
+          title={summary?.display_name || tenantId}
+          subtitle={subtitle}
+          badge={
+            <TenantStatusBadge
+              status={summary ? (pausedState ? "paused" : "active") : "unknown"}
+            />
+          }
+        />
         {error ? (
-          <p className="text-sm text-destructive">Failed to load: {error}</p>
-        ) : null}
-        {summary ? (
-          <p className="mt-0 mb-6 text-xs text-muted-foreground">
-            plan <strong className="font-medium text-foreground">{summary.plan}</strong> ·{" "}
-            {summary.repo_count} repos · priority{" "}
-            <strong className="font-medium text-foreground">
-              {summary.plan_limits?.priority_class}
-            </strong>{" "}
-            · {summary.plan_limits?.storage_quota_gb} GB
-          </p>
+          <Alert variant="destructive" role="alert">
+            <AlertDescription>Failed to load tenant summary: {error}</AlertDescription>
+          </Alert>
         ) : null}
         <Tabs
           tabs={TABS.map((t) => ({ key: t.key, label: t.label }))}
           activeKey={tab}
-          onChange={(k) => setTab(k as TabKey)}
+          onChange={selectTab}
         />
-        {/* BOOP-478: the panel id the Tabs bar's aria-controls points at. */}
         <div
           id={`boop-tabpanel-${tab}`}
           role="tabpanel"
           aria-labelledby={`boop-tab-${tab}`}
-          className="pt-6"
         >
-          {renderTab(tab, tenantId, summary)}
+          {renderTab(tab, tenantId, summary, pausedState, (next) => {
+            setPausedState(next);
+            router.refresh();
+          })}
         </div>
       </div>
     </AdminApiProvider>
   );
 }
 
-function renderTab(tab: TabKey, tenantId: string, summary: TenantSummary | null): ReactNode {
+function renderTab(
+  tab: TabKey,
+  tenantId: string,
+  summary: TenantSummary | null,
+  pausedState: boolean,
+  onPausedChange: (paused: boolean) => void,
+): ReactNode {
   switch (tab) {
     case "overview":
       return <OverviewTab tenantId={tenantId} />;
     case "config":
       return <ConfigTab tenantId={tenantId} />;
+    case "flags":
+      return <FlagsTab tenantId={tenantId} />;
     case "secrets":
       return <SecretsTab />;
     case "repos":
@@ -125,7 +151,8 @@ function renderTab(tab: TabKey, tenantId: string, summary: TenantSummary | null)
         <DangerZone
           tenantId={tenantId}
           displayName={summary?.display_name || tenantId}
-          paused={summary?.paused ?? false}
+          paused={pausedState}
+          onPausedChange={onPausedChange}
         />
       );
   }

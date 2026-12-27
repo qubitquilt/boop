@@ -76,27 +76,47 @@ export default async function RunDetailPage(props: {
   }
   const runDuration = runDurationMs(run);
 
+  const isPRRun = run.pr_number > 0;
+  const runTitle = isPRRun
+    ? `${run.owner}/${run.repo}#${run.pr_number}`
+    : `${run.owner}/${run.repo}`;
+  const runSubtitle = isPRRun
+    ? `Review #${run.review_number}`
+    : `${run.facet ?? "workflow"} run`;
+
   return (
     <PageContainer gap="gap-4">
+      <div>
+        <Link
+          href={`/t/${encodeURIComponent(slug)}/runs`}
+          className="text-sm font-medium text-link underline-offset-4 hover:underline"
+        >
+          ← Back to runs
+        </Link>
+      </div>
       <Surface
         className="[&>[data-slot=card-header]]:flex-wrap [&>[data-slot=card-header]>div:first-child]:w-full sm:[&>[data-slot=card-header]>div:first-child]:w-auto [&>[data-slot=card-header]>div:last-child]:max-w-full [&>[data-slot=card-header]>div:last-child]:flex-wrap"
         header={
           <SurfaceHeaderTitle
-            title={`${run.owner}/${run.repo}#${run.pr_number}`}
-            subtitle={`Review #${run.review_number}`}
+            title={runTitle}
+            subtitle={runSubtitle}
           />
         }
         actions={
           <>
             <RunStatusBadge status={run.status} audience="tenant" />
             <ProfileBadge profile={run.facet ?? "review"} />
-            <PromptAgentDialog slug={slug} source={{ kind: "run", runID }} />
-            <Link
-              href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(run.owner)}/${encodeURIComponent(run.repo)}/${run.pr_number}`}
-              className="inline-flex min-h-8 items-center rounded-sm border border-input px-2.5 text-sm font-medium text-foreground hover:bg-accent hover:text-accent-foreground"
-            >
-              View pull request
-            </Link>
+            {isPRRun ? (
+              <PromptAgentDialog slug={slug} source={{ kind: "run", runID }} />
+            ) : null}
+            {isPRRun ? (
+              <Link
+                href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(run.owner)}/${encodeURIComponent(run.repo)}/${run.pr_number}`}
+                className="inline-flex min-h-8 items-center rounded-sm border border-input px-2.5 text-sm font-medium text-foreground hover:bg-accent hover:text-accent-foreground"
+              >
+                View pull request
+              </Link>
+            ) : null}
           </>
         }
       >

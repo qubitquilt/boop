@@ -2,30 +2,35 @@
 
 import { useState } from "react";
 import {
+  Alert,
+  AlertDescription,
   CostTable,
-  fromReportByModel,
-  fromReportBySkill,
-  fromReportByRepo,
+  Skeleton,
   Surface,
   SurfaceHeaderTitle,
+  fromReportByModel,
+  fromReportByRepo,
+  fromReportBySkill,
 } from "@boop/ui";
 import type { components } from "@boop/api-client";
 import { useApiData } from "../../../lib/use-api-data";
-
-// BOOP-43: the reports tab — the tenant's dimension
-// reports rendered through CostTable + the BOOP-35
-// mappers. by-user buckets carry no cost, so the mapper's
-// zero stays honest.
 
 type ReportByModel = components["schemas"]["ReportByModel"];
 type ReportBySkill = components["schemas"]["ReportBySkill"];
 type ReportByUser = components["schemas"]["ReportByUser"];
 type ReportByRepo = components["schemas"]["ReportByRepo"];
 
-const DIMENSIONS = ["by-model", "by-skill", "by-user", "by-repo"] as const;
-type Dimension = (typeof DIMENSIONS)[number];
+const DIMENSIONS = [
+  { key: "by-model", label: "By model" },
+  { key: "by-skill", label: "By skill" },
+  { key: "by-user", label: "By user" },
+  { key: "by-repo", label: "By repo" },
+] as const;
 
-const PILL = "cursor-pointer rounded-sm border bg-transparent px-2.5 py-1 text-xs text-muted-foreground";
+type Dimension = (typeof DIMENSIONS)[number]["key"];
+
+const PILL =
+  "cursor-pointer rounded-sm border bg-transparent px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground";
 const PILL_ACTIVE = "border-primary bg-accent text-accent-foreground";
 
 export function ReportsTab({ tenantId }: { tenantId: string }) {
@@ -37,13 +42,9 @@ export function ReportsTab({ tenantId }: { tenantId: string }) {
   const table = () => {
     switch (dimension) {
       case "by-model":
-        return (
-          <CostTable rows={fromReportByModel(report.data as ReportByModel)} />
-        );
+        return <CostTable rows={fromReportByModel(report.data as ReportByModel)} />;
       case "by-skill":
-        return (
-          <CostTable rows={fromReportBySkill(report.data as ReportBySkill)} />
-        );
+        return <CostTable rows={fromReportBySkill(report.data as ReportBySkill)} />;
       case "by-user":
         return (
           <CostTable
@@ -70,30 +71,28 @@ export function ReportsTab({ tenantId }: { tenantId: string }) {
         />
       }
       actions={
-        <div className="flex gap-1">
+        <div className="flex flex-wrap gap-1">
           {DIMENSIONS.map((d) => (
             <button
-              key={d}
+              key={d.key}
               type="button"
-              onClick={() => setDimension(d)}
-              className={dimension === d ? `${PILL} ${PILL_ACTIVE}` : PILL}
+              onClick={() => setDimension(d.key)}
+              className={dimension === d.key ? `${PILL} ${PILL_ACTIVE}` : PILL}
             >
-              {d}
+              {d.label}
             </button>
           ))}
         </div>
       }
     >
       {report.error ? (
-        <p className="m-0 text-sm text-destructive">
-          {report.error}
-        </p>
-      ) : report.data ? (
-        table()
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>{report.error}</AlertDescription>
+        </Alert>
+      ) : report.loading || !report.data ? (
+        <Skeleton className="h-40 w-full" />
       ) : (
-        <p className="text-sm text-muted-foreground">
-          Loading report…
-        </p>
+        table()
       )}
     </Surface>
   );

@@ -3,22 +3,18 @@ import { adminApi } from "../../../lib/admin-api";
 import { TenantDetail } from "./tenant-detail";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
-
-// The tab title names the tenant the reader is on.
 export async function generateMetadata(props: { params: Promise<{ id: string }> }) {
   const { id } = await props.params;
   return { title: decodeUrlSegment(id) };
 }
 
-// BOOP-43: the tenant-detail route. The server component
-// fetches the summary once (the header's plan/paused
-// state); the tabs are client components fetching through
-// the same-origin /api/* proxy on demand.
-
 export const dynamic = "force-dynamic";
 
-export default async function TenantDetailPage(props: { params: Promise<{ id: string }> }) {
-  const params = await props.params;
+export default async function TenantDetailPage(props: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ tab?: string }>;
+}) {
+  const [params, sp] = await Promise.all([props.params, props.searchParams]);
   let summary: TenantSummary | null = null;
   let error: string | null = null;
   try {
@@ -26,5 +22,12 @@ export default async function TenantDetailPage(props: { params: Promise<{ id: st
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
   }
-  return <TenantDetail tenantId={params.id} summary={summary} error={error} />;
+  return (
+    <TenantDetail
+      tenantId={params.id}
+      summary={summary}
+      error={error}
+      initialTab={sp.tab}
+    />
+  );
 }

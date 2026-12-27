@@ -28,6 +28,11 @@ export * from "./tabs";
 export * from "./empty-state";
 export * from "./spending-bar";
 export * from "./topbar";
+export * from "./page-header";
+export * from "./guide-callout";
+export * from "./command-palette";
+export * from "./progress";
+export * from "./sheet";
 export * from "./input";
 export * from "./form-field";
 export * from "./app-shell";
@@ -126,6 +131,27 @@ export {
   DialogTitle,
   DialogTrigger,
 } from "./components/ui/dialog";
+export {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+} from "./components/ui/collapsible";
+export {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuGroup,
+} from "./components/ui/dropdown-menu";
+export {
+  Tooltip,
+  TooltipTrigger,
+  TooltipContent,
+  TooltipProvider,
+} from "./components/ui/tooltip";
+export { Toggle, toggleVariants } from "./components/ui/toggle";
 export { Label } from "./components/ui/label";
 export {
   Select,
@@ -158,26 +184,50 @@ export {
 // drawing another one-off SVG.
 export {
   ActivityIcon,
+  AlertTriangleIcon,
+  ArrowRightIcon,
+  BookOpenIcon,
+  Building2Icon,
   ChartLineIcon,
+  CheckCircle2Icon,
   CheckIcon,
+  ChevronRightIcon,
   CircleDotIcon,
   CircleIcon,
+  ClockIcon,
+  CompassIcon,
   ContainerIcon,
   CpuIcon,
   CreditCardIcon,
   ExternalLinkIcon,
   FileCode2Icon,
+  FlagIcon,
   FolderGit2Icon,
+  GaugeIcon,
   GitPullRequestIcon,
+  HeartPulseIcon,
+  HelpCircleIcon,
+  HistoryIcon,
   HomeIcon,
   KeyRoundIcon,
+  LayersIcon,
+  LogOutIcon,
+  MenuIcon,
   MinusIcon,
+  PaletteIcon,
+  PlayIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
   ScrollTextIcon,
+  SearchIcon,
   SettingsIcon,
+  ShieldIcon,
+  SlidersHorizontalIcon,
   SparklesIcon,
   UserRoundIcon,
   UsersIcon,
   WalletIcon,
+  WrenchIcon,
   XIcon,
 } from "lucide-react";
 

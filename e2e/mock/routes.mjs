@@ -89,6 +89,16 @@ export const ROUTES = new Map([
   // warning; `skills` is empty so the catalog panel renders nothing and
   // the spec's lens row is unambiguous.
   ["/api/tenants/acme/skills", TENANT_SKILLS],
+  ["/api/tenants/acme/knowledge/learnings", { learnings: [] }],
+  ["/api/tenants/acme/knowledge/rules", { approved: [], candidates: [] }],
+  ["/api/tenants/acme/knowledge/risk-areas", { risk_areas: [] }],
+  ["/api/tenants/acme/routing", {
+    rules: [
+      { event_type: "pull_request", profile_name: "review", enabled: true, platform_enabled: true, can_override: true, overridden: false, updated_at: "2026-09-01T12:00:00Z" },
+      { event_type: "issue_comment", profile_name: "review", enabled: true, platform_enabled: true, can_override: true, overridden: false, updated_at: "2026-09-01T12:00:00Z" },
+      { event_type: "issues", profile_name: "triage", enabled: false, platform_enabled: false, can_override: false, overridden: false, updated_at: "2026-09-01T12:00:00Z" },
+    ],
+  }],
   ["/api/tenants/acme", TENANT_SUMMARY],
   ["/api/tenants/acme/config", TENANT_CONFIG],
   ["/api/tenants/acme/kpis", TENANT_KPIS],

@@ -14,10 +14,12 @@ export function DangerZone({
   tenantId,
   displayName,
   paused,
+  onPausedChange,
 }: {
   tenantId: string;
   displayName: string;
   paused: boolean;
+  onPausedChange?: (paused: boolean) => void;
 }) {
   return (
     <div className="flex flex-col gap-6">
@@ -29,7 +31,11 @@ export function DangerZone({
           />
         }
       >
-        <PauseControls tenantId={tenantId} paused={paused} />
+        <PauseControls
+          tenantId={tenantId}
+          paused={paused}
+          onPausedChange={onPausedChange}
+        />
       </Surface>
       <Surface
         header={
@@ -49,9 +55,11 @@ export function DangerZone({
 function PauseControls({
   tenantId,
   paused,
+  onPausedChange,
 }: {
   tenantId: string;
   paused: boolean;
+  onPausedChange?: (paused: boolean) => void;
 }) {
   const api = useAdminApi();
   const [confirming, setConfirming] = useState(false);
@@ -64,7 +72,9 @@ function PauseControls({
     setErr(null);
     try {
       await api.post(`/api/admin/tenants/${encodeURIComponent(tenantId)}/${action}`);
-      setState(action === "pause");
+      const next = action === "pause";
+      setState(next);
+      onPausedChange?.(next);
       setConfirming(false);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));

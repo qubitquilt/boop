@@ -81,7 +81,7 @@ export function OverviewTab({ tenantId }: { tenantId: string }) {
                 </code>
                 <span>
                   <Link
-                    href={`/tenants/${encodeURIComponent(tenantId)}/runs`}
+                    href={`/runs/${encodeURIComponent(r.id)}`}
                     className="min-w-0 text-foreground hover:underline"
                   >
                     {r.owner}/{r.repo}#{r.pr_number}

@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
+import Link from "next/link";
 import {
   Alert,
   AlertDescription,
+  Badge,
   Button,
   DataTable,
   Dialog,
@@ -14,7 +16,6 @@ import {
   DialogTitle,
   Input,
   PageContainer,
-  RunStatusBadge,
   Skeleton,
   Surface,
   SurfaceHeaderTitle,
@@ -30,13 +31,11 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * and per-row resync/remove with confirm.
  */
 
-function stateToStatus(
-  state: string,
-): "pending" | "running" | "succeeded" | "failed" | "canceled" {
-  if (state === "ready") return "succeeded";
-  if (state === "provisioning") return "running";
-  if (state === "failed") return "failed";
-  return "pending";
+function repoSyncBadge(state: string): { label: string; variant: "default" | "secondary" | "destructive" | "outline" } {
+  if (state === "ready") return { label: "Ready", variant: "default" };
+  if (state === "provisioning") return { label: "Syncing", variant: "secondary" };
+  if (state === "failed") return { label: "Failed", variant: "destructive" };
+  return { label: "Pending", variant: "outline" };
 }
 
 export default function ReposSettingsPage(props: {
@@ -170,9 +169,9 @@ export default function ReposSettingsPage(props: {
       <Surface
         header={
           <SurfaceHeaderTitle
-            title="Repos"
+            title="Repositories"
             subtitle={
-              loadState === "loading" ? "Loading…" : `${repos.length} onboarded`
+              loadState === "loading" ? "Loading…" : `${repos.length} connected`
             }
           />
         }
@@ -191,21 +190,28 @@ export default function ReposSettingsPage(props: {
             columns={[
               {
                 key: "name",
-                header: "Repo",
+                header: "Repository",
                 render: (r) => (
-                  <code
-                    className="font-mono text-xs text-muted-foreground"
-                  >
-                    {r.owner}/{r.name}
-                  </code>
+                  <div className="flex flex-col gap-0.5">
+                    <code className="font-mono text-xs text-foreground">
+                      {r.owner}/{r.name}
+                    </code>
+                    <Link
+                      href={`/t/${encodeURIComponent(slug)}/prs`}
+                      className="text-xs text-link hover:underline"
+                    >
+                      View pull requests
+                    </Link>
+                  </div>
                 ),
               },
               {
                 key: "state",
-                header: "State",
-                render: (r) => (
-                  <RunStatusBadge status={stateToStatus(r.onboarding_state)} audience="tenant" />
-                ),
+                header: "Sync status",
+                render: (r) => {
+                  const badge = repoSyncBadge(r.onboarding_state);
+                  return <Badge variant={badge.variant}>{badge.label}</Badge>;
+                },
               },
               {
                 key: "last_synced_at",
@@ -316,9 +322,8 @@ export default function ReposSettingsPage(props: {
           </p>
         ) : null}
         <p className="mt-3 text-sm text-muted-foreground">
-          Removal takes the repo out of the allowlist immediately; the PVC/Lease
-          cleanup is scheduled separately (no destructive deletes from this
-          screen).
+          Removal stops new reviews for this repository immediately. Cached
+          workspace storage is cleaned up separately in the background.
         </p>
       </Surface>
       <Dialog

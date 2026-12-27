@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import { budgetAlertThreshold } from "@/lib/budget";
@@ -128,6 +129,22 @@ export default async function TenantBillingPage(props: {
             title="Usage this month"
             subtitle={`${kpis.active_members} active members`}
           />
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <Link
+              href={`/t/${encodeURIComponent(slug)}/settings/budget`}
+              className="font-medium text-link underline-offset-4 hover:underline"
+            >
+              Manage budget cap
+            </Link>
+            <Link
+              href={`/t/${encodeURIComponent(slug)}/reports`}
+              className="font-medium text-link underline-offset-4 hover:underline"
+            >
+              View spend reports
+            </Link>
+          </div>
         }
       >
         <div className="flex max-w-3xl flex-col gap-4">

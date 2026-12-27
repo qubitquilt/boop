@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, use } from "react";
+import Link from "next/link";
 import {
   modelsDocFromRows,
   modelsSchema,
@@ -38,6 +39,17 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  */
 
 type RowState = ModelRowState;
+
+const STAGE_DESCRIPTIONS: Record<string, string> = {
+  walkthrough: "Generates the human-readable PR summary and file walkthrough.",
+  classify: "Tags the PR type and picks the review experts for the diff.",
+  "experts:code-quality": "Checks maintainability, clarity, and conventions.",
+  "experts:correctness": "Focuses on bugs, edge cases, and logic errors.",
+  "experts:architecture": "Evaluates module boundaries, design, and coupling.",
+  "experts:deep": "Performs deep multi-file tracing on high-risk changes.",
+  narrate: "Synthesizes surviving findings into the final review comment.",
+  "ste-polisher": "Tightens prose to match the plain-language voice contract.",
+};
 
 export default function ModelsSettingsPage(props: {
   params: Promise<{ slug: string }>;
@@ -200,6 +212,18 @@ export default function ModelsSettingsPage(props: {
 
   return (
     <PageContainer gap="gap-4" maxWidth={1060}>
+      <Alert>
+        <AlertDescription>
+          Per-stage overrides apply on top of your default review model in{" "}
+          <Link
+            href={`/t/${encodeURIComponent(slug)}/settings/providers`}
+            className="font-medium text-link underline underline-offset-4"
+          >
+            Providers &amp; keys
+          </Link>
+          . Leave a field blank to inherit the default.
+        </AlertDescription>
+      </Alert>
       {loadError ? (
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center gap-2">
@@ -246,6 +270,11 @@ export default function ModelsSettingsPage(props: {
                     <legend className="px-1 font-mono text-sm font-medium text-foreground">
                       {stage}
                     </legend>
+                    {STAGE_DESCRIPTIONS[stage] ? (
+                      <p className="m-0 text-xs text-muted-foreground">
+                        {STAGE_DESCRIPTIONS[stage]}
+                      </p>
+                    ) : null}
                     <div className="flex flex-col gap-1.5">
                       <label className="flex flex-col gap-1.5 text-sm text-foreground">
                         Model ID
