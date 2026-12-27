@@ -46,12 +46,12 @@ else
 fi
 [ -n "${VERSION}" ] || die "empty version resolved; pass a version explicitly, e.g. install.sh 0.2.0"
 
-ASSET="boop-${VERSION}-${OS}-${ARCH}"
-LEGACY_ASSET="boop-${OS}-${ARCH}"
+preferred_asset="boop-${VERSION}-${OS}-${ARCH}"
+legacy_asset="boop-${OS}-${ARCH}"
 TAG="v${VERSION}"
 
-tmp="$(mktemp -d)"
-trap 'rm -rf "${tmp}"' EXIT
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "${tmp_dir}"' EXIT
 
 download() {
   # download <url> <dest>; returns non-zero on any failure (incl. HTTP 404)
@@ -59,37 +59,48 @@ download() {
 }
 
 # --- download binary (versioned name, legacy fallback) ----------------------
-asset_name=""
-if download "${BASE}/download/${TAG}/${ASSET}" "${tmp}/${ASSET}"; then
-  asset_name="${ASSET}"
-elif download "${BASE}/download/${TAG}/${LEGACY_ASSET}" "${tmp}/${LEGACY_ASSET}"; then
+resolved_asset=""
+if download "${BASE}/download/${TAG}/${preferred_asset}" "${tmp_dir}/${preferred_asset}"; then
+  resolved_asset="${preferred_asset}"
+elif download "${BASE}/download/${TAG}/${legacy_asset}" "${tmp_dir}/${legacy_asset}"; then
   # Pre-versioned-naming releases (e.g. v0.2.0) used bare names.
-  asset_name="${LEGACY_ASSET}"
-  echo "install.sh: ${ASSET} not found; using legacy asset name ${LEGACY_ASSET}"
+  resolved_asset="${legacy_asset}"
+  echo "install.sh: ${preferred_asset} not found; using legacy asset name ${legacy_asset}"
 else
-  die "download failed for both ${ASSET} and ${LEGACY_ASSET} from release ${TAG} (network failure, or no ${OS}-${ARCH} build for v${VERSION})"
+  die "download failed for both ${preferred_asset} and ${legacy_asset} from release ${TAG} (network failure, or no ${OS}-${ARCH} build for v${VERSION})"
 fi
 
 # --- verify checksum when a sums file exists --------------------------------
-if download "${BASE}/download/${TAG}/boop_sha256sums.txt" "${tmp}/boop_sha256sums.txt"; then
-  grep " ${asset_name}$" "${tmp}/boop_sha256sums.txt" > "${tmp}/expected.txt" || die "boop_sha256sums.txt has no entry for ${asset_name}; refusing to install"
-  if command -v sha256sum >/dev/null 2>&1; then
-    sum_cmd="sha256sum"
-  elif command -v shasum >/dev/null 2>&1; then
-    sum_cmd="shasum -a 256"
-  else
-    die "found boop_sha256sums.txt but neither sha256sum nor shasum is available to verify it; refusing to install"
-  fi
-  (cd "${tmp}" && ${sum_cmd} -c "${tmp}/expected.txt" >/dev/null) || die "SHA-256 mismatch for ${asset_name}; refusing to install"
-  echo "install.sh: checksum verified for ${asset_name}"
-else
-  echo "install.sh: warning: no boop_sha256sums.txt on release ${TAG}; installing without checksum verification (older release)" >&2
-fi
+# A 404 means a genuinely old release with no sums file (warn and
+# continue). Any other failure — network error, 5xx, redirect loop —
+# aborts: never degrade to an unverified install on a transient error.
+sums_http_code="$(curl -sS -o "${tmp_dir}/boop_sha256sums.txt" -w '%{http_code}' "${BASE}/download/${TAG}/boop_sha256sums.txt")" \
+  || die "failed to fetch boop_sha256sums.txt from release ${TAG} (network failure); refusing to install"
+case "${sums_http_code}" in
+  200)
+    grep " ${resolved_asset}$" "${tmp_dir}/boop_sha256sums.txt" > "${tmp_dir}/expected.txt" || die "boop_sha256sums.txt has no entry for ${resolved_asset}; refusing to install"
+    if command -v sha256sum >/dev/null 2>&1; then
+      sum_cmd="sha256sum"
+    elif command -v shasum >/dev/null 2>&1; then
+      sum_cmd="shasum -a 256"
+    else
+      die "found boop_sha256sums.txt but neither sha256sum nor shasum is available to verify it; refusing to install"
+    fi
+    (cd "${tmp_dir}" && ${sum_cmd} -c "${tmp_dir}/expected.txt" >/dev/null) || die "SHA-256 mismatch for ${resolved_asset}; refusing to install"
+    echo "install.sh: checksum verified for ${resolved_asset}"
+    ;;
+  404)
+    echo "install.sh: warning: no boop_sha256sums.txt on release ${TAG}; installing without checksum verification (older release)" >&2
+    ;;
+  *)
+    die "unexpected HTTP ${sums_http_code} fetching boop_sha256sums.txt from release ${TAG}; refusing to install"
+    ;;
+esac
 
 # --- install -----------------------------------------------------------------
 install_dir="${HOME}/.local/bin"
 mkdir -p "${install_dir}"
-install -m 0755 "${tmp}/${asset_name}" "${install_dir}/boop"
+install -m 0755 "${tmp_dir}/${resolved_asset}" "${install_dir}/boop"
 chmod +x "${install_dir}/boop"
 
 echo "install.sh: installed boop $("${install_dir}/boop" --version) to ${install_dir}/boop"
