@@ -7,15 +7,21 @@ tests in `pricing_test.go` pin the two together, so a change
 to this document and a change to the ladder land in the same
 commit.
 
-Status: **draft numbers**. The per-review compute cost below
-is a planning estimate - re-validate it against real per-run
-cost from `/api/stats` (the store already aggregates
-per-run token + cost rows,
-`apps/receiver/internal/store/stats.go`) before publishing
-these numbers publicly. The allowance figures below are
-internal until that re-validation lands (#467); the landing
-page publishes no dollar or allowance numbers before then
-(#460).
+Status: **measured 2026-12-27 (#467), small window**. Over
+the trailing 30 days the live receiver recorded 223
+platform runs (no BYOK runs in the window) at **$0.028
+average / $0.022 median** token cost per review - 3.6x
+under the $0.10 planning estimate this ladder was built
+on, so the maintainer-set prices and allowances below
+stand unchanged with margin headroom (Team's $50 budget
+funds ~1,790 average reviews against the 500 planned).
+Caveats, honestly: the window is small and dominated by
+the homelab tenant's repos, and `review_depth` was
+unrecorded on every live run (the runner does not report
+it yet), so the by-depth split in `/api/stats` is
+code-ready but not live-measured. Re-measure as volume
+grows; the landing page may now publish the figures
+below (#460).
 
 ## Tiers
 
@@ -114,9 +120,12 @@ estimate against.
 
 ## Unit economics
 
-- **Marginal compute cost per review: $0.10.** LLM tokens
-  plus runner seconds for a median PR review. This is the
-  planning number; the validation caveat above applies.
+- **Marginal compute cost per review: $0.10 planned,
+  $0.028 measured** (avg, 30 days to 2026-12-27; median
+  $0.022). LLM tokens plus runner seconds for a median PR
+  review. The ladder keeps the conservative planning
+  number's allowances; the measurement says they carry
+  headroom, not risk.
 - **Gross-margin floor: 50%.** COGS may not exceed half of
   revenue at the planned utilization.
 
@@ -172,6 +181,18 @@ values remap by quota rung, not by tenant plan:
 `solo->free` (3), `power_solo->team` (5), `team->business`
 (8), `enterprise->enterprise` (12). The persona `tier_min`
 default is `free`.
+
+## Billing rail: Stripe deferred (#467 decision, 2026-12-27)
+
+Decision recorded: **no Stripe integration in this wave**
+(BOOP-177 stays gated). The billing page renders the
+ladder, the effective price, the tenant's mode and
+allowance, and month-to-date spend from live telemetry;
+invoices remain an explicit empty state. Revisit trigger:
+the first self-serve paying tenant who must pay without
+operator handling. Until then prices are operator-managed
+- which is also why the grandfather override is a plain
+column, not a subscription object.
 
 ## How the ladder maps onto the tenants table
 

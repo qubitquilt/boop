@@ -550,6 +550,54 @@ func (s *Store) CostByDepth(ctx context.Context, from, to time.Time) ([]DepthCos
 	return out, nil
 }
 
+// PerReviewCost is the #467 unit-economics measurement: the
+// cost of one review, measured from telemetry over a real
+// window. PlatformAvgCostUSD excludes BYOK runs (the tenant
+// paid those tokens; they say nothing about platform
+// margin). MedianPlatformCostUSD is the median platform run.
+type PerReviewCost struct {
+	Runs                int64   `json:"runs"`
+	PlatformRuns        int64   `json:"platform_runs"`
+	AvgCostUSD          float64 `json:"avg_cost_usd"`
+	PlatformAvgCostUSD  float64 `json:"platform_avg_cost_usd"`
+	MedianPlatformCostUSD float64 `json:"median_platform_cost_usd"`
+	TotalCostUSD        float64 `json:"total_cost_usd"`
+}
+
+// MeasuredPerReviewCost measures per-review cost over
+// [from, to] from the telemetry the runner reports. An
+// empty window returns zeros — never a fabricated number.
+func (s *Store) MeasuredPerReviewCost(ctx context.Context, from, to time.Time) (PerReviewCost, error) {
+	var out PerReviewCost
+	err := s.db.QueryRowContext(ctx, `
+		SELECT
+			COUNT(*),
+			COALESCE(SUM(CASE WHEN t.is_byok = 0 THEN 1 ELSE 0 END), 0),
+			COALESCE(AVG(t.cost_usd), 0),
+			COALESCE(AVG(CASE WHEN t.is_byok = 0 THEN t.cost_usd END), 0),
+			COALESCE(SUM(t.cost_usd), 0)
+		FROM telemetry t
+		JOIN runs r ON r.id = t.run_id
+		WHERE r.started_at >= $1 AND r.started_at <= $2
+	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(
+		&out.Runs, &out.PlatformRuns, &out.AvgCostUSD, &out.PlatformAvgCostUSD, &out.TotalCostUSD)
+	if err != nil {
+		return out, fmt.Errorf("store: measured per-review cost: %w", err)
+	}
+	if out.PlatformRuns > 0 {
+		err := s.db.QueryRowContext(ctx, `
+			SELECT COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY t.cost_usd), 0)
+			FROM telemetry t
+			JOIN runs r ON r.id = t.run_id
+			WHERE r.started_at >= $1 AND r.started_at <= $2 AND t.is_byok = 0
+		`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&out.MedianPlatformCostUSD)
+		if err != nil {
+			return out, fmt.Errorf("store: median per-review cost: %w", err)
+		}
+	}
+	return out, nil
+}
+
 func bucketFormat(b StatsBucket) (string, error) {
 	switch b {
 	case BucketHour:
