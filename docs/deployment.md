@@ -318,6 +318,7 @@ There is no supported pre-release flow; cut the plain `X.Y.Z` tag
 ### Release workflow: cutting the tag
 
 `release.yaml` cuts the one release tag so nobody pushes it by hand.
+(Step-by-step operator procedure: [release-runbook.md](./release-runbook.md).)
 It is dispatch-only — no schedule: OpenChamber, whose single-tag
 model this follows, cuts releases by hand with no cron, and a
 scheduled auto-cut has no place in a scheme where a human picks the

@@ -56,6 +56,7 @@ checklist shows completion or the failure block.
 6. **[runner.md](./runner.md)** — Node PR-review worker.
 7. **[skills.md](./skills.md)** — Boop review skill (orchestrator + the 30-skill catalog).
 8. **[deployment.md](./deployment.md)** — K8s overlays, CI, image tags, ArgoCD, release lifecycle.
+   8a. **[release-runbook.md](./release-runbook.md)** — cutting a unified release: staged-batch procedure, gates, verification checklist, rollback and failure exits.
 9. **[secrets.md](./secrets.md)** — GitHub App credentials, OpenBao secret store.
 10. **[operations.md](./operations.md)** — Lease runbook, retention/backup, operator procedures.
 11. **[development.md](./development.md)** — local dev, build, test, and the Playwright e2e suite (`e2e/`).

@@ -10,14 +10,18 @@ this doc covers the closeout ritual around them.
 
 In order, after the PR merges:
 
-### 1. The image actually lands
+### 1. The image actually lands — at release time, not merge time
 
-A PR that touches `apps/receiver`, `apps/runner`, or `apps/cli`
-source lands as a merge, then CI builds the image
-(`build-receiver.yaml`, `build-runner.yaml`, `build-cli.yaml`),
-then the digest-sync PR (`sync-image-digests.yaml`) updates the
-digest pins. The change is **not live** until that chain
-completes and ArgoCD syncs. Full detail: [deployment.md](../deployment.md).
+A source merge alone does not deploy. CI builds the image
+(`build-receiver.yaml`, `build-runner.yaml`, `build-cli.yaml`)
+and publishes `main` tags; the digest sync no-ops. Production
+moves only when a unified release ships the batch: one
+`release.yaml` dispatch builds all six surfaces at one version,
+publishes the GitHub release, and dispatches the digest sync
+whose PR moves the pins ArgoCD rolls on. The change is **not
+live** until that release completes and ArgoCD syncs. Procedure:
+[release-runbook.md](../release-runbook.md). Mechanics:
+[deployment.md](../deployment.md).
 
 - Changes under `apps/k8s/overlays/pugquilt/` route to
   `@qubit-quilt-agent` through CODEOWNERS — they land through
@@ -83,10 +87,15 @@ boundary that moved.
 
 ## What closeout does not include
 
-- No release ceremony for docs-only or manifest-render changes;
-  ArgoCD syncs the overlay, and that is the deployment.
-- No version bumps or changelogs — images are digest-pinned, and
-  the deployment record lives in [deployment.md](../deployment.md)
-  and the repo's PR history, not in releases.
+- No per-merge deployment, and no release ceremony for
+  docs-only or manifest-render changes by themselves: source
+  merges publish `main` image tags only. Production moves via
+  the unified release ([release-runbook.md](../release-runbook.md)),
+  and this closeout's verification (step 2) applies after that
+  release lands, not at merge time.
+- No per-PR version bumps or changelogs. One changelog entry
+  per unified release is authored at release time from the
+  shipped batch (runbook step 3); a PR contributes its summary
+  to that draft, not its own release notes.
 - No re-running the PR's validation on main — CI covers the
   builds; only the steps CI cannot do (step 2) are the closeout's.
