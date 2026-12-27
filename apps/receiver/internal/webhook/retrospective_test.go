@@ -78,7 +78,7 @@ func seedBOOP344Run(t *testing.T, h *Handler, id string, status string) {
 	t.Helper()
 	ctx := context.Background()
 	if _, err := h.store.UpsertTenant(ctx, store.Tenant{
-		ID: "tenant-1", DisplayName: "t", Plan: store.PlanFree, StorageQuotaGB: 1,
+		ID: "tenant-1", DisplayName: "t", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"), StorageQuotaGB: 1,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

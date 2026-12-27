@@ -1938,11 +1938,12 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobFailure(t *testing.T) {
 	st := storetest.Open(t)
 	appID := installID
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID:             tenantID,
-		DisplayName:    tenantID,
-		Plan:           store.PlanFree,
-		GitHubAppID:    &appID,
-		StorageQuotaGB: 5,
+		ID:                  tenantID,
+		DisplayName:         tenantID,
+		Plan:                store.PlanFree,
+		OpenRouterAPIKeyEnc: []byte("test-byok-key"),
+		GitHubAppID:         &appID,
+		StorageQuotaGB:      5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -2034,11 +2035,12 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobAlreadyExists(t *testing.T) {
 	st := storetest.Open(t)
 	appID := installID
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID:             tenantID,
-		DisplayName:    tenantID,
-		Plan:           store.PlanFree,
-		GitHubAppID:    &appID,
-		StorageQuotaGB: 5,
+		ID:                  tenantID,
+		DisplayName:         tenantID,
+		Plan:                store.PlanFree,
+		OpenRouterAPIKeyEnc: []byte("test-byok-key"),
+		GitHubAppID:         &appID,
+		StorageQuotaGB:      5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -2127,11 +2129,12 @@ func TestSubmitJob_DoesNotReleaseLeaseOnSuccess(t *testing.T) {
 	st := storetest.Open(t)
 	appID := installID
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID:             tenantID,
-		DisplayName:    tenantID,
-		Plan:           store.PlanFree,
-		GitHubAppID:    &appID,
-		StorageQuotaGB: 5,
+		ID:                  tenantID,
+		DisplayName:         tenantID,
+		Plan:                store.PlanFree,
+		OpenRouterAPIKeyEnc: []byte("test-byok-key"),
+		GitHubAppID:         &appID,
+		StorageQuotaGB:      5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

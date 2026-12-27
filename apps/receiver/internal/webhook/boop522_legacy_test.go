@@ -138,7 +138,7 @@ func seedLegacyTenant(t *testing.T, st *store.Store, id string) {
 	upsertSeedTenantForHooks(t, st, id)
 	appID := int64(12345)
 	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
-		ID: id, DisplayName: id, Plan: store.PlanFree,
+		ID: id, DisplayName: id, Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"),
 		GitHubAppID: &appID, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant app id: %v", err)

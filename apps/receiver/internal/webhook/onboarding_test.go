@@ -1228,7 +1228,7 @@ func TestResolveDefaultBranch_FailureLogs(t *testing.T) {
 	t.Run("tenant has no installation", func(t *testing.T) {
 		appID := int64(0)
 		if _, err := s.UpsertTenant(ctx, store.Tenant{
-			ID: "noapp", DisplayName: "noapp", Plan: store.PlanFree,
+			ID: "noapp", DisplayName: "noapp", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"),
 			GitHubAppID: &appID, StorageQuotaGB: 5,
 		}); err != nil {
 			t.Fatalf("seed tenant: %v", err)

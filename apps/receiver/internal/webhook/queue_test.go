@@ -43,12 +43,13 @@ func seedQueueTenant(t *testing.T, h *Handler) {
 	ctx := context.Background()
 	installID := int64(12345)
 	if _, err := h.store.UpsertTenant(ctx, store.Tenant{
-		ID:                 "acme",
-		DisplayName:        "Acme",
-		Plan:               store.PlanFree,
-		GitHubAppID:        &installID,
-		MonthlyReviewLimit: 100,
-		StorageQuotaGB:     5,
+		ID:                  "acme",
+		DisplayName:         "Acme",
+		Plan:                store.PlanFree,
+		OpenRouterAPIKeyEnc: []byte("test-byok-key"),
+		GitHubAppID:         &installID,
+		MonthlyReviewLimit:  100,
+		StorageQuotaGB:      5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

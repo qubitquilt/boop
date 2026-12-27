@@ -38,7 +38,7 @@ func newTenantAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
 		{"acme", "Acme Corp"},
 		{"other", "Other Inc"},
 	} {
-		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: tc.id, DisplayName: tc.name, Plan: store.PlanFree, StorageQuotaGB: 10}); err != nil {
+		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: tc.id, DisplayName: tc.name, Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"), StorageQuotaGB: 10}); err != nil {
 			t.Fatalf("seed tenant %s: %v", tc.id, err)
 		}
 	}
@@ -400,8 +400,14 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 			t.Errorf("plan = %q, want team", got.Plan)
 		}
 		want := PlanLimits{
-			PriorityClass:  spec.PriorityClass,
-			StorageQuotaGB: spec.StorageQuotaGB,
+			PriorityClass:             spec.PriorityClass,
+			StorageQuotaGB:            spec.StorageQuotaGB,
+			MonthlyPriceUSD:           spec.MonthlyPriceUSD,
+			PlatformTokenBudgetUSD:    spec.PlatformTokenBudgetUSD,
+			BillingMode:               "platform",
+			MaxReviewDepth:            string(spec.MaxReviewDepth),
+			MaxConcurrentReviews:      spec.MaxConcurrentReviews,
+			IntelligenceRetentionDays: spec.IntelligenceRetentionDays,
 		}
 		if got.PlanLimits != want {
 			t.Errorf("plan_limits = %+v, want %+v", got.PlanLimits, want)

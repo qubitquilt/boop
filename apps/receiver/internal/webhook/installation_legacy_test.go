@@ -650,7 +650,7 @@ func TestHandlePullRequest_DeactivatedTenantAcksRateLimited(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"), StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
