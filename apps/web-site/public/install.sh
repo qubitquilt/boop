@@ -74,7 +74,10 @@ fi
 # A 404 means a genuinely old release with no sums file (warn and
 # continue). Any other failure — network error, 5xx, redirect loop —
 # aborts: never degrade to an unverified install on a transient error.
-sums_http_code="$(curl -sS -o "${tmp_dir}/boop_sha256sums.txt" -w '%{http_code}' "${BASE}/download/${TAG}/boop_sha256sums.txt")" \
+# -L is load-bearing: GitHub serves release assets via a 302 to
+# signed blob storage, so without it %{http_code} reads the
+# redirect (302), not the final 200/404 this switch expects.
+sums_http_code="$(curl -sSL -o "${tmp_dir}/boop_sha256sums.txt" -w '%{http_code}' "${BASE}/download/${TAG}/boop_sha256sums.txt")" \
   || die "failed to fetch boop_sha256sums.txt from release ${TAG} (network failure); refusing to install"
 case "${sums_http_code}" in
   200)
