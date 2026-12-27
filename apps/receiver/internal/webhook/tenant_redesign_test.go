@@ -184,12 +184,12 @@ func TestTenantLearnings_ValidationConflictAndRoundTrip(t *testing.T) {
 	adminTok := mintRedesignToken(t, fx.sessions, 4242, "acme", store.RoleAdmin)
 	path := "/api/tenants/acme/knowledge/learnings/acme/boop"
 
-	// Omitted expected_revision must fail closed with 422 rather than defaulting to 0.
-	if code, body := ticketAPI(t, fx.srv, adminTok, http.MethodPut, path, `{"body":"first"}`); code != http.StatusUnprocessableEntity || !strings.Contains(body, "expected_revision") {
-		t.Fatalf("missing expected_revision: got %d (%s), want 422", code, body)
+	// Omitted expected_revision must fail closed with 400 rather than defaulting to 0.
+	if code, body := ticketAPI(t, fx.srv, adminTok, http.MethodPut, path, `{"body":"first"}`); code != http.StatusBadRequest || !strings.Contains(body, "expected_revision") {
+		t.Fatalf("missing expected_revision: got %d (%s), want 400", code, body)
 	}
-	if code, _ := ticketAPI(t, fx.srv, adminTok, http.MethodPut, path, `{"body":"first","expected_revision":-1}`); code != http.StatusUnprocessableEntity {
-		t.Fatalf("negative expected_revision: got %d, want 422", code)
+	if code, _ := ticketAPI(t, fx.srv, adminTok, http.MethodPut, path, `{"body":"first","expected_revision":-1}`); code != http.StatusBadRequest {
+		t.Fatalf("negative expected_revision: got %d, want 400", code)
 	}
 
 	code, body := ticketAPI(t, fx.srv, adminTok, http.MethodPut, path, `{"body":"v1","expected_revision":0}`)
@@ -273,8 +273,8 @@ func TestTenantTicketCreate_AuthoredAndLineage(t *testing.T) {
 	fx := newRedesignAPIFixture(t)
 	memberTok := mintRedesignToken(t, fx.sessions, 777, "acme", store.RoleMember)
 
-	if code, _ := ticketAPI(t, fx.srv, memberTok, http.MethodPost, "/api/tenants/acme/tickets", `{"title":"   "}`); code != http.StatusUnprocessableEntity {
-		t.Fatalf("blank title got %d, want 422", code)
+	if code, _ := ticketAPI(t, fx.srv, memberTok, http.MethodPost, "/api/tenants/acme/tickets", `{"title":"   "}`); code != http.StatusBadRequest {
+		t.Fatalf("blank title got %d, want 400", code)
 	}
 
 	payload := fmt.Sprintf(`{"title":"Add revision check","body":"Require expected_revision","owner":"acme","repo":"boop","goal_id":%q}`, fx.goalID)
@@ -298,9 +298,9 @@ func TestTenantGoalPlanKickoff_ErrorsAndQueued(t *testing.T) {
 	adminTok := mintRedesignToken(t, fx.sessions, 4242, "acme", store.RoleAdmin)
 	path := "/api/tenants/acme/goals/" + fx.goalID + "/plan"
 
-	// Zero linked tickets -> 422.
-	if code, _ := ticketAPI(t, fx.srv, adminTok, http.MethodPost, path, ""); code != http.StatusUnprocessableEntity {
-		t.Fatalf("no tickets got %d, want 422", code)
+	// Zero linked tickets -> 400 (writeParamError).
+	if code, _ := ticketAPI(t, fx.srv, adminTok, http.MethodPost, path, ""); code != http.StatusBadRequest {
+		t.Fatalf("no tickets got %d, want 400", code)
 	}
 
 	// Link a ticket to the goal.
@@ -354,8 +354,8 @@ func TestTenantRouting_ListToggleAndBounds(t *testing.T) {
 		t.Fatalf("list routing decode: %+v err=%v", list, err)
 	}
 
-	if code, _ := ticketAPI(t, fx.srv, adminTok, http.MethodPut, "/api/tenants/acme/routing/nonexistent_event", `{"enabled":false}`); code != http.StatusUnprocessableEntity {
-		t.Fatalf("unknown event got %d, want 422", code)
+	if code, _ := ticketAPI(t, fx.srv, adminTok, http.MethodPut, "/api/tenants/acme/routing/nonexistent_event", `{"enabled":false}`); code != http.StatusBadRequest {
+		t.Fatalf("unknown event got %d, want 400", code)
 	}
 
 	code, body = ticketAPI(t, fx.srv, adminTok, http.MethodPut, "/api/tenants/acme/routing/issues", `{"enabled":false}`)
