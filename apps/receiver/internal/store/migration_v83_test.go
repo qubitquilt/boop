@@ -29,9 +29,10 @@ func TestV83_RemapsPlansQuotasAndTierFloors(t *testing.T) {
 			VALUES ('v83-skill', 'V83', 'd', 'b', 1, 'f.md', '{}'::jsonb, 'power_solo', 1, 1)`,
 		`INSERT INTO personas (id, display_name, description, body, tier_min, created_at, updated_at)
 			VALUES ('v83-persona', 'V83', 'd', '{}'::jsonb, 'solo', now(), now())`,
-		// Restore the pre-v83 quota ladder: the remap's rerun
-		// guard keys on the legacy 'solo' quota row, so the
-		// fixture has to look like a database that never ran v83.
+		// Restore the pre-v83 quota ladder and drop the rerun
+		// marker: the fixture has to look like a database that
+		// never ran v83.
+		`DROP TABLE IF EXISTS pricing_ladder_marker`,
 		`DELETE FROM tier_skill_quotas`,
 		`INSERT INTO tier_skill_quotas (tier, max_packets_per_review, description) VALUES
 			('solo', 3, 'three packets per review'),

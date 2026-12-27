@@ -4864,21 +4864,24 @@ func migrateV83(ctx context.Context, tx *sql.Tx) error {
 	m.addColumn("tenants", "price_override_usd", "INTEGER")
 	// Rerun guard. Each block runs in one transaction, so a
 	// crash-resume never sees partial state; the only rerun on
-	// migrated data is a version rewind (the migration tests).
-	// The 'solo' quota row exists only pre-v83 (seeded at v22,
-	// renamed below; rows are never deleted), so its absence
-	// means the remap already landed — and the tenant remap is
-	// not rerun-safe on its own: post-migration 'team' rows
-	// (ex-power_solo, ex-solo) would otherwise be swept to
-	// 'business' by the first UPDATE.
-	var legacyQuota bool
+	// migrated data is a version rewind (the migration tests
+	// delete schema_migrations rows and re-open). The tenant
+	// remap is not rerun-safe on its own — post-migration
+	// 'team' rows (ex-power_solo, ex-solo) would be swept to
+	// 'business' — and row-shape markers (a legacy 'solo'
+	// quota row) are recreated when v22 re-runs under a rewind.
+	// A dedicated marker row survives rewinds: it exists iff
+	// the remap already landed.
+	m.exec(`CREATE TABLE IF NOT EXISTS pricing_ladder_marker (id INTEGER PRIMARY KEY CHECK (id = 1))`)
+	var applied bool
 	if err := tx.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM tier_skill_quotas WHERE tier = 'solo')`).Scan(&legacyQuota); err != nil {
-		return fmt.Errorf("migration v83: read quota marker: %w", err)
+		`SELECT EXISTS(SELECT 1 FROM pricing_ladder_marker WHERE id = 1)`).Scan(&applied); err != nil {
+		return fmt.Errorf("migration v83: read marker: %w", err)
 	}
-	if !legacyQuota {
+	if applied {
 		return m.migrationError()
 	}
+	m.exec(`INSERT INTO pricing_ladder_marker (id) VALUES (1)`)
 	// Tenant plans, by price anchor (order matters, above).
 	m.exec(`UPDATE tenants SET plan = 'business' WHERE plan = 'team'`)
 	m.exec(`UPDATE tenants SET plan = 'team' WHERE plan = 'power_solo'`)
