@@ -24,7 +24,7 @@
 // file and symbol a card names must resolve in the clone. A card
 // that names a missing path loses only that path and survives on
 // its remaining files; a card with no surviving file, or naming a
-// missing symbol, is rejected. The stage is fail-open: a rejected
+// symbol missing from a file that exists, is rejected. The stage is fail-open: a rejected
 // card is dropped, a card set that ends up empty is an empty
 // result, and the caller falls back. The survey never fails a run.
 //

@@ -108,10 +108,14 @@ func (h *Handler) AdminRunLogs(w http.ResponseWriter, r *http.Request) {
 	// the unbounded r.Context(), so a hung store stalls this
 	// previously store-independent route until WriteTimeout
 	// rather than reaching the fallback.
-	if _, exists, err := h.artifactsClient.Stat(r.Context(), logs.S3Key); err != nil {
-		h.logger.Warn("admin run logs presign stat", "run", runID, "artifact", logs.ID, "key", logs.S3Key, "bucket", h.artifactsClient.Bucket(), "err", err)
-	} else if !exists {
-		h.logger.Warn("admin run logs presign object missing", "run", runID, "artifact", logs.ID, "key", logs.S3Key, "bucket", h.artifactsClient.Bucket())
+	if exists, err := h.verifyUploadedObject(
+		r.Context(),
+		logs.S3Key,
+		runID,
+		"admin run logs presign stat",
+		"admin run logs presign object missing",
+		"artifact", logs.ID,
+	); err == nil && !exists {
 		http.Error(w, "no logs artifact for run "+runID, http.StatusNotFound)
 		return
 	}

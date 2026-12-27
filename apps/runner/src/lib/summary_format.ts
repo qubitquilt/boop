@@ -35,6 +35,7 @@ import { preExistingStampedIds } from "./preexisting.ts";
 import { ancestorAttributedIds } from "./stack_ownership.ts";
 import { stripLeadingChars, stripTrailingChars } from "./strings.ts";
 import { packetProducedAnswer } from "./reading_coverage.ts";
+import { lensContributed } from "./lens_telemetry.ts";
 import type { Finding, Review, State } from "../types.ts";
 
 export type { ReviewVerdict };
@@ -386,7 +387,7 @@ export function deriveReviewCoverage(state: ReviewCoverageInput): ReviewCoverage
     // it is not a failed expert — but its coverage is partial by
     // construction and must not read as a clean complete pass.
     (state.lensTelemetry || []).some(
-      (row) => row?.partial === true && row?.failed !== true,
+      (row) => lensContributed(row) && row.partial === true,
     ) ||
     state.classifierDegraded ||
     state.selectionDegradedReason ||

@@ -496,7 +496,23 @@ test("a dropped bare name does not consume a surviving longer path in prose", as
   );
   assert.equal(out.cards.length, 1);
   assert.match(out.cards[0]!.change, /docs\/README\.md/);
-  assert.match(out.cards[0]!.change, /bare note/);
+  assert.match(out.cards[0]!.change, /bare \(omitted path\) note/);
+});
+
+test("scrubbing a missing path leaves a placeholder for grammar and path-only fields", async () => {
+  const out = await verifyContractCards(
+    [
+      card({
+        change: "see `src/lib/ghost.ts:42` for the old guard",
+        workflow: "src/lib/ghost.ts",
+      }),
+    ],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 1);
+  assert.equal(out.cards[0]!.change, "see (omitted path) for the old guard");
+  assert.equal(out.cards[0]!.workflow, "(omitted path)");
 });
 
 // --- barePathMatches: differential pin ----------------------------------

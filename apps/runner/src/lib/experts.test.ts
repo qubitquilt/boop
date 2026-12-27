@@ -2615,6 +2615,41 @@ test("makeCustomExpert: the lens's own model and temperature win", async () => {
   );
 });
 
+test("makeCustomExpert: a step-cap salvaged custom lens is marked partial, not failed", async () => {
+  const deps = {
+    callOpenRouter: async (_prompt: string, opts: { model?: string }) => ({
+      text: '{"findings": []}',
+      model: opts?.model ?? "test-model",
+      usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.001 },
+      stepCount: 27,
+      forcedFinalTurn: true,
+    }),
+    fs: { readFile: async () => "contract body" },
+    postStatus: async () => {},
+    env: {},
+    log: () => {},
+    errlog: () => {},
+  };
+  const lens = {
+    name: "custom-partial",
+    prompt: "check custom invariants",
+  };
+  const { lensTelemetry, failed } = await runExperts(
+    ["custom-partial"],
+    { paths: { configSrc: "/tmp" }, openrouterModel: "test-model" } as never,
+    {
+      ...deps,
+      expertOverrides: { "custom-partial": makeCustomExpert(lens) },
+    } as never,
+  );
+  assert.deepEqual(failed, [], "a salvaged custom lens is not a failed expert");
+  const row = lensTelemetry.find((t) => t.lens === "custom-partial");
+  assert.ok(row, "the salvaged custom lens telemetry row is on the result");
+  assert.equal(row.partial, true);
+  assert.notEqual(row.failed, true);
+  assert.equal(row.stepCount, 27);
+});
+
 test("makeCustomExpert: each override falls back independently", async () => {
   const { calls, deps } = recordingCallDeps();
   const baseCtx = {

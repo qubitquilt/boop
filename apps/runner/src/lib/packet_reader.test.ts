@@ -601,6 +601,27 @@ test("the packets dispatch through the expert pool", async () => {
   assert.equal(result.telemetry[0]!.inputTokens, 11);
 });
 
+test("a step-cap salvaged packet is marked partial, not failed", async () => {
+  const fn = async () => ({
+    text: GOOD_REPLY,
+    model: "test-model",
+    usage: { prompt_tokens: 11, completion_tokens: 7, cost: 0.5 },
+    stepCount: 27,
+    forcedFinalTurn: true,
+  });
+  const result = await dispatchPackets(
+    baseCtx as unknown as Ctx,
+    makeDeps(fn),
+    { ...PLAN, packets: [DISPATCH_PACKET] },
+    [DISPATCH_CARD],
+  );
+  assert.deepEqual(result.failed, [], "a salvaged packet is not failed");
+  assert.equal(result.telemetry.length, 1);
+  assert.equal(result.telemetry[0]!.partial, true);
+  assert.notEqual(result.telemetry[0]!.failed, true);
+  assert.equal(result.telemetry[0]!.stepCount, 27);
+});
+
 test("a malformed answer leaves the other packets' answers standing", async () => {
   const { calls, fn } = answeringCallOpenRouter((prompt) =>
     prompt.includes("the review dispatch pipeline") ? GOOD_REPLY : "no answer here",

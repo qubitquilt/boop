@@ -45,7 +45,10 @@ function execListing(files: string[]): ExecFileLike {
 }
 
 /** An execFile whose first `--name-only` call fails, then succeeds. */
-function execRecovering(files: string[]): {
+function execRecovering(
+  files: string[],
+  firstFailure = `fatal: ambiguous argument '${RANGE}': unknown revision`,
+): {
   execFile: ExecFileLike;
   calls: string[][];
 } {
@@ -56,7 +59,7 @@ function execRecovering(files: string[]): {
     if (args.includes("--name-only")) {
       nameOnlyCalls += 1;
       if (nameOnlyCalls === 1) {
-        throw new Error(`fatal: ambiguous argument '${RANGE}': unknown revision`);
+        throw new Error(firstFailure);
       }
       return { stdout: files.map((f) => `${f}\n`).join(""), stderr: "", exitCode: 0 };
     }
@@ -163,19 +166,10 @@ test("a missing full-SHA head is recovered from the 'Invalid symmetric differenc
   // `fatal: Invalid symmetric difference expression main...<sha>`
   // instead of the ambiguous-argument shape above. That wording
   // must trigger the same merge-base fetch recovery, not a refusal.
-  const calls: string[][] = [];
-  let nameOnlyCalls = 0;
-  const execFile = (async (_bin: string, args: string[]) => {
-    calls.push(args);
-    if (args.includes("--name-only")) {
-      nameOnlyCalls += 1;
-      if (nameOnlyCalls === 1) {
-        throw new Error(`fatal: Invalid symmetric difference expression ${RANGE}`);
-      }
-      return { stdout: "src/app.ts\n", stderr: "", exitCode: 0 };
-    }
-    return { stdout: "", stderr: "", exitCode: 0 };
-  }) as ExecFileLike;
+  const { execFile, calls } = execRecovering(
+    ["src/app.ts"],
+    `fatal: Invalid symmetric difference expression ${RANGE}`,
+  );
   const scope = await resolveDiffScope(makeCtx(), deps({ execFile }));
   assert.deepEqual(scope.changedFiles, ["src/app.ts"]);
   const fetchCall = calls.find((c) => c[0] === "fetch");
