@@ -29,6 +29,7 @@ is multi-member; membership is tenant RBAC, not a plan axis.
 | Storage (per-repo PVC)   | 1 GB        | 30 GB      | 100 GB      | custom      |
 | Platform token budget    | BYOK-only   | $50/mo     | $200/mo     | per contract |
 | Intelligence retention   | 30 days     | 90 days    | 365 days    | per contract |
+| Auto-fix (write profile) | -           | yes        | yes         | yes          |
 | Packets per review       | 3           | 5          | 8           | 12          |
 | Max concurrent reviews   | 1           | 3          | 6           | 12          |
 | Deepest review depth     | base        | plus       | apex        | apex        |

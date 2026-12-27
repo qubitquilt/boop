@@ -59,7 +59,7 @@ func seedTenant(t *testing.T, s *store.Store, id string) {
 	if _, err := s.UpsertTenant(context.Background(), store.Tenant{
 		ID:             id,
 		DisplayName:    id,
-		Plan:           store.PlanFree,
+		Plan:           store.PlanTeam,
 		GitHubAppID:    &installationID,
 		StorageQuotaGB: 5,
 	}); err != nil {

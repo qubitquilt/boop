@@ -231,6 +231,34 @@ func TestPlanAllowsDepth(t *testing.T) {
 	}
 }
 
+// TestPlanLadder_AutoFixGate pins the #465 tier gate:
+// auto-fix (the write profile) is a paid-tier property.
+func TestPlanLadder_AutoFixGate(t *testing.T) {
+	want := map[TenantPlan]bool{
+		PlanFree:       false,
+		PlanTeam:       true,
+		PlanBusiness:   true,
+		PlanEnterprise: true,
+	}
+	for plan, eligible := range want {
+		if got := PlanSpecFor(plan).AutoFixEligible; got != eligible {
+			t.Errorf("%s: AutoFixEligible = %v, want %v", plan, got, eligible)
+		}
+	}
+	// #463 retention windows ride the same ladder.
+	retention := map[TenantPlan]int{
+		PlanFree:       30,
+		PlanTeam:       90,
+		PlanBusiness:   365,
+		PlanEnterprise: 0,
+	}
+	for plan, days := range retention {
+		if got := PlanSpecFor(plan).IntelligenceRetentionDays; got != days {
+			t.Errorf("%s: IntelligenceRetentionDays = %d, want %d", plan, got, days)
+		}
+	}
+}
+
 // TestDepthLadder_ReturnsACopy pins that a caller cannot mutate the
 // table the next caller reads.
 func TestDepthLadder_ReturnsACopy(t *testing.T) {

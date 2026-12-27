@@ -368,7 +368,14 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	// flags carry auto_fix=true (BOOP-565; the one receiver routing
 	// the flag performs).
 	runFlags := h.resolveFeatureFlagSetForSubmit(r.Context(), tenantID, owner, repo, userID)
-	canonicalFacet := profileForFlags(runFlags)
+	// #465: same tier gate as the webhook path.
+	autoFixEligible := h.autoFixEligibleForTenant(r.Context(), tenantID)
+	if runFlags[flagAutoFix] && !autoFixEligible {
+		h.logger.Info("auto_fix flag stripped: plan does not buy auto-fix",
+			"tenant", tenantID)
+		delete(runFlags, flagAutoFix)
+	}
+	canonicalFacet := profileForFlags(runFlags, autoFixEligible)
 	canonicalName := store.BuildJobName(facetIdentity(tenantID, owner, repo, number, headSHA, 0, canonicalFacet))
 	priorRunID := ""
 	isRerun := false

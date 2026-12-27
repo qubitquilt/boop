@@ -56,6 +56,11 @@ type PlanSpec struct {
 	// costs, the depth says how deep it goes. A plan buys
 	// every depth up to this one.
 	MaxReviewDepth ReviewDepth
+	// AutoFixEligible is the #465 tier gate: the review-autofix
+	// profile (write token, fixer commits) is a paid-tier
+	// property. The per-tenant auto_fix flag still governs
+	// within an eligible tier; Free never dispatches autofix.
+	AutoFixEligible bool
 	// IntelligenceRetentionDays is the #463 retention window
 	// for code intelligence: PR summaries, the resolved
 	// findings ledger, and stale repo learnings older than
@@ -189,6 +194,7 @@ var planLadder = map[TenantPlan]PlanSpec{
 		MonthlyReviewLimit:        0,
 		PlatformTokenBudgetUSD:    0, // BYOK-only; no platform tokens (#462)
 		IntelligenceRetentionDays: 30,
+		AutoFixEligible:           false,
 		MaxReviewDepth:            ReviewDepthBase,
 		MaxConcurrentReviews:      1,
 	},
@@ -201,6 +207,7 @@ var planLadder = map[TenantPlan]PlanSpec{
 		MonthlyReviewLimit:        0,
 		PlatformTokenBudgetUSD:    50,
 		IntelligenceRetentionDays: 90,
+		AutoFixEligible:           true,
 		MaxReviewDepth:            ReviewDepthPlus,
 		MaxConcurrentReviews:      3,
 	},
@@ -213,6 +220,7 @@ var planLadder = map[TenantPlan]PlanSpec{
 		MonthlyReviewLimit:        0,
 		PlatformTokenBudgetUSD:    200,
 		IntelligenceRetentionDays: 365,
+		AutoFixEligible:           true,
 		MaxReviewDepth:            ReviewDepthApex,
 		MaxConcurrentReviews:      6,
 	},
@@ -225,6 +233,7 @@ var planLadder = map[TenantPlan]PlanSpec{
 		MonthlyReviewLimit: 0,
 		// 0 = per-contract allowance; operator-set (#461).
 		PlatformTokenBudgetUSD: 0,
+		AutoFixEligible:        true,
 		MaxReviewDepth:         ReviewDepthApex,
 		MaxConcurrentReviews:   12,
 	},

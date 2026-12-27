@@ -298,9 +298,18 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// Fail-open: an unresolvable set is review behaviour, the
 	// conservative default.
 	runFlags := h.resolveFeatureFlagSetForSubmit(ctx, tenantID, args.owner, args.repo, args.triggeredByUserID)
+	// #465: the tier gate sits over the flag. An ineligible
+	// plan loses the flag entirely (logged), so neither the
+	// profile routing nor the runner's fix stage can arm.
+	autoFixEligible := store.PlanSpecFor(tenantFacts.Plan).AutoFixEligible
+	if runFlags[flagAutoFix] && !autoFixEligible {
+		h.logger.Info("auto_fix flag stripped: plan does not buy auto-fix",
+			"delivery", args.delivery, "tenant", tenantID, "plan", string(tenantFacts.Plan))
+		delete(runFlags, flagAutoFix)
+	}
 	runProfile := routedProfile
 	if runProfile == "" || runProfile == store.ProfileReview {
-		runProfile = profileForFlags(runFlags)
+		runProfile = profileForFlags(runFlags, autoFixEligible)
 	}
 
 	intent := ReviewIntent{
