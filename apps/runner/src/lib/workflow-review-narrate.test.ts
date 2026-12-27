@@ -253,6 +253,56 @@ test("BOOP-342: an empty dispatch posts the partial-failure narrative, not a cle
   assert.equal(state.review.confidence, "low");
 });
 
+test("BOOP-167: an empty panel with no failed expert is never posted as the clean placeholder", async () => {
+  // The panel dispatched nobody and nothing failed: the old placeholder
+  // read that as "0 findings → approval" and posted the canned clean
+  // summary at high confidence. The narrate stage is the last line of
+  // defense, whatever path left the panel empty.
+  const deps = recordingDeps();
+  const state = {
+    providerApiKey: "fake",
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    findings: [],
+    dispatchedExperts: [],
+    failedExperts: [],
+    lensTelemetry: [],
+  };
+  const narrate = REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!;
+  await narrate.run({ ...fakeCtx } as never, deps as never, {} as never, state as never);
+  assert.ok(
+    (state.failedExperts || []).length > 0,
+    "the empty panel is recorded as failed",
+  );
+  assert.doesNotMatch(state.review.summary, /No blocking issues found/);
+  assert.match(state.review.summary, /not an approval/i);
+  assert.equal(state.review.confidence, "low");
+  const log = deps.calls.errlog.find(
+    (c) => c.stage === "narrate" && /empty expert panel/.test(c.msg),
+  );
+  assert.ok(log, "the empty panel is logged where it is caught");
+});
+
+test("BOOP-167: a deliberate zero-expert dispatch keeps its walkthrough-only placeholder", async () => {
+  // The BOOP-94 mechanical gate skips the panel on purpose and records
+  // why. That decision is not the gap BOOP-167 closes: the reason on
+  // state keeps the placeholder clean.
+  const deps = recordingDeps();
+  const state = {
+    providerApiKey: "fake",
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    findings: [],
+    dispatchedExperts: [],
+    failedExperts: [],
+    lensTelemetry: [],
+    dispatchEmptyReason: "mechanical change; walkthrough-only review",
+  };
+  const narrate = REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!;
+  await narrate.run({ ...fakeCtx } as never, deps as never, {} as never, state as never);
+  assert.deepEqual(state.failedExperts, []);
+  assert.match(state.review.summary, /No blocking issues found/);
+  assert.equal(state.review.confidence, "high");
+});
+
 test("QUB-130: overrides.runNarrator wins over the placeholder when findings is empty", async () => {
   // The lib-split hook (overrides.runNarrator) is the
   // highest precedence. A test or legacy caller that

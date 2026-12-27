@@ -110,6 +110,27 @@ test("SKILLS is null-prototype so inherited names are not catalog entries", () =
 
 // --- runExperts --------------------------------------------------------
 
+test("runExperts: an empty panel is a failure, not a silent empty success (BOOP-167)", async () => {
+  // A re-review (the refine re-pass, the legacy meta-review re-pass) can
+  // reach runExperts with nothing to run. Returning a clean empty result
+  // made that read as "the experts ran and found nothing", so the
+  // narrate placeholder posted a high-confidence approval for a review
+  // that dispatched nobody. The failure is recorded at the point the
+  // panel is empty.
+  const errlogs: Array<{ stage: string; msg: string }> = [];
+  const result = await runExperts([], {}, {
+    errlog: (stage: string, msg: string) => errlogs.push({ stage, msg }),
+  }, {});
+  assert.deepEqual(result.findings, []);
+  assert.deepEqual(result.lensTelemetry, []);
+  assert.equal(result.failed.length, 1, "an empty panel must be recorded as a failure");
+  assert.match(String(result.failed[0]!.err), /empty expert panel/);
+  assert.ok(
+    errlogs.some((e) => e.stage === "expert" && /panel was empty/.test(e.msg)),
+    "the empty panel must be logged where it becomes empty",
+  );
+});
+
 test("runExperts runs the named experts concurrently (bounded dispatch pool)", async () => {
   // The 2026-08-29 boop-214 incident cascade had OpenRouter
   // rejecting parallel expert dispatches with 402

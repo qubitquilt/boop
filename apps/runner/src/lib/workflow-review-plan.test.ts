@@ -16,6 +16,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { REVIEW_SUB_STAGES, runSubWorkflow } from "./workflow.ts";
+import { packetDispatchSubStage } from "./workflow_dispatch_stages.ts";
 import {
   definitionStage,
   loadWorkflowDefinition,
@@ -227,4 +228,36 @@ test("the plan stage's outcome criterion names the coverage the stage produced",
   const outcome = captured!.state?.outcome ?? "";
   assert.match(outcome, /1 of 1 changed range/, `the outcome names the coverage: ${outcome}`);
   assert.match(outcome, /1 packet/, `the outcome names the packets: ${outcome}`);
+});
+
+test("an empty packet plan is not a clean pass (BOOP-167)", async () => {
+  // A plan with no packet dispatches nobody, and the packet dispatch
+  // returns an empty result for it. Left alone, the narrate placeholder
+  // reads that as a clean approval; the dispatch records the reason.
+  const deps = recordingDeps();
+  const state: State = {};
+  const plan = {
+    packets: [],
+    coverage: {
+      changedRanges: 0,
+      assignedRanges: 0,
+      deletedRanges: 0,
+      assignedDeletedRanges: 0,
+      complete: true,
+    },
+    ownership: [],
+    ceiling: null,
+    ceilingExceeded: false,
+  };
+  const result = await packetDispatchSubStage(
+    {} as never,
+    deps as never,
+    {} as never,
+    state,
+    plan as never,
+  );
+  assert.equal(state.failedExperts?.length, 1, "the empty plan is recorded as failed");
+  assert.equal(result.failed.length, 1, "the dispatch result carries the failure");
+  const log = deps.calls.errlog.find((c) => /carries no packet/.test(c.msg));
+  assert.ok(log, "the dispatch logs why the panel was empty");
 });

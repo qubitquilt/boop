@@ -36,6 +36,7 @@ import {
 } from "./chunking.ts";
 import { mergeChunkOutcomes, type ChunkOutcome } from "./chunk_merge.ts";
 import { recordUnits, unitsFromPlan } from "./reading_coverage.ts";
+import { lensContributed } from "./lens_telemetry.ts";
 import {
   FLAG_CHUNKING,
   FLAG_REVIEW_DEPTH,
@@ -144,12 +145,16 @@ async function applyDispatchDecisions(
   // The largest cost lever in the pipeline and the largest
   // quality risk, so the answer must clear a high threshold.
   if ((await isBotBump(fingerprint, ctx, deps)) !== true) return false;
-  deps.log("dispatch", "mechanical change; walkthrough-only review", {
-    names: [],
-  });
   state.dispatchedExperts = [];
   state.findings = [];
   state.lensTelemetry = [];
+  // BOOP-167: the zero-expert panel here is a decision, not a gap, so
+  // it carries its reason instead of a failure. An empty panel with no
+  // reason is what the narrate stage refuses to read as an approval.
+  // The log line reads the stored reason: its presence is the flag the
+  // guard checks, and its text is what the run log states.
+  state.dispatchEmptyReason = "mechanical change; walkthrough-only review";
+  deps.log("dispatch", state.dispatchEmptyReason, { names: [] });
   return true;
 }
 
@@ -278,6 +283,35 @@ function capPanelAtReviewDepth(deps: Deps, state: State, names: string[]): strin
   return capped;
 }
 
+// BOOP-167: an empty panel is not a clean pass. The narrate placeholder
+// reads zero findings plus zero failed experts as a real approval, so a
+// dispatch path that ran nobody must leave a failure (and the reason it
+// was empty) behind. The check is central on purpose: a new dispatch
+// path cannot quietly bypass it by forgetting its own guard.
+//
+// A deliberate zero-expert dispatch is not a gap: the BOOP-94
+// mechanical gate records `state.dispatchEmptyReason` and keeps its
+// walkthrough-only review.
+export function recordEmptyPanel(
+  deps: Deps,
+  state: State,
+  reason: string,
+  logMsg = "the expert panel was empty; this is not a clean pass",
+  logStage = "dispatch",
+): Array<{ name: string; err: unknown }> {
+  if ((state.dispatchedExperts || []).length > 0) return state.failedExperts || [];
+  if ((state.failedExperts || []).length > 0) return state.failedExperts || [];
+  if ((state.lensTelemetry || []).some(lensContributed)) {
+    return state.failedExperts || [];
+  }
+  // A deliberate zero-expert dispatch carries its reason; it is a
+  // decision (BOOP-94 mechanical), not a gap.
+  if (state.dispatchEmptyReason) return state.failedExperts || [];
+  deps.errlog(logStage, logMsg, { reason });
+  state.failedExperts = [{ name: "(no expert dispatched)", err: new Error(reason) }];
+  return state.failedExperts;
+}
+
 function failEmptyDispatch(deps: Deps, state: State): void {
   // BOOP-342: an empty dispatch is not a clean pass. Before the
   // narrate placeholder can read it as "0 findings → approval",
@@ -286,18 +320,21 @@ function failEmptyDispatch(deps: Deps, state: State): void {
   // path (BOOP-94 mechanical/bot-bump) returns above; reaching
   // here with no names means the resolved menu was empty or every
   // candidate was filtered out.
-  deps.errlog("dispatch", "dispatch resolved to zero skills; partial-failure review", {});
+  // BOOP-167 keeps this the one place a path states why its panel
+  // came out empty: `recordEmptyPanel` logs the reason and records it.
   state.dispatchedExperts = [];
   state.findings = [];
   state.lensTelemetry = [];
-  state.failedExperts = [
-    {
-      name: "(no skill dispatched)",
-      err: new Error(
-        "dispatch resolved to zero skills; the resolved menu was empty or all candidates were filtered",
-      ),
-    },
-  ];
+  // The panel is known empty, so any earlier failure list is stale
+  // (the original guard overwrote it too); clearing it lets the helper
+  // record this path's own reason.
+  state.failedExperts = undefined;
+  recordEmptyPanel(
+    deps,
+    state,
+    "dispatch resolved to zero skills; the resolved menu was empty or all candidates were filtered",
+    "dispatch resolved to zero skills; partial-failure review",
+  );
 }
 
 function recordSkippedChunkCoverage(
@@ -468,14 +505,25 @@ export async function packetDispatchSubStage(
   state.failedExperts = result.failed.map((f) => ({ name: f.name, err: f.err }));
   state.dispatchedExperts = plan.packets.map((p) => packetLensName(p.index));
   state.packetResults = result.packets;
+  // BOOP-167: a plan that carries no packet dispatches nobody. The
+  // packet dispatch returns an empty result for it, which the narrate
+  // placeholder would read as a clean pass; record the reason instead.
+  if (plan.packets.length === 0) {
+    recordEmptyPanel(
+      deps,
+      state,
+      "the review plan carries no packet",
+      "the review plan carries no packet; partial-failure review",
+    );
+  }
   // BOOP-1379: record the run's units on the coverage tracker.
   recordUnits(state.readCoverage, unitsFromPlan(plan, result.packets));
   deps.log("dispatch", "the packets answered", {
     packets: result.packets.length,
     findings: result.findings.length,
-    failed_experts: result.failed.length,
+    failed_experts: state.failedExperts?.length ?? 0,
   });
-  return result;
+  return { ...result, failed: state.failedExperts ?? result.failed };
 }
 
 // ctxWithAdjudications returns the ctx copy the expert prompt builder

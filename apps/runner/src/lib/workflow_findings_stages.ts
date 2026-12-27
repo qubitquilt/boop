@@ -674,6 +674,7 @@ type RePassResult =
   | {
       findings?: State["findings"];
       lensTelemetry?: State["lensTelemetry"];
+      failed?: Array<{ name: string; err: unknown }>;
       freshRuns?: string[];
       freshFindings?: State["findings"];
       freshTelemetry?: State["lensTelemetry"];
@@ -712,6 +713,29 @@ function mergeRePassResult(
   const freshRuns = hasFreshInfo
     ? (obj?.freshRuns || []).filter((n) => affectedSet.has(n))
     : [...affected];
+  // BOOP-167: the re-pass's failures are state, not just a field on the
+  // result. A re-pass that dispatched experts and lost every one of
+  // them used to leave state.failedExperts untouched, so the narrate
+  // placeholder could still post the clean approval. Recorded before the
+  // no-fresh-work return below: an all-failed re-pass has no fresh runs
+  // and is exactly the case this must catch. Deduped by name so a
+  // failure the first dispatch already recorded is not doubled; the
+  // latest error wins. A legacy bare-array result carries no failures.
+  const rePassFailed = legacy ? [] : obj?.failed || [];
+  if (rePassFailed.length > 0) {
+    const byName = new Map(
+      (state.failedExperts || []).map((f) => [f.name, f] as const),
+    );
+    for (const f of rePassFailed) {
+      if (!f || !f.name) continue;
+      byName.set(f.name, { name: f.name, err: f.err });
+    }
+    state.failedExperts = [...byName.values()];
+    deps.log(TAG_META_REVIEW, "re-pass failures recorded", {
+      names: rePassFailed.map((f) => f.name),
+      failedExperts: state.failedExperts.length,
+    });
+  }
   if (hasFreshInfo && freshRuns.length === 0) {
     deps.log(TAG_META_REVIEW, "re-pass skipped (no fresh work)", {
       affected,

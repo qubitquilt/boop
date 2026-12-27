@@ -1160,7 +1160,27 @@ export async function runExperts(
   shared: ExpertShared = {},
 ): Promise<RunExpertsResult> {
   if (!Array.isArray(names) || names.length === 0) {
-    return { findings: [], lensTelemetry: [], failed: [], freshRuns: [], freshFindings: [], freshTelemetry: [] };
+    // BOOP-167: an empty panel is not a silent success. This used
+    // to return a clean empty result, which read downstream as "the
+    // experts ran and found nothing" and let the narrate placeholder
+    // post a high-confidence approval for a review that dispatched
+    // nobody. The failure is recorded here, at the point the panel
+    // is empty, so every caller (the refine re-pass, the legacy
+    // meta-review re-pass, a packet dispatch) inherits it.
+    const err = new Error(
+      "the dispatch was called with an empty expert panel; no expert ran",
+    );
+    deps.errlog?.("expert", "no expert dispatched: the panel was empty", {
+      experts: 0,
+    });
+    return {
+      findings: [],
+      lensTelemetry: [],
+      failed: [{ name: "(no expert dispatched)", err }],
+      freshRuns: [],
+      freshFindings: [],
+      freshTelemetry: [],
+    };
   }
   // A duplicate name would run the same lens twice and count its
   // findings twice: the outcome map is keyed by name, so the

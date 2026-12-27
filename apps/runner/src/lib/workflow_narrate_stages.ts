@@ -36,6 +36,7 @@ import {
 } from "./reading_coverage.ts";
 import { withStreamSink } from "./streams.ts";
 import { lensContributed } from "./lens_telemetry.ts";
+import { recordEmptyPanel } from "./workflow_dispatch_stages.ts";
 import { affectedTestsMessage, availableTestsMessage } from "./setup.ts";
 import { applyIgnoredSignal } from "./prior_findings.ts";
 import { checkAttribution } from "./decisions/new.ts";
@@ -442,6 +443,19 @@ async function produceNarrateReview(
     return;
   }
   if (plan.findings.length === 0) {
+    // BOOP-167: the last line of defense. A dispatch that ran no expert
+    // and recorded no failure must never read as a clean approval here,
+    // whatever path left the panel empty. `recordEmptyPanel` keeps the
+    // deliberate zero-expert dispatch (its reason is on state) and marks
+    // everything else failed with the reason, so the partial-failure
+    // narrative and the derived coverage both see it.
+    recordEmptyPanel(
+      deps,
+      state,
+      "the dispatch produced no expert and recorded no reason",
+      "an empty expert panel reached the placeholder; not a clean pass",
+      "narrate",
+    );
     const failedExpertCount = state.failedExperts?.length ?? 0;
     deps.log("narrate", "placeholder used (0 findings)", {
       walkthrough_chars: plan.walkthrough.length,
@@ -460,7 +474,11 @@ async function produceNarrateReview(
       plan.walkthrough,
       plan.walkthroughIsPlaceholder,
       plan.narrateCtx,
-      plan.narrateDeps,
+      // The deps were built before this stage ran; a failure recorded
+      // here (or by a later dispatch path) must reach the placeholder.
+      failedExpertCount > 0
+        ? ({ ...plan.narrateDeps, failedExperts: state.failedExperts } as Deps)
+        : plan.narrateDeps,
     );
     return;
   }
