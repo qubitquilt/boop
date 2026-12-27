@@ -159,6 +159,16 @@ export default async function TenantBillingPage(props: {
               {summary.plan_limits.max_concurrent_reviews ?? "-"}
             </strong>
           </div>
+          <div>
+            <div className="text-xs text-muted-foreground">
+              Intelligence retention
+            </div>
+            <strong className="mt-1 block text-base font-medium text-foreground">
+              {(summary.plan_limits.intelligence_retention_days ?? 0) > 0
+                ? `${summary.plan_limits.intelligence_retention_days} days`
+                : "Per contract"}
+            </strong>
+          </div>
         </div>
         {summary.paused ? (
           <Alert variant="destructive" className="mt-4">

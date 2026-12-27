@@ -28,6 +28,7 @@ is multi-member; membership is tenant RBAC, not a plan axis.
 | Priority class           | `boop-low`  | `boop-medium` | `boop-medium` | `boop-high` |
 | Storage (per-repo PVC)   | 1 GB        | 30 GB      | 100 GB      | custom      |
 | Platform token budget    | BYOK-only   | $50/mo     | $200/mo     | per contract |
+| Intelligence retention   | 30 days     | 90 days    | 365 days    | per contract |
 | Packets per review       | 3           | 5          | 8           | 12          |
 | Max concurrent reviews   | 1           | 3          | 6           | 12          |
 | Deepest review depth     | base        | plus       | apex        | apex        |
@@ -66,6 +67,25 @@ is multi-member; membership is tenant RBAC, not a plan axis.
   cap only.
 - **Free** is BYOK-only: no platform-token allowance
   exists on that tier.
+
+## Intelligence retention (#463)
+
+Code intelligence that lasts PR to PR is a tier lever:
+each plan declares how long the receiver keeps a tenant's
+PR summaries, findings ledger, and repo learnings.
+
+| Tier       | Window      |
+| ---------- | ----------- |
+| Free       | 30 days     |
+| Team       | 90 days     |
+| Business   | 365 days    |
+| Enterprise | per contract (no ladder prune) |
+
+The retention tick prunes per tenant: summaries past the
+window, **resolved** findings past the window (open
+findings are live work and never pruned), and repo
+learnings not updated within the window. The billing page
+shows the window from the plan ladder.
 
 ## Unit economics
 

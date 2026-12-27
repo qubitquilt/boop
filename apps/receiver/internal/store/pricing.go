@@ -56,6 +56,13 @@ type PlanSpec struct {
 	// costs, the depth says how deep it goes. A plan buys
 	// every depth up to this one.
 	MaxReviewDepth ReviewDepth
+	// IntelligenceRetentionDays is the #463 retention window
+	// for code intelligence: PR summaries, the resolved
+	// findings ledger, and stale repo learnings older than
+	// this are pruned per tenant. Open findings are never
+	// pruned. 0 on Enterprise means per-contract (no ladder
+	// prune) — the same custom sentinel as price/storage.
+	IntelligenceRetentionDays int
 	// MaxConcurrentReviews is how many reviews the plan's
 	// tenants may have in flight at once (BOOP-551). It is
 	// the third axis of the pricing story: what a review
@@ -174,45 +181,48 @@ func (s PlanSpec) ReviewDepths() []ReviewDepth {
 // same commit.
 var planLadder = map[TenantPlan]PlanSpec{
 	PlanFree: {
-		Plan:                 PlanFree,
-		DisplayName:          "Free",
-		MonthlyPriceUSD:      0,
-		PriorityClass:        "boop-low",
-		StorageQuotaGB:       1,
-		MonthlyReviewLimit:   0,
-		PlatformTokenBudgetUSD: 0, // BYOK-only; no platform tokens (#462)
-		MaxReviewDepth:       ReviewDepthBase,
-		MaxConcurrentReviews: 1,
+		Plan:                      PlanFree,
+		DisplayName:               "Free",
+		MonthlyPriceUSD:           0,
+		PriorityClass:             "boop-low",
+		StorageQuotaGB:            1,
+		MonthlyReviewLimit:        0,
+		PlatformTokenBudgetUSD:    0, // BYOK-only; no platform tokens (#462)
+		IntelligenceRetentionDays: 30,
+		MaxReviewDepth:            ReviewDepthBase,
+		MaxConcurrentReviews:      1,
 	},
 	PlanTeam: {
-		Plan:                 PlanTeam,
-		DisplayName:          "Team",
-		MonthlyPriceUSD:      100,
-		PriorityClass:        "boop-medium",
-		StorageQuotaGB:       30,
-		MonthlyReviewLimit:   0,
-		PlatformTokenBudgetUSD: 50,
-		MaxReviewDepth:       ReviewDepthPlus,
-		MaxConcurrentReviews: 3,
+		Plan:                      PlanTeam,
+		DisplayName:               "Team",
+		MonthlyPriceUSD:           100,
+		PriorityClass:             "boop-medium",
+		StorageQuotaGB:            30,
+		MonthlyReviewLimit:        0,
+		PlatformTokenBudgetUSD:    50,
+		IntelligenceRetentionDays: 90,
+		MaxReviewDepth:            ReviewDepthPlus,
+		MaxConcurrentReviews:      3,
 	},
 	PlanBusiness: {
-		Plan:                 PlanBusiness,
-		DisplayName:          "Business",
-		MonthlyPriceUSD:      400,
-		PriorityClass:        "boop-medium",
-		StorageQuotaGB:       100,
-		MonthlyReviewLimit:   0,
-		PlatformTokenBudgetUSD: 200,
-		MaxReviewDepth:       ReviewDepthApex,
-		MaxConcurrentReviews: 6,
+		Plan:                      PlanBusiness,
+		DisplayName:               "Business",
+		MonthlyPriceUSD:           400,
+		PriorityClass:             "boop-medium",
+		StorageQuotaGB:            100,
+		MonthlyReviewLimit:        0,
+		PlatformTokenBudgetUSD:    200,
+		IntelligenceRetentionDays: 365,
+		MaxReviewDepth:            ReviewDepthApex,
+		MaxConcurrentReviews:      6,
 	},
 	PlanEnterprise: {
-		Plan:                 PlanEnterprise,
-		DisplayName:          "Enterprise",
-		MonthlyPriceUSD:      0, // custom pricing
-		PriorityClass:        "boop-high",
-		StorageQuotaGB:       0, // custom quotas; operator-set
-		MonthlyReviewLimit:   0,
+		Plan:               PlanEnterprise,
+		DisplayName:        "Enterprise",
+		MonthlyPriceUSD:    0, // custom pricing
+		PriorityClass:      "boop-high",
+		StorageQuotaGB:     0, // custom quotas; operator-set
+		MonthlyReviewLimit: 0,
 		// 0 = per-contract allowance; operator-set (#461).
 		PlatformTokenBudgetUSD: 0,
 		MaxReviewDepth:         ReviewDepthApex,

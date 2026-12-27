@@ -2928,6 +2928,7 @@ export interface components {
             billing_mode?: "platform" | "byok";
             max_review_depth?: string;
             max_concurrent_reviews?: number;
+            intelligence_retention_days?: number;
         };
         TenantConfig: {
             tenant_id?: string;

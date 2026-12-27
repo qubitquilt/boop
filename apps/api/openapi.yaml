@@ -4165,6 +4165,7 @@ components:
         billing_mode: { type: string, enum: [platform, byok] }
         max_review_depth: { type: string }
         max_concurrent_reviews: { type: integer }
+        intelligence_retention_days: { type: integer }
     TenantConfig:
       type: object
       properties:
