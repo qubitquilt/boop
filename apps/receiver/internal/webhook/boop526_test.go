@@ -29,12 +29,14 @@ import (
 )
 
 // recordingEnqueuer is a test double for ReviewEnqueuer that records
-// every enqueued (workflowID, ReviewIntent) pair and can inject a
-// failure on demand.
+// every enqueued (workflowID, ReviewIntent) pair and every canceled
+// workflow id, and can inject a failure on demand.
 type recordingEnqueuer struct {
-	mu      sync.Mutex
-	calls   []enqueuedCall
-	failErr error
+	mu        sync.Mutex
+	calls     []enqueuedCall
+	cancels   []string
+	failErr   error
+	cancelErr error
 }
 
 type enqueuedCall struct {
@@ -59,6 +61,24 @@ func (r *recordingEnqueuer) len() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.calls)
+}
+
+// CancelReview records the canceled workflow id, then returns the
+// injected error (#1602). The attempt is recorded first so a test can
+// tell "the handler called the seam" from "the handler skipped it",
+// even on the failure path.
+func (r *recordingEnqueuer) CancelReview(_ context.Context, workflowID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cancels = append(r.cancels, workflowID)
+	return r.cancelErr
+}
+
+// canceledIDs returns the workflow ids CancelReview saw, in order.
+func (r *recordingEnqueuer) canceledIDs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.cancels...)
 }
 
 func (r *recordingEnqueuer) last() enqueuedCall {

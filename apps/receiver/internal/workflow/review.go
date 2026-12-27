@@ -355,6 +355,36 @@ func (o *Orchestrator) EnqueueReview(_ context.Context, workflowID string, inten
 	return handle.GetWorkflowID(), nil
 }
 
+// CancelReview cancels a run's durable review workflow (#1602).
+//
+// A canceled run's workflow is still parked on its terminal receive, and
+// ReviewQueue runs one workflow per tenant/repo partition: until the
+// workflow is canceled, the next queued review for the repository can
+// never take the slot, whatever the run row or the Lease says.
+//
+// DBOS cancels a running or enqueued workflow by setting its status to
+// CANCELLED and keeps its queue and partition key. A workflow that
+// already completed, or never existed, is reported as
+// webhook.ErrReviewWorkflowNotFound; any other error is a failure to
+// reach DBOS or a failed cancel. The context is accepted for the seam
+// but does not bound the call: dbos.CancelWorkflow takes no caller
+// context.
+func (o *Orchestrator) CancelReview(_ context.Context, workflowID string) error {
+	if o == nil || o.dbos == nil {
+		return errors.New("the orchestrator is not running")
+	}
+	if workflowID == "" {
+		return errors.New("workflow id is required")
+	}
+	if err := dbos.CancelWorkflow(o.dbos, workflowID); err != nil {
+		if errors.Is(err, dbos.ErrNonExistentWorkflow) {
+			return fmt.Errorf("review workflow %s: %w", workflowID, webhook.ErrReviewWorkflowNotFound)
+		}
+		return fmt.Errorf("cancel review workflow %s: %w", workflowID, err)
+	}
+	return nil
+}
+
 // NotifyRunTerminal wakes a parked review workflow by sending its
 // terminal status on TerminalTopic(runID) (BOOP-527).
 //

@@ -154,6 +154,36 @@ func (h *Handler) AdminCancelRun(w http.ResponseWriter, r *http.Request) {
 		// is done.
 		h.logger.Warn("admin cancel audit", "run", id, "err", err)
 	}
+	// #1602: cancel the run's durable review workflow before the Lease
+	// is released. The workflow is parked on its terminal receive, and
+	// ReviewQueue runs one review per tenant/repo partition, so a
+	// workflow left alive keeps the partition slot even after the Lease
+	// is free: the next queued review would sit ENQUEUED with no Job
+	// until the receive times out. Canceling first lets the drain below
+	// hand the slot straight to the next review.
+	//
+	// Best-effort: a DBOS error must not turn a successful cancel into
+	// a 500. The context is detached from the request so a client
+	// disconnect does not skip the call, but it does not bound it:
+	// dbos.CancelWorkflow takes no caller context, so the wait is
+	// bounded only by the DBOS client's own retry policy. The stored
+	// workflow id is the one the completion bridge addresses; the
+	// deterministic review:<runID> is the fallback for a row enqueued
+	// before the column was written (or a run that never had a
+	// workflow, where the cancel reports ErrReviewWorkflowNotFound).
+	if h.reviewEnqueuer != nil {
+		workflowID := run.WorkflowID
+		if workflowID == "" {
+			workflowID = ReviewWorkflowID(run.ID)
+		}
+		if err := h.reviewEnqueuer.CancelReview(context.WithoutCancel(r.Context()), workflowID); err != nil {
+			if errors.Is(err, ErrReviewWorkflowNotFound) {
+				h.logger.Debug("admin cancel workflow: no workflow to cancel", "run", id, "workflow_id", workflowID)
+			} else {
+				h.logger.Warn("admin cancel workflow", "run", id, "workflow_id", workflowID, "err", err)
+			}
+		}
+	}
 	// #1447: the Job was just deleted, so the reconciler's
 	// terminal-Job pass will never see it again. Release the
 	// repo's Lease with CAS on holderIdentity == id (preserving

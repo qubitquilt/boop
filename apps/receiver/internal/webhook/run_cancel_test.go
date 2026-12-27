@@ -11,6 +11,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -30,7 +31,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
-func newRunCancelFixture(t *testing.T, objs ...runtime.Object) (*httptest.Server, *store.Store, *fake.Clientset) {
+func newRunCancelFixture(t *testing.T, objs ...runtime.Object) (*httptest.Server, *store.Store, *fake.Clientset, *Handler) {
 	t.Helper()
 	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -72,11 +73,11 @@ func newRunCancelFixture(t *testing.T, objs ...runtime.Object) (*httptest.Server
 	mux.HandleFunc("POST /api/admin/runs/{id}/cancel", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminCancelRun)))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv, st, kube
+	return srv, st, kube, wh
 }
 
 func TestAdminCancelRun(t *testing.T) {
-	srv, st, _ := newRunCancelFixture(t)
+	srv, st, _, _ := newRunCancelFixture(t)
 	pa := adminRunsFixtureToken(t)
 
 	// Anonymous → 401; member → 403.
@@ -168,7 +169,7 @@ func TestAdminCancelRun(t *testing.T) {
 // label it a failure), and the un-requested orphan past the
 // grace still lands as failed.
 func TestReconcileRunLifecycleOnce_CancelTransition(t *testing.T) {
-	srv, st, _ := newRunCancelFixture(t)
+	srv, st, _, _ := newRunCancelFixture(t)
 	_ = srv
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -244,7 +245,7 @@ func TestAdminCancelRun_ReleasesLeaseAndAllowsNextSubmission(t *testing.T) {
 		},
 	}
 
-	srv, st, kube := newRunCancelFixture(t, job, lease)
+	srv, st, kube, _ := newRunCancelFixture(t, job, lease)
 	ctx := context.Background()
 	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
 		TenantID:        "acme",
@@ -313,7 +314,7 @@ func TestAdminCancelRun_PreservesForeignLeaseHolder(t *testing.T) {
 		},
 	}
 
-	srv, st, kube := newRunCancelFixture(t, lease)
+	srv, st, kube, _ := newRunCancelFixture(t, lease)
 	ctx := context.Background()
 	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
 		TenantID:        "acme",
@@ -337,5 +338,86 @@ func TestAdminCancelRun_PreservesForeignLeaseHolder(t *testing.T) {
 	}
 	if gotLease.Spec.HolderIdentity == nil || *gotLease.Spec.HolderIdentity != foreignHolder {
 		t.Fatalf("lease holder = %v, want %q preserved (CAS)", gotLease.Spec.HolderIdentity, foreignHolder)
+	}
+}
+
+// #1602: cancelling a run cancels its durable review workflow so the
+// parked workflow stops holding the repository's queue partition. The
+// seeded run has no stored workflow_id, so the deterministic
+// review:<runID> is the id the cancel addresses.
+func TestAdminCancelRun_CancelsReviewWorkflow(t *testing.T) {
+	srv, _, _, wh := newRunCancelFixture(t)
+	enq := &recordingEnqueuer{}
+	wh.SetReviewEnqueuer(enq)
+
+	pa := adminRunsFixtureToken(t)
+	code, body := adminAPIPost(t, srv, pa, "/api/admin/runs/boop-acme-live-aaaaaaa/cancel", `{"confirm":true,"reason":"runaway"}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("cancel status = %d, want 202; body=%s", code, body)
+	}
+	got := enq.canceledIDs()
+	if len(got) != 1 || got[0] != "review:boop-acme-live-aaaaaaa" {
+		t.Errorf("canceled workflow ids = %v, want [review:boop-acme-live-aaaaaaa]", got)
+	}
+}
+
+// #1602: when the run row carries the workflow id the enqueue stored,
+// the cancel addresses that id (the same one the completion bridge
+// uses) rather than reconstructing review:<runID>.
+func TestAdminCancelRun_CancelsStoredWorkflowID(t *testing.T) {
+	srv, st, _, wh := newRunCancelFixture(t)
+	enq := &recordingEnqueuer{}
+	wh.SetReviewEnqueuer(enq)
+
+	const runID = "boop-acme-stored-ddddddd"
+	const storedID = "review:boop-acme-stored-ddddddd-attempt2"
+	if _, err := st.UpsertRun(context.Background(), store.Run{
+		ID: runID, Owner: "acme", Repo: "boop", PRNumber: 4,
+		CommitSHA: "ddddddd", Status: store.StatusRunning, StartedAt: time.Now().UTC(),
+		TenantID: "acme", WorkflowID: storedID,
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	pa := adminRunsFixtureToken(t)
+	code, body := adminAPIPost(t, srv, pa, "/api/admin/runs/"+runID+"/cancel", `{"confirm":true,"reason":"stale"}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("cancel status = %d, want 202; body=%s", code, body)
+	}
+	got := enq.canceledIDs()
+	if len(got) != 1 || got[0] != storedID {
+		t.Errorf("canceled workflow ids = %v, want [%s]", got, storedID)
+	}
+}
+
+// #1602: with the orchestrator off there is no enqueuer, and a cancel
+// still succeeds: the workflow cancel is an addition to the path, not a
+// new dependency of it.
+func TestAdminCancelRun_SucceedsWithoutWorkflowEnqueuer(t *testing.T) {
+	srv, _, _, _ := newRunCancelFixture(t)
+
+	pa := adminRunsFixtureToken(t)
+	code, body := adminAPIPost(t, srv, pa, "/api/admin/runs/boop-acme-live-aaaaaaa/cancel", `{"confirm":true,"reason":"no dbos"}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("cancel status = %d, want 202; body=%s", code, body)
+	}
+}
+
+// #1602: a failing workflow cancel is best-effort. The run is canceled
+// either way, so the response stays 202 rather than turning into a 500,
+// and the handler still called the seam with the run's workflow id.
+func TestAdminCancelRun_WorkflowCancelFailureIsBestEffort(t *testing.T) {
+	srv, _, _, wh := newRunCancelFixture(t)
+	enq := &recordingEnqueuer{cancelErr: errors.New("dbos unavailable")}
+	wh.SetReviewEnqueuer(enq)
+
+	pa := adminRunsFixtureToken(t)
+	code, body := adminAPIPost(t, srv, pa, "/api/admin/runs/boop-acme-live-aaaaaaa/cancel", `{"confirm":true,"reason":"best effort"}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("cancel status = %d, want 202 despite the workflow cancel error; body=%s", code, body)
+	}
+	got := enq.canceledIDs()
+	if len(got) != 1 || got[0] != "review:boop-acme-live-aaaaaaa" {
+		t.Errorf("canceled workflow ids = %v, want [review:boop-acme-live-aaaaaaa] (the attempt is recorded even on failure)", got)
 	}
 }

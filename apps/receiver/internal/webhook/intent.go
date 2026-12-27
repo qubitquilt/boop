@@ -208,12 +208,21 @@ func (i ReviewIntent) JobName() string {
 	})
 }
 
+// ReviewWorkflowID is the deterministic DBOS workflow id for a run id.
+//
+// It is the one derivation: the enqueue path (ReviewIntent.WorkflowID)
+// and the cancel path both use it, so the workflow a run starts is the
+// workflow a cancel addresses.
+func ReviewWorkflowID(runID string) string {
+	return "review:" + runID
+}
+
 // WorkflowID is the deterministic DBOS workflow id for this intent
 // (BOOP-526). It is stored on runs.workflow_id at enqueue time so the
 // terminal completion bridge (#1037) addresses the workflow by the
 // stored column rather than reconstructing it.
 func (i ReviewIntent) WorkflowID() string {
-	return "review:" + i.JobName()
+	return ReviewWorkflowID(i.JobName())
 }
 
 // MarshalJSON is the intent's wire form. It exists so the shape is
