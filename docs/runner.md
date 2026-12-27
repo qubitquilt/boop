@@ -202,11 +202,17 @@ dispatch** — the path a review takes when the plan cannot be produced
   always dispatches a non-empty panel (BOOP-343). An empty dispatch
   is not a clean pass: the dispatch stage records a synthetic failure
   so the narrator posts the partial-failure narrative at confidence
-  `low` (BOOP-342). A fallback run is surfaced to the author: the
-  narrate stage adds a coverage gap, the summary stage appends a
-  `**Review plan fallback:**` block naming the reason, and the
-  coverage is recorded as partial, so the merge signal is at most
-  `medium` (see "The merge signal" below).
+  `low` (BOOP-342). The same rule holds on every dispatch path
+  (BOOP-167): an empty packet plan, an empty refine re-pass, and a
+  `runExperts` call with no expert all record a failure and the reason
+  the panel was empty, and the narrate stage refuses to post the clean
+  placeholder for a panel that ran nobody. The one deliberate
+  zero-expert dispatch, the BOOP-94 mechanical gate, records its
+  reason and keeps its walkthrough-only placeholder. A fallback run is
+  surfaced to the author: the narrate stage adds a coverage gap, the
+  summary stage appends a `**Review plan fallback:**` block naming the
+  reason, and the coverage is recorded as partial, so the merge signal
+  is at most `medium` (see "The merge signal" below).
 
 - **Per-skill brief** — each dispatched skill gets a
   deterministic, facet-specific handoff (zero extra LLM
