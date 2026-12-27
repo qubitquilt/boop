@@ -928,7 +928,7 @@ function parseExpertResponse(
  * starts unverified — the finding has not been confirmed yet — and
  * the runner replaces it with the receipt once the script has run.
  */
-function parseVerification(raw: unknown): Verification | null {
+export function parseVerification(raw: unknown): Verification | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
   const script = typeof o.script === "string" ? o.script : "";

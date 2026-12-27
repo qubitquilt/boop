@@ -36,7 +36,9 @@ import { safeJsonParse } from "./json_shape.ts";
 import { looksLikeDiffRefusal } from "./walkthrough.ts";
 import { renderRuleBlock, selectRuleBindings } from "./rules/rules.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
-import { normalizeSeverity, readSkillBody, runExperts } from "./experts.ts";
+import { normalizeSeverity, parseVerification, readSkillBody, runExperts } from "./experts.ts";
+import { FLAG_VERIFICATION, isEnabled } from "./flags.ts";
+import { verifyFindings } from "./verification.ts";
 import { telemetryFromCallResult } from "./lens_telemetry.ts";
 import {
   DEFAULT_BUNDLE_QUESTION,
@@ -159,6 +161,9 @@ export function buildPacketUserPrompt(
   cards: ContractCard[],
 ): string {
   const toolsOn = toolsAvailable(ctx, deps);
+  // BOOP-320: the verification block reaches the packet prompt only
+  // when the flag is on, exactly as on the classic expert path.
+  const verificationOn = isEnabled(ctx.featureFlags ?? {}, FLAG_VERIFICATION);
   const packetBundles = normalizedPacketBundles(packet);
   const multiBundle = packetBundles.length > 1;
   return [
@@ -239,6 +244,18 @@ export function buildPacketUserPrompt(
     '      "body": "1-3 sentence prose. No Observation/Impact/Suggestion formula.",',
     '      "path": "path/to/file.ext",  // optional; omit for cross-cutting findings',
     '      "line": 42  // optional; line in the post-diff file',
+    // BOOP-320: the optional verification block. The runner executes
+    // the script under the tool guard and records the outcome on the
+    // finding, so a finding nobody checked is not trusted as Blocking.
+    ...(verificationOn
+      ? [
+          '      "verification": {  // optional; a script that checks this finding',
+          '        "description": "one line: what the script checks",',
+          '        "interpreter": "sh | python3",',
+          "        \"script\": \"the script body; it runs in the PR's working tree\",",
+          "      },",
+        ]
+      : []),
     "    }",
     "  ],",
     '  "unverified": [',
@@ -479,6 +496,13 @@ export type ParsePacketAnswerOptions = {
    * none of the packet's own bundles and falls back to the primary bundle.
    */
   onUnknownBundle?: (rawBundle: string, fallback: string, findingId: string) => void;
+  /**
+   * BOOP-320: when true, a finding's `verification` block is parsed
+   * (its script held pending execution by the caller). When absent
+   * or false the block is dropped unread, matching the classic
+   * expert path with the flag off.
+   */
+  verificationEnabled?: boolean;
 };
 
 /**
@@ -651,6 +675,13 @@ function readFindings(
     if (path) finding.path = path;
     const line = readInteger(entry["line"]);
     if (line !== null && line > 0) finding.line = line;
+    // BOOP-320: hold the packet's verification script pending
+    // execution. The script rides the finding only until
+    // verifyFindings replaces it with the receipt.
+    if (opts?.verificationEnabled) {
+      const verification = parseVerification(entry["verification"]);
+      if (verification) finding.verification = verification;
+    }
     out.push(finding);
   }
   return out;
@@ -828,7 +859,14 @@ export function makePacketExpert(
     // crash-resume attempt can re-parse it. The parse is
     // deterministic, so re-parsing is the same answer.
     await writePacketReply(deps, packet.index, text);
+    // BOOP-320: a packet is an expert like any other. When the
+    // verification flag is on, the prompt asked for a script and
+    // the parse held it; run it here under the same guard the
+    // classic path uses, so the receipt rides the finding into
+    // the gather, the cap and the narrator.
+    const verificationOn = isEnabled(ctx.featureFlags ?? {}, FLAG_VERIFICATION);
     const parsed = parsePacketAnswer(text, packet, {
+      verificationEnabled: verificationOn,
       onUnknownBundle: (rawBundle, fallback, findingId) => {
         deps.errlog?.(
           "packet",
@@ -843,8 +881,11 @@ export function makePacketExpert(
         );
       },
     });
+    const findings = verificationOn
+      ? await verifyFindings(parsed.answer.findings, ctx, deps)
+      : parsed.answer.findings;
     onAnswer({
-      answer: parsed.answer,
+      answer: { ...parsed.answer, findings },
       malformed: parsed.malformed,
       reason: parsed.reason,
     });
@@ -853,7 +894,7 @@ export function makePacketExpert(
       callResult,
       ctx.openrouterModel,
     );
-    return { findings: parsed.answer.findings, telemetry };
+    return { findings, telemetry };
   };
 }
 
