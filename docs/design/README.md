@@ -81,9 +81,9 @@ public site carries a fourth door into the tenant app.
    the first review.
 4. [tenant-app.md](./tenant-app.md) — the tenant-facing app, page by
    page.
-5. [tenant-ux-review.md](./tenant-ux-review.md): the tenant console UX
-   review (evidence, findings, and the entity model, re-issued
-   2026-11-16).
+5. [tenant-ux-review.md](./tenant-ux-review.md): the October 2026
+   tenant console UX review (evidence, findings), with its entity model
+   re-issued 2026-11-16.
 6. [admin-app.md](./admin-app.md) — the super-admin app, page by page.
 7. [mascot-prompts.md](./mascot-prompts.md) — generation prompts for
    Boop in every state, with the consistency workflow.

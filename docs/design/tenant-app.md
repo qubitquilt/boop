@@ -70,8 +70,9 @@ not the authority.
   on the left; a single right cluster holding page actions, the `⌘K`
   Command Palette trigger, and the `?` Help Guide drawer trigger
   (`HelpDrawer`). The console chrome carries no theme toggle: the theme
-  follows the system preference, and the standalone auth, signup, and
-  error pages carry a `CornerThemeToggle`.
+  starts dark and the toggle's choice persists; the system preference is
+  deliberately not consulted. The standalone auth, signup, and error
+  pages carry a `CornerThemeToggle`.
 - **Orientation & Factory surfaces:**
   - **Getting Started & Guides:** Home, Goals, Tickets, and Knowledge
     surface dismissible `GuideCallout` cards persisted in `localStorage`.
@@ -160,6 +161,12 @@ badge, the filter, and the run detail all read the same module
 - **Colour never carries a state alone.** Every badge is an icon plus a
   word. Queued reuses the pending palette and parked has its own slate;
   the word and the icon are what separate them.
+- **One exception ships today.** The Reviews table on the pull request
+  hub renders `RunStatusBadge` with the default operator audience, so its
+  rows read Pending, Queued, Parked, Completed. The latest-review card
+  above it, the runs feed, the run detail, the History tab, and the home
+  recent runs all pass `audience="tenant"`. The operator vocabulary in
+  that one tenant table is a recorded code gap, not the intended model.
 
 ## `/t/<slug>/runs`
 

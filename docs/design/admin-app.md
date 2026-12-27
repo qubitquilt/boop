@@ -12,9 +12,9 @@
 > `AppShell` from
 > [`packages/ui/src/app-shell/`](../../packages/ui/src/app-shell/)
 > at the root layout, with `AdminTopbar` in the main pane. The theme
-> follows the system preference; dark is the default, the choice
-> persists, and the standalone login and error pages carry a corner
-> theme toggle.
+> starts dark and the choice persists; the system preference is
+> deliberately not consulted, and the standalone login and error pages
+> carry a corner theme toggle.
 
 ## Audience and auth
 
@@ -86,11 +86,14 @@ a sidebar widget.
 
 ## `/login`
 
-Centered card: the square brand mark, "BoopPr platform admin", the
-subtitle "GitHub org owners only", and one `Sign in with GitHub`
-button. No tenant context, no signup link: this door is not for
-customers. The card renders inside the shell but without the workspace
-context a signed-in admin has.
+A full-screen centered column, 420px wide: a corner theme toggle, the
+vector pug head beside the `BoopPr admin` / `Platform` lockup, and a
+`Surface` titled `Sign in` with the subtitle `GitHub org owners only`.
+The copy asks for a GitHub account and says you must own the BoopPr
+organization; the one action is `Sign in with GitHub`. No tenant
+context, no signup link: this door is not for customers. The page
+renders outside the `AppShell`: `AdminChrome` returns it bare, so there
+is no sidebar and no topbar.
 
 ## `/tenants`
 
@@ -176,15 +179,15 @@ seconds while the tab is visible, and carries a `Refresh` button.
 Every section uses the same columns and the same `RunStatusBadge` as
 the runs list:
 
-| Column       | Rule                                                                                             |
-| ------------ | ------------------------------------------------------------------------------------------------ |
-| Waited       | Elapsed from `enqueued_at`, never from `started_at` or `created_at`. The only coloured column.   |
-| Running for  | Elapsed from `started_at`. Never coloured: a running Job at forty minutes is normal.             |
-| State        | The shared operator badge and label map. An unknown state reads "No runner", never "Unroutable". |
-| Profile      | The runner profile that executed the run, as `ProfileBadge`.                                     |
-| Tenant       | Links to the tenant detail.                                                                      |
-| Repo / PR    | `owner/repo#N`, linking to the run, plus a GitHub pull-request link.                             |
-| Final column | What the run waits behind, its park reason, or an `Open run` link in the Running section.        |
+| Column       | Rule                                                                                                                              |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| Waited       | Elapsed from `enqueued_at`, never from `started_at` or `created_at`. The only coloured column.                                    |
+| Running for  | Elapsed from `started_at`. Never coloured: a running Job at forty minutes is normal.                                              |
+| State        | The shared operator badge and label map. An unknown state reads "No runner", never "Unroutable".                                  |
+| Profile      | The runner profile that executed the run, as `ProfileBadge`.                                                                      |
+| Tenant       | Links to the tenant detail.                                                                                                       |
+| Repo / PR    | `owner/repo#N`, linking to the run, plus a GitHub pull-request link.                                                              |
+| Final column | What the run waits behind or its park reason, each with an `Open run` link; the Running section's final column is the link alone. |
 
 A wait past 30 minutes paints `tier-followup` amber. It never paints
 red: a queue wait is a ceiling, not a failure, and the cap is a
@@ -245,9 +248,10 @@ The full trace. The header is a `Surface` titled by the run id and
 sub-titled `owner/repo#PR · <short commit>`, carrying the operator
 `RunStatusBadge`, the `ProfileBadge`, a tenant link (or `legacy run`), a
 GitHub PR link, the started / ended / duration line, a `stalled?` chip
-when a running run has had no heartbeat for over 90 seconds, the failure
-class and error tail, lineage chips (`parent`, `superseded by`), and a
-link to the tenant page for the run's findings and feedback. The tabs
+when a running run's last heartbeat is more than 90 seconds old (or
+absent), the failure class and error tail, lineage chips (`parent`,
+`superseded by`), and a link to the tenant page for the run's findings
+and feedback. The tabs
 are Overview, Stages, Telemetry, Artifacts, and Log: artifacts and logs
 are operator surfaces, which is why the tenant console has neither.
 

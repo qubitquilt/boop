@@ -31,10 +31,12 @@ and the marketing site both load the generated CSS and nothing else.
 | `app.booppr.com` (tenant)     | Light or Dark |                                        |
 | `admin.booppr.com` (platform) | Light or Dark |                                        |
 
-The theme follows the reader's system preference and can be overridden per
-surface; the choice persists. **Dark is the default** — the product shipped
-dark for two years, and a reader who never touches the toggle keeps what
-they had.
+The theme starts dark and can be overridden per surface; the choice
+persists. The system preference is deliberately not consulted: the
+provider leaves `enableSystem` off, so the toggle never offers it and
+there is no second, dead setting. **Dark is the default** because the
+product shipped dark for two years, and a reader who never touches the
+toggle keeps what they had.
 
 The apps are dense on purpose: developers live here, density beats
 decoration. The marketing site breathes, but on the same canvas. The voice
