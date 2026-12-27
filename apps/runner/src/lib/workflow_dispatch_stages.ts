@@ -145,16 +145,16 @@ async function applyDispatchDecisions(
   // The largest cost lever in the pipeline and the largest
   // quality risk, so the answer must clear a high threshold.
   if ((await isBotBump(fingerprint, ctx, deps)) !== true) return false;
-  deps.log("dispatch", "mechanical change; walkthrough-only review", {
-    names: [],
-  });
   state.dispatchedExperts = [];
   state.findings = [];
   state.lensTelemetry = [];
   // BOOP-167: the zero-expert panel here is a decision, not a gap, so
   // it carries its reason instead of a failure. An empty panel with no
   // reason is what the narrate stage refuses to read as an approval.
+  // The log line reads the stored reason: its presence is the flag the
+  // guard checks, and its text is what the run log states.
   state.dispatchEmptyReason = "mechanical change; walkthrough-only review";
+  deps.log("dispatch", state.dispatchEmptyReason, { names: [] });
   return true;
 }
 

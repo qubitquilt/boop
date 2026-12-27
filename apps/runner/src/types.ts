@@ -1612,7 +1612,8 @@ export type State = {
   // by the walkthrough alone, and that zero-expert panel is a
   // decision, not a gap. An empty panel with no reason and no failed
   // expert is a failure (BOOP-167): the narrate stage marks it
-  // failed before it can post the clean placeholder.
+  // failed before it can post the clean placeholder. The presence of
+  // the field is the flag; its text is the reason the run log states.
   dispatchEmptyReason?: string;
 
   // Findings the narrator folded into another finding's row

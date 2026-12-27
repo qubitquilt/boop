@@ -868,3 +868,125 @@ test("fix stage: gate never fails the run (skip is a normal outcome)", async () 
 });
 
 // --- BOOP-438: snippet-anchored inline resolution ------------------------
+
+// --- BOOP-167: an all-failed refine re-pass is not a clean pass ----------
+
+test("an empty refine re-pass records its failures and never posts the clean placeholder (BOOP-167)", async () => {
+  // The refine re-pass is a second dispatch of the affected experts. When
+  // every one of them fails, the result's `failed` list is the only
+  // evidence the audit did not run again. It used to be dropped, so
+  // state.failedExperts stayed as the first dispatch left it and the
+  // narrate placeholder read the empty finding list as an approval.
+  const findings = canon5Findings();
+  const telemetry = canon5Telemetry();
+  let dispatchCalls = 0;
+  const deps = recordingDeps();
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    pickExperts: () => ["scenario-walk"],
+    runExperts: async () => {
+      dispatchCalls += 1;
+      if (dispatchCalls === 1) {
+        return {
+          findings: [findings[0]],
+          lensTelemetry: [telemetry[0]],
+          failed: [],
+          freshRuns: ["scenario-walk"],
+          freshFindings: [findings[0]],
+          freshTelemetry: [telemetry[0]],
+        };
+      }
+      // The re-pass: the pool dispatched the expert and it failed.
+      return {
+        findings: [],
+        lensTelemetry: [],
+        failed: [
+          {
+            name: "scenario-walk",
+            err: new Error("402 in-flight budget exhausted"),
+          },
+        ],
+        freshRuns: [],
+        freshFindings: [],
+        freshTelemetry: [],
+      };
+    },
+    validateFindings: async () => [
+      { id: findings[0]!.id, verdict: "rejected" as const, reason: "does not hold" },
+    ],
+    gather: (f: unknown[]) => f,
+  };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    overrides as never,
+    state as never,
+  );
+
+  assert.equal(dispatchCalls, 2, "the refine re-pass dispatched the affected expert");
+  assert.deepEqual(
+    (state.failedExperts as Array<{ name: string }>).map((f) => f.name),
+    ["scenario-walk"],
+    "the re-pass's failure must reach state.failedExperts",
+  );
+  assert.equal(
+    deps.calls.log.some((l: { stage: string; msg: string }) => l.msg === "re-pass failures recorded"),
+    true,
+    "the merge must state that it recorded the failures",
+  );
+  const review = state.review as { summary: string; confidence: string };
+  assert.doesNotMatch(review.summary, /No blocking issues found/);
+  assert.match(review.summary, /not an approval/i);
+  assert.equal(review.confidence, "low");
+});
+
+test("a failure the first dispatch already recorded is not doubled by the re-pass (BOOP-167)", async () => {
+  // Dedupe by name: the snapshot's failed list carries names from earlier
+  // attempts, so a re-pass that reports the same expert again must replace
+  // the row, not append a second one.
+  const findings = canon5Findings();
+  let dispatchCalls = 0;
+  const deps = recordingDeps();
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    pickExperts: () => ["scenario-walk"],
+    runExperts: async () => {
+      dispatchCalls += 1;
+      if (dispatchCalls === 1) {
+        return {
+          findings: [findings[0]],
+          lensTelemetry: [],
+          failed: [{ name: "scenario-walk", err: new Error("first attempt") }],
+          freshRuns: ["scenario-walk"],
+          freshFindings: [findings[0]],
+          freshTelemetry: [],
+        };
+      }
+      return {
+        findings: [],
+        lensTelemetry: [],
+        failed: [{ name: "scenario-walk", err: new Error("second attempt") }],
+        freshRuns: [],
+        freshFindings: [],
+        freshTelemetry: [],
+      };
+    },
+    validateFindings: async () => [
+      { id: findings[0]!.id, verdict: "rejected" as const, reason: "does not hold" },
+    ],
+    gather: (f: unknown[]) => f,
+  };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    overrides as never,
+    state as never,
+  );
+  const failed = state.failedExperts as Array<{ name: string; err: unknown }>;
+  assert.equal(failed.length, 1, "one row per expert, not one per attempt");
+  assert.match(String(failed[0]!.err), /second attempt/);
+});
