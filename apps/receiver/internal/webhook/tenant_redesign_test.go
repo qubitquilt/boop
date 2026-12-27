@@ -272,7 +272,7 @@ func TestTenantMinedRules_ApproveDeleteAndRiskAreas(t *testing.T) {
 		LineStart:     40,
 		LineEnd:       52,
 		FixingPR:      "142",
-		BugKind:       "key_rotation",
+		BugKind:       "security",
 		SeverityAtFix: "blocking",
 	}); err != nil {
 		t.Fatalf("seed risk area: %v", err)
@@ -285,7 +285,7 @@ func TestTenantMinedRules_ApproveDeleteAndRiskAreas(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &riskResp); err != nil || len(riskResp.RiskAreas) != 1 {
 		t.Fatalf("risk areas decode (expected 1 row): %+v err=%v", riskResp, err)
 	}
-	if ra := riskResp.RiskAreas[0]; ra.Path != "internal/auth/session.go" || ra.FixingPr != "142" || ra.BugKind != "key_rotation" {
+	if ra := riskResp.RiskAreas[0]; ra.Path != "internal/auth/session.go" || ra.FixingPr != "142" || ra.BugKind != "security" {
 		t.Fatalf("unexpected risk area mapping: %+v", ra)
 	}
 }
