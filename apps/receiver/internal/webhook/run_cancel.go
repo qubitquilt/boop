@@ -154,6 +154,32 @@ func (h *Handler) AdminCancelRun(w http.ResponseWriter, r *http.Request) {
 		// is done.
 		h.logger.Warn("admin cancel audit", "run", id, "err", err)
 	}
+	// #1602: cancel the run's durable review workflow before the Lease
+	// is released. The workflow is parked on its terminal receive, and
+	// ReviewQueue runs one review per tenant/repo partition, so a
+	// workflow left alive keeps the partition slot even after the Lease
+	// is free: the next queued review would sit ENQUEUED with no Job
+	// until the receive times out. Canceling first lets the drain below
+	// hand the slot straight to the next review.
+	//
+	// Best-effort with a detached timeout, like the Lease release: a
+	// client disconnect after the cancel must not skip it, and a DBOS
+	// error must not turn a successful cancel into a 500. The stored
+	// workflow id is the one the completion bridge addresses; the
+	// deterministic review:<runID> is the fallback for a row enqueued
+	// before the column was written (or a run that never had a
+	// workflow, where the cancel is a logged no-op).
+	if h.reviewEnqueuer != nil {
+		workflowID := run.WorkflowID
+		if workflowID == "" {
+			workflowID = "review:" + run.ID
+		}
+		wfCtx, wfCancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeQueryTimeout)
+		if err := h.reviewEnqueuer.CancelReview(wfCtx, workflowID); err != nil {
+			h.logger.Warn("admin cancel workflow", "run", id, "workflow_id", workflowID, "err", err)
+		}
+		wfCancel()
+	}
 	// #1447: the Job was just deleted, so the reconciler's
 	// terminal-Job pass will never see it again. Release the
 	// repo's Lease with CAS on holderIdentity == id (preserving

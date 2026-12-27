@@ -89,3 +89,39 @@ func TestBOOP526_EnqueueReviewPartitionedIdempotentAndFast(t *testing.T) {
 		t.Errorf("submit creates = %d, want 1 (idempotent re-enqueue must not create a second workflow)", submit.creates)
 	}
 }
+
+// TestBOOP1602_CancelReviewStopsEnqueuedWorkflow pins the cancel edge
+// against a real DBOS instance (#1602): a review enqueued on the review
+// queue reaches CANCELLED, so its partition slot is freed without
+// waiting for the terminal receive to time out.
+func TestBOOP1602_CancelReviewStopsEnqueuedWorkflow(t *testing.T) {
+	dsn := pgtest.Fresh(t, func(ctx context.Context, dsn string) error { return nil })
+	submit := newFakeSubmitEdge(1800)
+	rec := newRecordingStore()
+	orchestrator := startReviewOrchestrator(t, dsn, submit, rec)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = orchestrator.Shutdown(ctx, 5*time.Second)
+	})
+
+	intent := reviewIntentForTest()
+	wfID := intent.WorkflowID()
+	if _, err := orchestrator.EnqueueReview(context.Background(), wfID, intent); err != nil {
+		t.Fatalf("EnqueueReview: %v", err)
+	}
+	if err := orchestrator.CancelReview(context.Background(), wfID); err != nil {
+		t.Fatalf("CancelReview: %v", err)
+	}
+	handle, err := dbos.RetrieveWorkflow[TerminalOutcome](orchestrator.DBOS(), wfID)
+	if err != nil {
+		t.Fatalf("RetrieveWorkflow: %v", err)
+	}
+	status, err := handle.GetStatus()
+	if err != nil {
+		t.Fatalf("GetStatus: %v", err)
+	}
+	if status.Status != dbos.WorkflowStatusCancelled {
+		t.Errorf("workflow status = %q, want %q", status.Status, dbos.WorkflowStatusCancelled)
+	}
+}

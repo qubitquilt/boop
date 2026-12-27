@@ -23,12 +23,18 @@ import (
 )
 
 // ReviewEnqueuer enqueues a resolved ReviewIntent on the durable
-// orchestrator's review queue (BOOP-526).
+// orchestrator's review queue (BOOP-526) and cancels a run's workflow
+// when the run is canceled (#1602).
 //
 // *workflow.Orchestrator satisfies it; unit tests inject a recording
 // fake. It is nil when BOOP_ORCHESTRATOR_DBOS is off.
 type ReviewEnqueuer interface {
 	EnqueueReview(ctx context.Context, workflowID string, intent ReviewIntent) (string, error)
+	// CancelReview stops a run's durable review workflow. It is what
+	// frees the review queue's partition slot: the queue runs one
+	// review per tenant/repo, and a workflow parked on its terminal
+	// receive holds that slot until it is canceled or times out.
+	CancelReview(ctx context.Context, workflowID string) error
 }
 
 // SetReviewEnqueuer attaches the durable orchestrator's enqueue edge to
