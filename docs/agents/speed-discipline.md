@@ -25,6 +25,7 @@ queue is tracked separately below.
 | `docs-format`                                 | seconds (new)                                                                                                                                                                                                                                       | 2 min              |
 | `ci-runner-guard`                             | seconds (new, BOOP-378)                                                                                                                                                                                                                             | 2 min              |
 | `e2e` CodeceptJS (79 scenarios)               | 2 m44 s (job, 2026-10-17)                                                                                                                                                                                                                           | 10 min             |
+| `a11y-gate` (BOOP-544)                        | 6 m11 s job, 4 m45 s gate step (2026-12-27, run 52141271644); 2 m23 s job / 58 s gate step post-fix (PR #1606 run 52148003676)                                                                                                                      | 5 min              |
 | `build-receiver` / `build-runner` image build | 1 m02 s / 2 m53 s                                                                                                                                                                                                                                   | 10 min             |
 | `make -C apps/receiver test` (the test job)   | 2 m10 s–2 m39 s over repeated runs (2026-11-05, `boop-pg-runner-set`, BOOP-497); the `go test` step is a stable 93–96 s of that, the rest checkout + toolchain restore. Before it: 9 m48 s same day, 6 m55 s (2026-10-17), 12 m17 s–14 m41 s hosted | 10 min             |
 | `sonarqube` (coverage jobs + scan)            | not yet measured (added 2026-10-29; the receiver suite was its long pole at ~7 min, ~1 m 20 s locally after BOOP-497; jobs run in parallel)                                                                                                         | 15 min             |
@@ -67,7 +68,7 @@ in compliance. A silent slow spot is not.
 
 ## Known violations (flagged) and accepted capacity
 
-Flagged violations (ticket + mitigation): none open.
+Flagged violations (ticket + mitigation): the `a11y-gate` bullet below (#1605) — budget met on its PR run, stays open until the first main-branch run with the fix is measured.
 
 - **The receiver test job regrew past its old baseline (BOOP-497).**
   Measured 9 m48 s on 2026-11-05, 2 m53 s over the 6 m55 s recorded
@@ -83,6 +84,7 @@ Flagged violations (ticket + mitigation): none open.
   remaining lever is a broader `t.Parallel()` pass over the webhook
   tests (its 90 s is the critical path), and that is its own change
   with its own measurement.
+- **The a11y-gate had no recorded baseline and ran 6 m11 s (found 2026-12-27).** The state checker re-measured the same four gradient-backed avatars in every one of its 214 audits (856 pairs of full-viewport screenshots, ~215 s of the 251 s section). The fix caches a resting measurement by style signature and re-measures only on a style change: locally one harness page went 174 s → 33 s with byte-identical checker output, and the full gate passes in 85 s. Budget is 5 min in the table above, met on the PR run: 2 m23 s job against the 6 m11 s baseline. Remaining levers, deliberately not in the same change: clipped screenshots in the focus checker, a filtered workspace install, and dropping the web-app trigger paths the gate never reads.
 - **The receiver suite cleared its budget on 2026-10-17 (BOOP-376).**
   `build-receiver`'s test job moved off GitHub-hosted runners onto
   `boop-pg-runner-set` and measured 6 m55 s on PR #551, against
