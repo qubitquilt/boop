@@ -874,10 +874,10 @@ when every build is green — publishes the release and then dispatches one dige
 at that version. A failed wave publishes nothing, dispatches no
 sync, leaves the draft unpublished, and burns the tag; finish the
 failed builds at the tag by hand, publish, and dispatch the sync,
-or fix forward with a new version. Full
-burned; finish by hand or fix forward with a new version. Full
-semantics live in
-[deployment.md](./deployment.md#release-workflow-cutting-the-tag).
+or fix forward with a new version. Full semantics live in
+[deployment.md](./deployment.md#release-workflow-cutting-the-tag);
+the step-by-step operator procedure is the
+[release runbook](./release-runbook.md).
 
 ## Common dev tasks
 
