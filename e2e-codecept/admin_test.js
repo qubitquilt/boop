@@ -153,7 +153,7 @@ Scenario("a row click previews the run, and the inspector opens the detail", asy
       if (Date.now() > deadline) throw new Error("the inspector did not show the run");
     }
   });
-  await seeTextLoose(I, "Boop review verdict");
+  await seeTextLoose(I, "Run completed");
 
   // And the inspector's link leads to the full trace.
   const detail = /\/runs\/run-staged-1$/;

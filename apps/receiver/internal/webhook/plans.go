@@ -451,7 +451,7 @@ func (h *Handler) TenantGoalPlanKickoff(w http.ResponseWriter, r *http.Request) 
 		h.logger.Warn("audit goal.plan.kickoff", "tenant", tenantID, "err", err)
 	}
 	writeJSON(w, http.StatusAccepted, openapi.KickoffPlanResponse{
-		Status:     openapi.KickoffPlanResponseStatus("queued"),
+		Status:     "queued",
 		WorkflowId: wfID,
 		RunId:      intent.RunID(),
 		GoalId:     goal.ID,

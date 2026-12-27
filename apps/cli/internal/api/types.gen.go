@@ -124,11 +124,6 @@ const (
 	GoalStateMet       GoalState = "met"
 )
 
-// Defines values for KickoffPlanResponseStatus.
-const (
-	KickoffPlanResponseStatusQueued KickoffPlanResponseStatus = "queued"
-)
-
 // Defines values for MemberRoleRequestRole.
 const (
 	MemberRoleRequestRoleAdmin  MemberRoleRequestRole = "admin"
@@ -542,11 +537,11 @@ const (
 
 // Defines values for TrackedPRReviewStatus.
 const (
-	Failed   TrackedPRReviewStatus = "failed"
-	InFlight TrackedPRReviewStatus = "in_flight"
-	None     TrackedPRReviewStatus = "none"
-	Reviewed TrackedPRReviewStatus = "reviewed"
-	Skipped  TrackedPRReviewStatus = "skipped"
+	TrackedPRReviewStatusFailed   TrackedPRReviewStatus = "failed"
+	TrackedPRReviewStatusInFlight TrackedPRReviewStatus = "in_flight"
+	TrackedPRReviewStatusNone     TrackedPRReviewStatus = "none"
+	TrackedPRReviewStatusReviewed TrackedPRReviewStatus = "reviewed"
+	TrackedPRReviewStatusSkipped  TrackedPRReviewStatus = "skipped"
 )
 
 // Defines values for TriageOutcome.
@@ -1506,14 +1501,13 @@ type Initiative struct {
 
 // KickoffPlanResponse defines model for KickoffPlanResponse.
 type KickoffPlanResponse struct {
-	GoalId     string                    `json:"goal_id"`
-	RunId      string                    `json:"run_id"`
-	Status     KickoffPlanResponseStatus `json:"status"`
-	WorkflowId string                    `json:"workflow_id"`
-}
+	GoalId string `json:"goal_id"`
+	RunId  string `json:"run_id"`
 
-// KickoffPlanResponseStatus defines model for KickoffPlanResponse.Status.
-type KickoffPlanResponseStatus string
+	// Status Workflow kickoff status ("queued").
+	Status     string `json:"status"`
+	WorkflowId string `json:"workflow_id"`
+}
 
 // KnowledgeEntry One thing the learning runner learned about a confirmed theme, with
 // provenance (BOOP-575, #1085): the run it came from, the ticket or

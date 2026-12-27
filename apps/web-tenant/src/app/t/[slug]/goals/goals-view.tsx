@@ -16,7 +16,6 @@ import {
   Surface,
   SurfaceHeaderTitle,
   Tabs,
-  TextArea,
 } from "@boop/ui";
 import {
   BoopApiError,

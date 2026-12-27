@@ -47,7 +47,7 @@ export function RunsTab({ tenantId }: { tenantId: string }) {
                     href={`/runs/${encodeURIComponent(r.id)}`}
                     className="font-mono text-xs text-link hover:underline"
                   >
-                    {r.id.slice(0, 8)}
+                    {r.id}
                   </Link>
                 ) : (
                   "—"

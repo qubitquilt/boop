@@ -43,7 +43,7 @@ export default async function LoginPage(
 
   return (
     <div className={PAGE}>
-      <h1 className="sr-only">Sign in to BoopPr admin</h1>
+      <h1 className="sr-only">Sign in</h1>
       <div className="w-full max-w-[420px]">
         <CornerThemeToggle />
         <div className="mb-6 flex items-center justify-center gap-2.5">

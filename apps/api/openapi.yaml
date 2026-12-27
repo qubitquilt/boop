@@ -6420,7 +6420,7 @@ components:
       type: object
       required: [status, workflow_id, run_id, goal_id]
       properties:
-        status: { type: string, enum: [queued] }
+        status: { type: string, description: 'Workflow kickoff status ("queued").' }
         workflow_id: { type: string }
         run_id: { type: string }
         goal_id: { type: string }

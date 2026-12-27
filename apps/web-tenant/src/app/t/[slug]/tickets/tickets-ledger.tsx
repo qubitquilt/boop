@@ -79,6 +79,9 @@ export function TicketsLedger({
   goals = [],
   themes = [],
   repos = [],
+  goalsUnavailable = false,
+  themesUnavailable = false,
+  reposUnavailable = false,
 }: {
   slug: string;
   initialTickets: Ticket[];
@@ -87,6 +90,9 @@ export function TicketsLedger({
   goals?: Goal[];
   themes?: Theme[];
   repos?: TenantRepo[];
+  goalsUnavailable?: boolean;
+  themesUnavailable?: boolean;
+  reposUnavailable?: boolean;
 }) {
   const {
     query,
@@ -445,6 +451,20 @@ export function TicketsLedger({
                 <AlertDescription>{createError}</AlertDescription>
               </Alert>
             ) : null}
+            {goalsUnavailable || themesUnavailable || reposUnavailable ? (
+              <Alert variant="destructive" role="alert">
+                <AlertDescription>
+                  Could not load{" "}
+                  {[
+                    ...(goalsUnavailable ? ["goals"] : []),
+                    ...(themesUnavailable ? ["themes"] : []),
+                    ...(reposUnavailable ? ["repositories"] : []),
+                  ].join(", ")}
+                  . Those pickers are temporarily unavailable; you can still create
+                  a ticket without linking them.
+                </AlertDescription>
+              </Alert>
+            ) : null}
             <FormField id="new-ticket-title" label="Title">
               <Input
                 value={newTitle}
@@ -463,15 +483,23 @@ export function TicketsLedger({
                 disabled={createBusy}
               />
             </FormField>
-            {repos.length > 0 ? (
+            {reposUnavailable || repos.length > 0 ? (
               <FormField id="new-ticket-repo" label="Repository (optional)">
-                <Select value={newRepo} onValueChange={setNewRepo} disabled={createBusy}>
+                <Select
+                  value={newRepo}
+                  onValueChange={setNewRepo}
+                  disabled={createBusy || reposUnavailable}
+                >
                   <SelectTrigger id="new-ticket-repo">
-                    <SelectValue placeholder="None" />
+                    <SelectValue
+                      placeholder={reposUnavailable ? "Repositories unavailable" : "None"}
+                    />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
-                      <SelectItem value="__none__">None</SelectItem>
+                      <SelectItem value="__none__">
+                        {reposUnavailable ? "Repositories unavailable" : "None"}
+                      </SelectItem>
                       {repos.map((r) => {
                         const key = `${r.owner}/${r.name}`;
                         return (
@@ -486,13 +514,21 @@ export function TicketsLedger({
               </FormField>
             ) : null}
             <FormField id="new-ticket-goal" label="Link to goal (optional)">
-              <Select value={newGoalId} onValueChange={setNewGoalId} disabled={createBusy}>
+              <Select
+                value={newGoalId}
+                onValueChange={setNewGoalId}
+                disabled={createBusy || goalsUnavailable}
+              >
                 <SelectTrigger id="new-ticket-goal">
-                  <SelectValue placeholder="No goal yet" />
+                  <SelectValue
+                    placeholder={goalsUnavailable ? "Goals unavailable" : "No goal yet"}
+                  />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value="__none__">No goal yet</SelectItem>
+                    <SelectItem value="__none__">
+                      {goalsUnavailable ? "Goals unavailable" : "No goal yet"}
+                    </SelectItem>
                     {goals.map((g) => (
                       <SelectItem key={g.id} value={g.id}>
                         {g.title}
@@ -503,13 +539,21 @@ export function TicketsLedger({
               </Select>
             </FormField>
             <FormField id="new-ticket-theme" label="Product theme (optional)">
-              <Select value={newThemeId} onValueChange={setNewThemeId} disabled={createBusy}>
+              <Select
+                value={newThemeId}
+                onValueChange={setNewThemeId}
+                disabled={createBusy || themesUnavailable}
+              >
                 <SelectTrigger id="new-ticket-theme">
-                  <SelectValue placeholder="No theme" />
+                  <SelectValue
+                    placeholder={themesUnavailable ? "Themes unavailable" : "No theme"}
+                  />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value="__none__">No theme</SelectItem>
+                    <SelectItem value="__none__">
+                      {themesUnavailable ? "Themes unavailable" : "No theme"}
+                    </SelectItem>
                     {themes
                       .filter((t) => t.state !== "archived")
                       .map((t) => (

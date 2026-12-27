@@ -16,6 +16,7 @@ import {
 import {
   Tooltip,
   TooltipContent,
+  TooltipProvider,
   TooltipTrigger,
 } from "../components/ui/tooltip";
 import { IconButton } from "../icon-button";
@@ -427,6 +428,7 @@ export function AppShell({
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   return (
+    <TooltipProvider delayDuration={200}>
     <div
       data-boop-shell
       style={{
@@ -580,5 +582,6 @@ export function AppShell({
         {children}
       </main>
     </div>
+    </TooltipProvider>
   );
 }

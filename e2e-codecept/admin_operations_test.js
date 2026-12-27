@@ -194,13 +194,9 @@ Scenario("deleting a row confirms, then sends the DELETE", async ({ I }) => {
     }
     route.continue();
   });
-  await I.usePlaywrightTo("accept the delete confirm", async ({ page }) => {
-    page.once("dialog", (dialog) => {
-      void dialog.accept();
-    });
-  });
-
   I.click({ role: "button", name: "Delete", exact: true });
+  await seeTextLoose(I, "Delete feature flag override");
+  I.click({ role: "button", name: "Delete flag", exact: true });
   await waitFor(I, () => deleted !== null, "the flag DELETE");
   if (!deleted.includes("/acme/code_graph")) {
     throw new Error(`DELETE went to ${deleted}`);
@@ -215,7 +211,7 @@ Scenario("the secrets, billing, runs, and reports tabs render their slices", asy
   await openAdmin(I, "/tenants/acme");
 
   I.click('[data-testid="boop-tab-secrets"]');
-  await seeTextLoose(I, "No tenant secrets registered");
+  await seeTextLoose(I, "Credentials & secrets");
 
   I.click('[data-testid="boop-tab-billing"]');
   await seeTextLoose(I, "Spend vs budget");
@@ -234,7 +230,7 @@ Scenario("the secrets, billing, runs, and reports tabs render their slices", asy
 
   I.click('[data-testid="boop-tab-reports"]');
   await seeTextLoose(I, "claude-3-opus");
-  I.click({ role: "button", name: "by-skill", exact: true });
+  I.click({ role: "button", name: "By skill", exact: true });
   await seeTextLoose(I, "deep");
   I.seeNoConsoleErrors();
 });

@@ -38,14 +38,10 @@ func repoLearningOpenAPI(l store.RepoLearnings) openapi.RepoLearning {
 }
 
 func minedRuleOpenAPI(r store.MinedRule) openapi.MinedRule {
-	prs := []int{}
-	if len(r.SourcePRs) > 0 {
-		_ = json.Unmarshal(r.SourcePRs, &prs)
-	}
 	return openapi.MinedRule{
 		Id:         r.ID,
 		RuleBody:   r.RuleBody,
-		SourcePrs:  prs,
+		SourcePrs:  parseSourcePRs(r.SourcePRs),
 		Confidence: r.Confidence,
 		Approved:   r.Approved,
 		ApprovedBy: r.ApprovedBy,

@@ -22,20 +22,20 @@ export default async function TenantTicketsPage(props: {
   const goalsPromise = serverGet<TenantGoalsResponse>(
     `/api/tenants/${encodeURIComponent(slug)}/goals`,
   )
-    .then((b) => b.goals ?? [])
-    .catch(() => []);
+    .then((b) => ({ items: b.goals ?? [], unavailable: false }))
+    .catch(() => ({ items: [] as TenantGoalsResponse["goals"], unavailable: true }));
   const themesPromise = serverGet<TenantThemesResponse>(
     `/api/tenants/${encodeURIComponent(slug)}/themes`,
   )
-    .then((b) => b.themes ?? [])
-    .catch(() => []);
+    .then((b) => ({ items: b.themes ?? [], unavailable: false }))
+    .catch(() => ({ items: [] as TenantThemesResponse["themes"], unavailable: true }));
   const reposPromise = serverGet<TenantReposResponse>(
     `/api/tenants/${encodeURIComponent(slug)}/repos`,
   )
-    .then((b) => b.repos ?? [])
-    .catch(() => []);
+    .then((b) => ({ items: b.repos ?? [], unavailable: false }))
+    .catch(() => ({ items: [] as TenantReposResponse["repos"], unavailable: true }));
 
-  const [goals, themes, repos] = await Promise.all([
+  const [goalsResult, themesResult, reposResult] = await Promise.all([
     goalsPromise,
     themesPromise,
     reposPromise,
@@ -61,9 +61,12 @@ export default async function TenantTicketsPage(props: {
       initialTickets={initial?.tickets ?? []}
       initialCursor={initial?.next_cursor ?? null}
       initialError={initialError}
-      goals={goals}
-      themes={themes}
-      repos={repos}
+      goals={goalsResult.items}
+      themes={themesResult.items}
+      repos={reposResult.items}
+      goalsUnavailable={goalsResult.unavailable}
+      themesUnavailable={themesResult.unavailable}
+      reposUnavailable={reposResult.unavailable}
     />
   );
 }

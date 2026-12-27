@@ -129,8 +129,9 @@ code { font: 400 14px/1.5 var(--boop-font-mono); }
 .hero-inner {
   position: relative;
   max-width: var(--maxw); margin: 0 auto; padding: 96px var(--gutter) 88px;
-  display: grid; grid-template-columns: 1fr; gap: 48px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 48px;
 }
+.hero-inner > * { min-width: 0; }
 @media (min-width: 1024px) {
   .hero-inner { grid-template-columns: minmax(0, 60ch) 1fr; align-items: center; }
 }
@@ -180,7 +181,10 @@ section[id] { scroll-margin-top: 80px; }
 .artifact-grid {
   display: grid;
   gap: 16px;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
+}
+.artifact-grid > * {
+  min-width: 0;
 }
 @media (min-width: 900px) {
   .artifact-grid {
@@ -191,17 +195,23 @@ section[id] { scroll-margin-top: 80px; }
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
 }
 .artifact-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+}
+.artifact-head > div {
+  min-width: 0;
 }
 .artifact-eyebrow {
   font: 500 12px/1.3 var(--boop-font-mono);
   color: var(--boop-fg-muted);
   margin-bottom: 6px;
+  overflow-wrap: anywhere;
 }
 .artifact-tiers {
   display: flex;
@@ -247,16 +257,20 @@ section[id] { scroll-margin-top: 80px; }
   border-radius: 8px;
   background: var(--boop-bg);
   overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
 }
 .diff-file {
   padding: 8px 12px;
   border-bottom: 1px solid var(--boop-border);
   font: 500 12px/1.3 var(--boop-font-mono);
   color: var(--boop-fg-muted);
+  overflow-wrap: anywhere;
 }
 .diff-snippet pre {
   margin: 0;
   padding: 10px 12px;
+  max-width: 100%;
   overflow-x: auto;
   font: 400 12px/1.55 var(--boop-font-mono);
 }

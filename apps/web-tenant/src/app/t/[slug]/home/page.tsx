@@ -50,10 +50,10 @@ export default async function TenantHome(props: {
   let runs: TenantRunsResponse;
   let prsResult: { body: PRsResponse; unavailable: boolean };
   let unadoptedResult: { body: TenantTicketsResponse; unavailable: boolean };
-  let goals: TenantGoalsResponse["goals"] = [];
-  let themes: TenantThemesResponse["themes"] = [];
-  let reposCount = 0;
-  let hasProvider = false;
+  let goalsResult: { items: TenantGoalsResponse["goals"]; unavailable: boolean };
+  let themesResult: { items: TenantThemesResponse["themes"]; unavailable: boolean };
+  let reposResult: { count: number; unavailable: boolean };
+  let providerResult: { configured: boolean; unavailable: boolean };
 
   const prsPromise = serverGet<PRsResponse>(`/api/tenants/${encodeURIComponent(slug)}/prs?limit=200`)
     .then((body) => ({ body, unavailable: false }))
@@ -65,36 +65,49 @@ export default async function TenantHome(props: {
     .then((body) => ({ body, unavailable: false }))
     .catch(() => ({ body: { tickets: [] } as TenantTicketsResponse, unavailable: true }));
 
-  // Secondary orientation cards degrade gracefully without blocking Overview.
+  // Secondary orientation cards degrade gracefully with explicit unavailable flags.
   const goalsPromise = serverGet<TenantGoalsResponse>(`/api/tenants/${encodeURIComponent(slug)}/goals`)
-    .then((r) => r.goals ?? [])
-    .catch(() => []);
+    .then((r) => ({ items: r.goals ?? [], unavailable: false }))
+    .catch(() => ({ items: [] as TenantGoalsResponse["goals"], unavailable: true }));
   const themesPromise = serverGet<TenantThemesResponse>(`/api/tenants/${encodeURIComponent(slug)}/themes`)
-    .then((r) => r.themes ?? [])
-    .catch(() => []);
+    .then((r) => ({ items: r.themes ?? [], unavailable: false }))
+    .catch(() => ({ items: [] as TenantThemesResponse["themes"], unavailable: true }));
   const reposPromise = serverGet<TenantReposResponse>(`/api/tenants/${encodeURIComponent(slug)}/repos`)
-    .then((r) => (r.repos ?? []).length)
-    .catch(() => 0);
+    .then((r) => ({ count: (r.repos ?? []).length, unavailable: false }))
+    .catch(() => ({ count: 0, unavailable: true }));
   const providersPromise = serverGet<TenantProviderProfilesResponse>(
     `/api/tenants/${encodeURIComponent(slug)}/providers`,
   )
-    .then((r) => (r.profiles ?? []).some((p) => p.slot === "review"))
-    .catch(() => false);
+    .then((r) => ({
+      configured: (r.profiles ?? []).some((p) => p.slot === "review"),
+      unavailable: false,
+    }))
+    .catch(() => ({ configured: false, unavailable: true }));
 
   try {
-    [summary, config, kpis, runs, prsResult, unadoptedResult, goals, themes, reposCount, hasProvider] =
-      await Promise.all([
-        serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
-        serverGet<TenantConfig>(`/api/tenants/${encodeURIComponent(slug)}/config`),
-        serverGet<TenantKpi>(`/api/tenants/${encodeURIComponent(slug)}/kpis`),
-        serverGet<TenantRunsResponse>(`/api/tenants/${encodeURIComponent(slug)}/runs?limit=10`),
-        prsPromise,
-        unadoptedPromise,
-        goalsPromise,
-        themesPromise,
-        reposPromise,
-        providersPromise,
-      ]);
+    [
+      summary,
+      config,
+      kpis,
+      runs,
+      prsResult,
+      unadoptedResult,
+      goalsResult,
+      themesResult,
+      reposResult,
+      providerResult,
+    ] = await Promise.all([
+      serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
+      serverGet<TenantConfig>(`/api/tenants/${encodeURIComponent(slug)}/config`),
+      serverGet<TenantKpi>(`/api/tenants/${encodeURIComponent(slug)}/kpis`),
+      serverGet<TenantRunsResponse>(`/api/tenants/${encodeURIComponent(slug)}/runs?limit=10`),
+      prsPromise,
+      unadoptedPromise,
+      goalsPromise,
+      themesPromise,
+      reposPromise,
+      providersPromise,
+    ]);
   } catch (err) {
     if (err instanceof ServerApiError && (err.status === 404 || err.status === 403)) {
       notFound();
@@ -104,7 +117,18 @@ export default async function TenantHome(props: {
 
   const { body: prs, unavailable: prsFeedUnavailable } = prsResult;
   const { body: unadopted, unavailable: unadoptedUnavailable } = unadoptedResult;
+  const { items: goals, unavailable: goalsUnavailable } = goalsResult;
+  const { items: themes, unavailable: themesUnavailable } = themesResult;
+  const { count: reposCount, unavailable: reposUnavailable } = reposResult;
+  const { configured: hasProvider, unavailable: providersUnavailable } = providerResult;
   const prTitles = prTitleMap(prs.prs);
+
+  const unavailableSections = [
+    ...(goalsUnavailable ? ["goals"] : []),
+    ...(themesUnavailable ? ["themes"] : []),
+    ...(reposUnavailable ? ["repositories"] : []),
+    ...(providersUnavailable ? ["AI providers"] : []),
+  ];
 
   const personaName =
     config.persona && typeof config.persona === "object" && !Array.isArray(config.persona)
@@ -118,7 +142,7 @@ export default async function TenantHome(props: {
     (pr) => pr.state === "open" && (pr.review_status === "none" || pr.review_status === "failed"),
   );
   const failedOpenPrs = needsReview.filter((pr) => pr.review_status === "failed");
-  const showOnboarding = runs.runs.length === 0 || reposCount === 0;
+  const showOnboarding = runs.runs.length === 0 || (!reposUnavailable && reposCount === 0);
   const goalsInFlight = goals.filter((g) => g.state === "active" || g.state === "draft" || g.state === "blocked");
 
   const waitingItems: { label: string; count: number; href: string }[] = [
@@ -169,6 +193,15 @@ export default async function TenantHome(props: {
         </Alert>
       ) : null}
 
+      {unavailableSections.length > 0 ? (
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>
+            Some workspace sections could not be loaded ({unavailableSections.join(", ")}).
+            Reload to retry; missing items below are unavailable rather than empty.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
       {showOnboarding ? (
         <GuideCallout
           id={`tenant-onboarding-${slug}`}
@@ -178,15 +211,19 @@ export default async function TenantHome(props: {
           steps={[
             {
               label: "Connect a repository",
-              detail: "Install & sync repos under Settings → Repositories.",
+              detail: reposUnavailable
+                ? "Could not verify connected repositories — check Repositories settings."
+                : "Install & sync repos under Settings → Repositories.",
               href: `${base}/settings/repos`,
-              done: reposCount > 0,
+              done: !reposUnavailable && reposCount > 0,
             },
             {
               label: "Verify AI provider & budget",
-              detail: "Use platform defaults or bring your own key.",
+              detail: providersUnavailable
+                ? "Could not verify AI provider configuration — check Providers settings."
+                : "Use platform defaults or bring your own key.",
               href: `${base}/settings/providers`,
-              done: hasProvider || runs.runs.length > 0,
+              done: !providersUnavailable && (hasProvider || runs.runs.length > 0),
             },
             {
               label: "Run your first PR review",

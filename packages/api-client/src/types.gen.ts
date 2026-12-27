@@ -4850,8 +4850,8 @@ export interface components {
             runs: string[];
         };
         KickoffPlanResponse: {
-            /** @enum {string} */
-            status: "queued";
+            /** @description Workflow kickoff status ("queued"). */
+            status: string;
             workflow_id: string;
             run_id: string;
             goal_id: string;
