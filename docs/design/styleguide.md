@@ -522,16 +522,17 @@ Rules that hold at every width:
 
 **The shadcn registry** lives in `packages/ui/src/components/ui/`. These are
 the stock shadcn/ui components, restyled only through the token layer —
-they carry no Boop-specific colour of their own. button, card, input,
-badge, table, select, dialog, dropdown-menu, tooltip, alert, avatar,
-skeleton, toggle-group, label, checkbox, code-block, trace. The last two
-are vendored Radix compositions for review output and execution steps.
+they carry no Boop-specific colour of their own. alert, avatar, badge,
+button, card, checkbox, code-block, collapsible, dialog, dropdown-menu,
+input, label, select, skeleton, table, toggle, toggle-group, tooltip,
+trace. `code-block` and `trace` are vendored Radix compositions for
+review output and execution steps.
 
 **The domain primitives** live in `packages/ui/src/<domain>/` and are built
 on top of the registry. They carry the Boop-specific behaviour: the
 generic sortable table with its CSV export, the run and PR status badges,
-the stage timeline, the cost table, the config form, the secret input, the
-time-range picker, the charts, and the app shell.
+the stage timeline, the cost table, the secret input, the time-range
+picker, the charts, and the app shell.
 
 Two rules:
 
@@ -543,43 +544,49 @@ Two rules:
 
 ### 7.2 The domain set
 
-| Component                       | Group    | Notes                                                                                                                                                                   |
-| ------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AppShell`                      | new      | 234px sidebar + main pane. The workspace switcher, primary nav, optional sections, usage card, and user row all live in this primitive. Both apps mount it at the root. |
-| `Topbar`                        | new      | 59px-tall breadcrumbs + right-side actions.                                                                                                                             |
-| `Surface`, `SurfaceHeaderTitle` | new      | the standard card, over the shadcn `Card`. `tone="danger"` tints the title.                                                                                             |
-| `Button`                        | new      | `primary` / `secondary` / `danger` / `ghost`, `sm` and `md`.                                                                                                            |
-| `IconButton`                    | new      | 25×25 / 28×28 quiet button.                                                                                                                                             |
-| `Tabs`                          | new      | underline-style tabs with 1px accent indicator.                                                                                                                         |
-| `EmptyState`                    | new      | title + description + action + optional image.                                                                                                                          |
-| `Avatar`                        | new      | identity chip: initials or image, five sizes.                                                                                                                           |
-| `KpiCard`                       | original | gradient card with optional icon, big mono value, trend chip.                                                                                                           |
-| `RunStatusBadge`                | original | dot+label, status-colored border.                                                                                                                                       |
-| `PrStatusBadge`                 | original | same as `RunStatusBadge`; spec-keyed.                                                                                                                                   |
-| `DataTable`                     | original | bordered surface, header, Export-CSV button.                                                                                                                            |
-| `CostTable`                     | original | the cost-shaped table.                                                                                                                                                  |
-| `SecretInput`                   | original | write-only password field.                                                                                                                                              |
-| `TimeRangePicker`               | original | preset chips with the muted active state.                                                                                                                               |
-| `FeedbackForm`                  | original | rating dots, generic payload shape.                                                                                                                                     |
-| `charts`                        | original | `TimeSeriesChart` / `BarSeriesChart`. Hand-rolled SVG, **not** the shadcn chart block, which would pull `recharts` for output the repo already has.                     |
-| `SpendingBar`                   | new      | the spend/usage bar. Also the bar inside the `AppShell` usage card.                                                                                                     |
-| `Input`                         | new      | the text input.                                                                                                                                                         |
-| `csv`                           | original | `toCsvMatrix` + `downloadCsvFile` utilities.                                                                                                                            |     |
-| `AcceptanceStrip`               | new      | a goal's criteria, each one's result, the threshold it was measured against, and the confidence as a percentage (BOOP-552).                                             |
+| Component                       | Group    | Notes                                                                                                                                                                                                                                                                                                              |
+| ------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `AppShell`                      | new      | 234px sidebar + main pane. The workspace switcher, primary nav, optional sections, usage card, and user row all live in this primitive. The admin console mounts it at its root layout; the tenant console mounts it in the tenant segment layout, so `/login` and the signup pages render without console chrome. |
+| `Topbar`                        | new      | 59px-tall breadcrumbs + right-side actions.                                                                                                                                                                                                                                                                        |
+| `Surface`, `SurfaceHeaderTitle` | new      | the standard card, over the shadcn `Card`. `tone="danger"` tints the title.                                                                                                                                                                                                                                        |
+| `Button`                        | new      | `primary` / `secondary` / `danger` / `ghost`, `sm` and `md`.                                                                                                                                                                                                                                                       |
+| `IconButton`                    | new      | 24×24 / 32×32 quiet icon button (`sm` / `md`), with an optional `active` toggle state that sets `aria-pressed`.                                                                                                                                                                                                    |
+| `Tabs`                          | new      | underline-style tabs with 1px accent indicator.                                                                                                                                                                                                                                                                    |
+| `EmptyState`                    | new      | title + description + action + optional image.                                                                                                                                                                                                                                                                     |
+| `Avatar`                        | new      | identity chip: initials or image, seven sizes from 17px to 40px.                                                                                                                                                                                                                                                   |
+| `KpiCard`                       | original | gradient card with an optional icon, a big mono value, a delta chip, and a sparkline.                                                                                                                                                                                                                              |
+| `RunStatusBadge`                | original | icon+label, status-coloured border; `audience` switches the operator wire words for the tenant's three live words.                                                                                                                                                                                                 |
+| `PrStatusBadge`                 | original | icon+label, filled per state; the tracked-PR review status, spec-keyed.                                                                                                                                                                                                                                            |
+| `DataTable`                     | original | bordered surface, header, Export-CSV button.                                                                                                                                                                                                                                                                       |
+| `CostTable`                     | original | the cost-shaped table.                                                                                                                                                                                                                                                                                             |
+| `SecretInput`                   | original | write-only password field.                                                                                                                                                                                                                                                                                         |
+| `TimeRangePicker`               | original | preset chips with the muted active state.                                                                                                                                                                                                                                                                          |
+| `FeedbackForm`                  | original | rating dots, generic payload shape.                                                                                                                                                                                                                                                                                |
+| `charts`                        | original | `TimeSeriesChart` / `BarSeriesChart`. Hand-rolled SVG, **not** the shadcn chart block, which would pull `recharts` for output the repo already has.                                                                                                                                                                |
+| `SpendingBar`                   | new      | the spend/usage bar. Also the bar inside the `AppShell` usage card.                                                                                                                                                                                                                                                |
+| `Input`                         | new      | the text input.                                                                                                                                                                                                                                                                                                    |
+| `csv`                           | original | `toCsvMatrix` + `downloadCsvFile` utilities.                                                                                                                                                                                                                                                                       |     |
+| `AcceptanceStrip`               | new      | a goal's criteria, each one's result, the threshold it was measured against, and the confidence as a percentage (BOOP-552).                                                                                                                                                                                        |
 
-Every row above is imported by at least one console. BOOP-495 deleted
+Every row above is rendered somewhere in the three web surfaces except
+`AcceptanceStrip`, which ships in the package for the goal surfaces and
+has no console page yet (the shells count: `AppShell` is what uses
+`IconButton`). BOOP-495 deleted
 the primitives no page reached (`BarChart`, `DonutLarge`, `DonutChart`,
 `ConfigForm`, `FilterPills`, `FindingRow`, `HealthRow`, `LangDot`,
-`MemberRow`, `RepoCard`, `ReviewRow`, `RoleGate`, `StatusDot`, `Toast`,
-`Toggle`) and the registry files only they carried, so the catalog is
-what the product renders rather than what it once planned.
+`MemberRow`, `RepoCard`, `ReviewRow`, `RoleGate`, `StatusDot`, `Toast`)
+and the registry files only they carried, so the catalog is what the
+product renders rather than what it once planned. The registry `Toggle`
+stays exported from the barrel, but no console page reaches it directly;
+the consoles use `ToggleGroup` and the `active` state on `IconButton`.
 
 ### 7.3 The acceptance strip
 
 `AcceptanceStrip` (`packages/ui/src/acceptance-strip/`) renders a goal's
-criteria and how each one came out. It is a domain primitive: both
-consoles render it, so the threshold a result was measured against is
-shown the same way on both.
+criteria and how each one came out. It is a domain primitive: the same
+strip on both consoles is the point, so the threshold a result was
+measured against is shown the same way on both. No console page renders
+it yet.
 
 **The threshold is on the strip.** "Met" without the bar it cleared is a
 verdict the reader has to take on trust, so the measurement line carries
