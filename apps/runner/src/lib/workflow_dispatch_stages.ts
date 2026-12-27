@@ -37,6 +37,7 @@ import {
 import { mergeChunkOutcomes, type ChunkOutcome } from "./chunk_merge.ts";
 import { recordUnits, unitsFromPlan } from "./reading_coverage.ts";
 import { lensContributed } from "./lens_telemetry.ts";
+import { EmptyPanelError, type EmptyPanelCause } from "./empty_panel.ts";
 import {
   FLAG_CHUNKING,
   FLAG_REVIEW_DEPTH,
@@ -148,13 +149,15 @@ async function applyDispatchDecisions(
   state.dispatchedExperts = [];
   state.findings = [];
   state.lensTelemetry = [];
-  // BOOP-167: the zero-expert panel here is a decision, not a gap, so
-  // it carries its reason instead of a failure. An empty panel with no
-  // reason is what the narrate stage refuses to read as an approval.
-  // The log line reads the stored reason: its presence is the flag the
-  // guard checks, and its text is what the run log states.
-  state.dispatchEmptyReason = "mechanical change; walkthrough-only review";
-  deps.log("dispatch", state.dispatchEmptyReason, { names: [] });
+  // #1136: the panel is still skipped on purpose, but a zero-expert
+  // run is not an approval. The reason is recorded as a failure, so the
+  // narrate placeholder takes the partial-failure, low-confidence shape
+  // and the merge signal derives from a hole in the audit instead of
+  // reading the skipped panel as a clean pass. The log line states the
+  // decision; the failure text carries the reason to the author.
+  const reason = "mechanical change; walkthrough-only review";
+  deps.log("dispatch", reason, { names: [] });
+  recordEmptyPanel(deps, state, reason, { cause: "mechanical-gate" });
   return true;
 }
 
@@ -289,26 +292,34 @@ function capPanelAtReviewDepth(deps: Deps, state: State, names: string[]): strin
 // was empty) behind. The check is central on purpose: a new dispatch
 // path cannot quietly bypass it by forgetting its own guard.
 //
-// A deliberate zero-expert dispatch is not a gap: the BOOP-94
-// mechanical gate records `state.dispatchEmptyReason` and keeps its
-// walkthrough-only review.
+// There is no deliberate exception. The BOOP-94 mechanical gate still
+// skips the panel, but it records its reason here like any other empty
+// dispatch (#1136): a skipped audit never presents itself as an
+// approval.
 export function recordEmptyPanel(
   deps: Deps,
   state: State,
   reason: string,
-  logMsg = "the expert panel was empty; this is not a clean pass",
-  logStage = "dispatch",
+  opts: {
+    logMsg?: string;
+    logStage?: string;
+    cause?: EmptyPanelCause;
+  } = {},
 ): Array<{ name: string; err: unknown }> {
+  const {
+    logMsg = "the expert panel was empty; this is not a clean pass",
+    logStage = "dispatch",
+    cause = "empty-panel",
+  } = opts;
   if ((state.dispatchedExperts || []).length > 0) return state.failedExperts || [];
   if ((state.failedExperts || []).length > 0) return state.failedExperts || [];
   if ((state.lensTelemetry || []).some(lensContributed)) {
     return state.failedExperts || [];
   }
-  // A deliberate zero-expert dispatch carries its reason; it is a
-  // decision (BOOP-94 mechanical), not a gap.
-  if (state.dispatchEmptyReason) return state.failedExperts || [];
   deps.errlog(logStage, logMsg, { reason });
-  state.failedExperts = [{ name: "(no expert dispatched)", err: new Error(reason) }];
+  state.failedExperts = [
+    { name: "(no expert dispatched)", err: new EmptyPanelError(reason, cause) },
+  ];
   return state.failedExperts;
 }
 
@@ -333,7 +344,7 @@ function failEmptyDispatch(deps: Deps, state: State): void {
     deps,
     state,
     "dispatch resolved to zero skills; the resolved menu was empty or all candidates were filtered",
-    "dispatch resolved to zero skills; partial-failure review",
+    { logMsg: "dispatch resolved to zero skills; partial-failure review" },
   );
 }
 
@@ -513,7 +524,7 @@ export async function packetDispatchSubStage(
       deps,
       state,
       "the review plan carries no packet",
-      "the review plan carries no packet; partial-failure review",
+      { logMsg: "the review plan carries no packet; partial-failure review" },
     );
   }
   // BOOP-1379: record the run's units on the coverage tracker.

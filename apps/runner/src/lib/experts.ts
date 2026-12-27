@@ -67,6 +67,7 @@ import { renderChunkScope } from "./chunking.ts";
 import { DEFAULT_EXPERT_CONCURRENCY, DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import { MIN_CALL_CEILING_MS, remainingBudgetMs } from "./budget.ts";
 import { lensContributed, sumTelemetryInto, telemetryFromCallResult } from "./lens_telemetry.ts";
+import { EmptyPanelError } from "./empty_panel.ts";
 import { decideSeverities, screenUnparsedFindings } from "./decisions/backstops.ts";
 import type {
   Ctx,
@@ -1944,6 +1945,42 @@ const PARTIAL_FAILURE_NARRATE_SUMMARY = (
   ].join("\n");
 };
 
+// MECHANICAL_GATE_NARRATE_SUMMARY is the variant used when the empty
+// panel came from the BOOP-94 mechanical gate (#1136), not from failed
+// experts. The gate skips the panel on purpose, so the expert-failure
+// narrative and its advice would both be wrong: no model was involved,
+// and re-triggering or pinning a model cannot clear the gate. The body
+// keeps the not-an-approval shape and the recorded reason, and its
+// advice names the gate.
+const MECHANICAL_GATE_NARRATE_SUMMARY = (
+  failedExpertNames: string[],
+  failedReasons: string[],
+): string => {
+  const expertList = failedExpertNames
+    .map((n, i) => `- \`${n}\`: ${failureReason(failedReasons[i])}`)
+    .join("\n");
+  return [
+    "## TL;DR",
+    "",
+    "The expert panel did not run. The mechanical gate classified this change as a lockfile, generated code, or a version bump, so the review is the walkthrough alone. This is not an approval.",
+    "",
+    "## Audit status",
+    "",
+    `${expertList}`,
+    "",
+    "## Findings",
+    "",
+    "| Severity | Location | Issue |",
+    "|----------|----------|-------|",
+    "| n/a | n/a | None. The mechanical gate skipped the expert panel. |",
+    "",
+    "## Recommended next step",
+    "",
+    "- Read the walkthrough and the diff as usual. The mechanical gate decided this change needs no expert panel.",
+    "- If you think this change needs an expert review, say so on the pull request. A maintainer can turn the mechanical gate off (`BOOP_DECISION_BOT_BUMP=0`) and ask for a new review.",
+  ].join("\n");
+};
+
 export function placeholderNarrate(
   findings: Finding[],
   _walkthrough: string,
@@ -1968,8 +2005,16 @@ export function placeholderNarrate(
         200,
       ),
     );
+    // #1136: a mechanical gate skip is a deliberate empty panel, not an
+    // expert failure. Its error carries the cause, so the body can tell
+    // the author the truth and give advice that can actually clear it.
+    const mechanicalGate = failed.some(
+      (f) => f?.err instanceof EmptyPanelError && f.err.cause === "mechanical-gate",
+    );
     return {
-      summary: PARTIAL_FAILURE_NARRATE_SUMMARY(names, reasons),
+      summary: mechanicalGate
+        ? MECHANICAL_GATE_NARRATE_SUMMARY(names, reasons)
+        : PARTIAL_FAILURE_NARRATE_SUMMARY(names, reasons),
       inlineComments: [],
       confidence: "low",
       parseError: null,
