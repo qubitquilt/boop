@@ -102,6 +102,54 @@ const browser = await chromium.launch();
 let failures = 0;
 let unverified = 0;
 
+/**
+ * Measurements of gradient-backed text, keyed by a style signature, and
+ * cleared for every page. The same element is reported incomplete by
+ * every audit on a page, and focusing or hovering a different control
+ * does not repaint it: measuring it again in all 214 audits cost 856
+ * pairs of full-viewport screenshots (about 215 s of the 251 s this
+ * section took on 2026-12-27 CI). A signature match means every style
+ * that decides the text colour or the pixels behind it — the element's
+ * own, its ancestors', its pseudo-elements' and its words — is
+ * unchanged since the resting measurement, so the resting pixels are
+ * the pixels this state paints and the cached ratio is reported as-is.
+ * A mismatch, a hover or focus restyle reaching the element or an
+ * ancestor, falls through to a fresh measurement.
+ */
+const gradientCache = new Map<string, GradientMeasurement>();
+
+/** The tag, and the style signature the gradient cache is keyed by. */
+async function readIncompleteStyle(
+  handle: ElementHandle,
+): Promise<{ tag: string; signature: string }> {
+  return handle.evaluate((el) => {
+    if (!(el instanceof Element)) return { tag: "", signature: "" };
+    const parts: string[] = [];
+    let node: Element | null = el;
+    while (node) {
+      const style = getComputedStyle(node);
+      parts.push(
+        style.color,
+        style.backgroundColor,
+        style.backgroundImage,
+        style.opacity,
+        style.fontSize,
+        style.fontWeight,
+        style.textShadow,
+      );
+      node = node.parentElement;
+    }
+    if (el instanceof HTMLElement) {
+      for (const pseudo of ["::before", "::after"]) {
+        const style = getComputedStyle(el, pseudo);
+        parts.push(style.color, style.backgroundColor, style.backgroundImage, style.opacity);
+      }
+    }
+    parts.push(el.textContent ?? "");
+    return { tag: el.tagName.toLowerCase(), signature: parts.join("\n") };
+  });
+}
+
 async function audit(page: Page, state: string, resting = false): Promise<void> {
   const result = await page.evaluate(async () => {
     // Injected by Playwright; axe evaluates actual descendant text nodes.
@@ -142,16 +190,21 @@ async function audit(page: Page, state: string, resting = false): Promise<void> 
     // product's copy. A value the reader typed is not, so it is
     // reported and left alone. The focus gate measures the control's
     // indicator, which is what the product paints.
-    const tag = handle ? await handle.evaluate((el) => el.tagName.toLowerCase()) : "";
-    if (tag === "input" || tag === "textarea" || tag === "select") {
+    const style = handle ? await readIncompleteStyle(handle).catch(() => null) : null;
+    if (style && (style.tag === "input" || style.tag === "textarea" || style.tag === "select")) {
       console.log(
         `${state} NOTE ${node.target}: a form control's value text is not measurable by the contrast rule (the gate measures the control's authored words; the focus gate measures its indicator)`,
       );
       continue;
     }
-    const outcome = handle
-      ? await measureGradientText(page, handle)
-      : { measured: null, reason: "the element could not be located" };
+    const cacheKey = style ? `${node.target}\n${style.signature}` : null;
+    const cached = cacheKey ? gradientCache.get(cacheKey) : undefined;
+    const outcome = cached
+      ? { measured: cached, reason: null }
+      : handle
+        ? await measureGradientText(page, handle)
+        : { measured: null, reason: "the element could not be located" };
+    if (outcome.measured && cacheKey) gradientCache.set(cacheKey, outcome.measured);
     if (!outcome.measured) {
       unverified++;
       console.log(
@@ -567,6 +620,7 @@ async function measureGradientText(
 
 try {
   for (const target of targets) {
+    gradientCache.clear();
     const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
     await page.goto(pathToFileURL(resolve(target)).href, { waitUntil: "load" });
     if (await page.locator("#root").count()) {
