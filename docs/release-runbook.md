@@ -143,11 +143,22 @@ Agent-verifiable (report each with evidence):
 
 1. Release is published (not draft) and carries its assets:
    `gh release view v<version>`.
-2. Tag target == dispatch-time `main` SHA:
-   `gh api repos/qubitquilt/boop/git/ref/tags/v<version>` and
-   compare with the run's recorded head SHA. (Later merges ride
-   along per step 1 — a mismatch here means a merge landed
-   between approval and dispatch; name it, don't hide it.)
+2. Tag target == dispatch-time `main` SHA. The tag is annotated
+   (`release.yaml` pushes `git tag -a`), so read the _peeled_
+   commit, not the tag object — `git/ref/tags/v<version>` returns
+   the tag-object SHA and mismatches on every healthy release:
+
+   ```sh
+   git fetch origin tag v<version>
+   git rev-parse "v<version>^{commit}"
+   ```
+
+   Compare the output with the run's recorded head SHA. (The
+   `git ls-remote origin "refs/tags/v<version>*"` line ending
+   `^{}` is the same peeled commit.) Later merges ride along per
+   step 1 — a mismatch here means a merge landed between approval
+   and dispatch; name it, don't hide it.
+
 3. A sync run exists for this version, and its pin PR merged:
    `gh run list --workflow sync-image-digests.yaml -L 3`,
    `gh pr list --search "update image digests"`.
@@ -209,10 +220,23 @@ hatch for one broken surface.
   draft stays unpublished, no sync is dispatched, pins do not
   move, the tag is burned. Two exits, maintainer's choice:
   1. _Finish at the tag:_ rebuild the failed surface(s) at
-     `v<version>` by hand (dispatch that build workflow at the
-     tag ref), publish the draft, then dispatch the sync at
-     this version. Use only when the failure is understood and
-     the tag's code is exactly what should ship.
+     `v<version>` by hand (dispatch that build workflow at the tag
+     ref). If cli was among the failures, its binaries never attached
+     in the original run — download the rebuilt run's artifact and
+     attach it to the draft **before** publishing (asset names per
+     [deployment.md](./deployment.md#release-workflow-cutting-the-tag);
+     `--clobber` replaces any same-name asset the original wave
+     attached):
+
+     ```sh
+     gh run download <cli-run-id> --name boop-cli-binaries --dir cli-bin
+     gh release upload v<version> cli-bin/* --clobber
+     ```
+
+     Then publish the draft, then dispatch the sync at this version.
+     Use only when the failure is understood and the tag's code is
+     exactly what should ship.
+
   2. _Fix forward (default):_ fix on `main`, cut the next
      version through the full procedure.
 - **Sync dispatch failed after publish:** the release is live

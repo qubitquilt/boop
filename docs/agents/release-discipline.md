@@ -13,7 +13,9 @@ In order, after the PR merges:
 ### 1. The image actually lands — at release time, not merge time
 
 A source merge alone does not deploy. CI builds the image
-(`build-receiver.yaml`, `build-runner.yaml`, `build-cli.yaml`)
+(each surface's build workflow — `build-receiver.yaml`,
+`build-runner.yaml`, `build-cli.yaml`, `build-web-admin.yaml`,
+`build-web-tenant.yaml`, `build-web-site.yaml`)
 and publishes `main` tags; the digest sync no-ops. Production
 moves only when a unified release ships the batch: one
 `release.yaml` dispatch builds all six surfaces at one version,
