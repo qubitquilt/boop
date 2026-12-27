@@ -33,7 +33,7 @@ func newBOOP481Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -44,7 +44,7 @@ func newBOOP481Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 	}
 	// A second tenant, for the cross-tenant 404 probes.
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "other", DisplayName: "Other Inc", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "other", DisplayName: "Other Inc", Plan: store.PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed other tenant: %v", err)
 	}

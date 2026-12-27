@@ -19,7 +19,7 @@ func seedAddressedSignalTenant(t *testing.T, h *Handler, tenant string) store.Ru
 	ctx := context.Background()
 	installID := int64(12345)
 	if _, err := h.store.UpsertTenant(ctx, store.Tenant{
-		ID: tenant, DisplayName: tenant, Plan: store.PlanSolo,
+		ID: tenant, DisplayName: tenant, Plan: store.PlanFree,
 		GitHubAppID: &installID, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant %s: %v", tenant, err)

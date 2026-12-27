@@ -12,7 +12,7 @@ func seedTicketTenant(t *testing.T, s *Store, id string) {
 	if _, err := s.UpsertTenant(context.Background(), Tenant{
 		ID:          id,
 		DisplayName: id,
-		Plan:        PlanSolo,
+		Plan:        PlanFree,
 	}); err != nil {
 		t.Fatalf("seed tenant %s: %v", id, err)
 	}

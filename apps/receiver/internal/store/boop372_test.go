@@ -20,7 +20,7 @@ func TestBOOP372_UpsertRunEnsuresPR(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	if _, err := s.UpsertTenant(ctx, Tenant{
-		ID: "acme", DisplayName: "acme", Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: "acme", DisplayName: "acme", Plan: PlanFree, StorageQuotaGB: 10,
 		CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
@@ -75,7 +75,7 @@ func TestBOOP372_DirectInsertFKViolation(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	if _, err := s.UpsertTenant(ctx, Tenant{
-		ID: "acme", DisplayName: "acme", Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: "acme", DisplayName: "acme", Plan: PlanFree, StorageQuotaGB: 10,
 		CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
@@ -114,7 +114,7 @@ func TestBOOP372_EnsurePRIdempotentPreservesFacts(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	if _, err := s.UpsertTenant(ctx, Tenant{
-		ID: "acme", DisplayName: "acme", Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: "acme", DisplayName: "acme", Plan: PlanFree, StorageQuotaGB: 10,
 		CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
@@ -151,7 +151,7 @@ func TestBOOP372_EnsureIsTransactional(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	if _, err := s.UpsertTenant(ctx, Tenant{
-		ID: "acme", DisplayName: "acme", Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: "acme", DisplayName: "acme", Plan: PlanFree, StorageQuotaGB: 10,
 		CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)

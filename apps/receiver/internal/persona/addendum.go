@@ -173,11 +173,11 @@ func ValidatePersonaChoice(personaTierMin, plan string) error {
 // lowest so a typo fails closed.
 func personaRank(plan string) int {
 	switch plan {
-	case "solo":
+	case "free":
 		return 0
-	case "power_solo":
-		return 1
 	case "team":
+		return 1
+	case "business":
 		return 2
 	case "enterprise":
 		return 3

@@ -72,7 +72,7 @@ func TestV70_RenamesTheCeilingColumnToPackets(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatalf("read the ladder: %v", err)
 	}
-	want := map[string]int{"solo": 3, "power_solo": 5, "team": 8, "enterprise": 12}
+	want := map[string]int{"free": 3, "team": 5, "business": 8, "enterprise": 12}
 	for tier, ceiling := range want {
 		if got[tier] != ceiling {
 			t.Errorf("%s ceiling = %d, want %d", tier, got[tier], ceiling)
@@ -99,7 +99,7 @@ func TestV70_KeepsTheRowsAndTheNumbers(t *testing.T) {
 		t.Fatalf("restore the old column: %v", err)
 	}
 	if _, err := s1.db.ExecContext(ctx, `
-		UPDATE tier_skill_quotas SET max_skills_per_review = 7 WHERE tier = 'solo'
+		UPDATE tier_skill_quotas SET max_skills_per_review = 7 WHERE tier = 'free'
 	`); err != nil {
 		t.Fatalf("write the old column: %v", err)
 	}
@@ -114,12 +114,12 @@ func TestV70_KeepsTheRowsAndTheNumbers(t *testing.T) {
 		t.Fatalf("re-open (v70 migration): %v", err)
 	}
 	t.Cleanup(func() { _ = s2.Close() })
-	q, err := s2.GetTierPacketQuota(ctx, PlanSolo)
+	q, err := s2.GetTierPacketQuota(ctx, PlanFree)
 	if err != nil {
-		t.Fatalf("read the solo ceiling: %v", err)
+		t.Fatalf("read the free ceiling: %v", err)
 	}
 	if q.MaxPacketsPerReview != 7 {
-		t.Errorf("solo ceiling = %d, want 7 (the rename keeps the number)", q.MaxPacketsPerReview)
+		t.Errorf("free ceiling = %d, want 7 (the rename keeps the number)", q.MaxPacketsPerReview)
 	}
 }
 
@@ -142,14 +142,14 @@ func TestV70_IsIdempotent(t *testing.T) {
 		t.Fatalf("re-open (v70 migration): %v", err)
 	}
 	t.Cleanup(func() { _ = s2.Close() })
-	q, err := s2.GetTierPacketQuota(ctx, PlanSolo)
+	q, err := s2.GetTierPacketQuota(ctx, PlanFree)
 	if err != nil {
-		t.Fatalf("read the solo ceiling: %v", err)
+		t.Fatalf("read the free ceiling: %v", err)
 	}
 	if q.MaxPacketsPerReview != 3 {
-		t.Errorf("solo ceiling = %d, want 3 (the second run changed the number)", q.MaxPacketsPerReview)
+		t.Errorf("free ceiling = %d, want 3 (the second run changed the number)", q.MaxPacketsPerReview)
 	}
 	if q.Description != "three packets per review" {
-		t.Errorf("solo description = %q, want the packet wording", q.Description)
+		t.Errorf("free description = %q, want the packet wording", q.Description)
 	}
 }

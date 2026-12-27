@@ -263,7 +263,7 @@ func TestResolveTenantPVC_HappyPath(t *testing.T) {
 	if _, err := h.store.UpsertTenant(ctx, store.Tenant{
 		ID:             "acme",
 		DisplayName:    "Acme",
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {
@@ -297,7 +297,7 @@ func TestResolveTenantPVC_NotReady(t *testing.T) {
 	if _, err := h.store.UpsertTenant(ctx, store.Tenant{
 		ID:             "acme",
 		DisplayName:    "Acme",
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {
@@ -324,7 +324,7 @@ func TestResolveTenantPVC_TenantRepoMissing(t *testing.T) {
 	if _, err := h.store.UpsertTenant(ctx, store.Tenant{
 		ID:             "acme",
 		DisplayName:    "Acme",
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {

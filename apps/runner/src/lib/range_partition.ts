@@ -618,7 +618,7 @@ export function readCeiling(raw: string | null | undefined): number | null {
  */
 export const PACKET_CEILING: Readonly<Record<string, number>> = Object.assign(
   Object.create(null) as Record<string, number>,
-  { solo: 3, power_solo: 5, team: 8, enterprise: 12 },
+  { free: 3, team: 5, business: 8, enterprise: 12 },
 );
 
 /**

@@ -1,11 +1,12 @@
 package store
 
-// BOOP-26: the pricing ladder as code. The four tiers and
-// their per-plan settings live in one table so every writer
-// of the tenants table — the BOOP-23 onboarding path, the
-// BOOP-12 homelab seed, and the future BOOP-30 config
-// API — stamps the same values the public pricing page
-// (docs/pricing.md) advertises.
+// BOOP-26 / #461: the pricing ladder as code. The four tiers
+// and their per-plan settings live in one table so every
+// writer of the tenants table — the BOOP-23 onboarding path,
+// the BOOP-12 homelab seed, and the BOOP-30 config API —
+// stamps the same values the public pricing page
+// (docs/pricing.md) advertises. The ladder is flat and
+// no-seat: Free (public/OSS), Team, Business, Enterprise.
 //
 // The money side of the ladder ($/mo, break-even volumes,
 // the $0.10 per-review compute cost and the 50% gross-
@@ -41,10 +42,14 @@ type PlanSpec struct {
 	// The monthly column is surfaced on the billing page
 	// (BOOP-42) and has no receiver enforcement. 0 = not set.
 	MonthlyReviewLimit int
-	// MultiUser marks the tiers whose dashboard is built
-	// for several members (BOOP-41 members page). Solo
-	// tiers are single-seat; Team and up get invites.
-	MultiUser bool
+	// PlatformTokenBudgetUSD is the bundled monthly
+	// allowance of platform-token spend, in USD of token
+	// cost (#461/#464). Platform-mode runs stop hard at the
+	// budget; BYOK runs are not metered against it. 0 on
+	// Free means BYOK-only (no platform tokens offered);
+	// 0 on Enterprise means per-contract, operator-set —
+	// the same custom sentinel as MonthlyPriceUSD.
+	PlatformTokenBudgetUSD int
 	// MaxReviewDepth is the deepest review depth the plan
 	// buys (BOOP-329). The depth ladder is the other axis
 	// of the pricing story: the plan says how much a review
@@ -57,7 +62,7 @@ type PlanSpec struct {
 	// costs, how deep it goes, and how many run at the same
 	// time.
 	//
-	// The solo tier is one at a time, which is the behaviour
+	// The free tier is one at a time, which is the behaviour
 	// every tenant had while the per-repo Lease serialised
 	// a repository's reviews, and the enterprise tier is the
 	// most a single cluster serves without one tenant's burst
@@ -163,41 +168,41 @@ func (s PlanSpec) ReviewDepths() []ReviewDepth {
 	return out
 }
 
-// planLadder is the BOOP-26 tier table. The numbers are
+// planLadder is the #461 tier table. The numbers are
 // the ones docs/pricing.md publishes; pricing_test.go
 // pins them so a doc change and a code change land in the
 // same commit.
 var planLadder = map[TenantPlan]PlanSpec{
-	PlanSolo: {
-		Plan:                 PlanSolo,
-		DisplayName:          "Solo",
-		MonthlyPriceUSD:      15,
+	PlanFree: {
+		Plan:                 PlanFree,
+		DisplayName:          "Free",
+		MonthlyPriceUSD:      0,
 		PriorityClass:        "boop-low",
 		StorageQuotaGB:       1,
 		MonthlyReviewLimit:   0,
-		MultiUser:            false,
+		PlatformTokenBudgetUSD: 0, // BYOK-only; no platform tokens (#462)
 		MaxReviewDepth:       ReviewDepthBase,
 		MaxConcurrentReviews: 1,
-	},
-	PlanPowerSolo: {
-		Plan:                 PlanPowerSolo,
-		DisplayName:          "Power Solo",
-		MonthlyPriceUSD:      100,
-		PriorityClass:        "boop-medium",
-		StorageQuotaGB:       30,
-		MonthlyReviewLimit:   0,
-		MultiUser:            false,
-		MaxReviewDepth:       ReviewDepthPlus,
-		MaxConcurrentReviews: 3,
 	},
 	PlanTeam: {
 		Plan:                 PlanTeam,
 		DisplayName:          "Team",
+		MonthlyPriceUSD:      100,
+		PriorityClass:        "boop-medium",
+		StorageQuotaGB:       30,
+		MonthlyReviewLimit:   0,
+		PlatformTokenBudgetUSD: 50,
+		MaxReviewDepth:       ReviewDepthPlus,
+		MaxConcurrentReviews: 3,
+	},
+	PlanBusiness: {
+		Plan:                 PlanBusiness,
+		DisplayName:          "Business",
 		MonthlyPriceUSD:      400,
 		PriorityClass:        "boop-medium",
 		StorageQuotaGB:       100,
 		MonthlyReviewLimit:   0,
-		MultiUser:            true,
+		PlatformTokenBudgetUSD: 200,
 		MaxReviewDepth:       ReviewDepthApex,
 		MaxConcurrentReviews: 6,
 	},
@@ -208,14 +213,15 @@ var planLadder = map[TenantPlan]PlanSpec{
 		PriorityClass:        "boop-high",
 		StorageQuotaGB:       0, // custom quotas; operator-set
 		MonthlyReviewLimit:   0,
-		MultiUser:            true,
-		MaxReviewDepth:       ReviewDepthApex,
-		MaxConcurrentReviews: 12,
+		// 0 = per-contract allowance; operator-set (#461).
+		PlatformTokenBudgetUSD: 0,
+		MaxReviewDepth:         ReviewDepthApex,
+		MaxConcurrentReviews:   12,
 	},
 }
 
 // PlanSpecFor resolves the spec for a plan, falling back to
-// Solo for the empty or unknown values a hand-edited row or
+// Free for the empty or unknown values a hand-edited row or
 // an older seed may carry. The fallback is deliberate: a
 // typo'd plan value must degrade to the cheapest tier's
 // settings (and the operators notice via the billing page),
@@ -224,18 +230,18 @@ func PlanSpecFor(plan TenantPlan) PlanSpec {
 	if spec, ok := planLadder[plan]; ok {
 		return spec
 	}
-	return planLadder[PlanSolo]
+	return planLadder[PlanFree]
 }
 
-// PlanLadder returns every rung in display order (Solo →
+// PlanLadder returns every rung in display order (Free →
 // Enterprise). The billing and admin surfaces render the
 // ladder from this slice so the UI never hardcodes a tier
 // list.
 func PlanLadder() []PlanSpec {
 	return []PlanSpec{
-		planLadder[PlanSolo],
-		planLadder[PlanPowerSolo],
+		planLadder[PlanFree],
 		planLadder[PlanTeam],
+		planLadder[PlanBusiness],
 		planLadder[PlanEnterprise],
 	}
 }

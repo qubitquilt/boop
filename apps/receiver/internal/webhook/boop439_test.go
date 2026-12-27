@@ -18,7 +18,7 @@ import (
 func TestBOOP439_FindingsPostAndPriorWire(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5}); err != nil {
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 5}); err != nil {
 		t.Fatal(err)
 	}
 	base := time.Now().UTC().Add(-time.Hour)
@@ -28,7 +28,7 @@ func TestBOOP439_FindingsPostAndPriorWire(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "other", DisplayName: "other", Plan: store.PlanSolo, StorageQuotaGB: 5}); err != nil {
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "other", DisplayName: "other", Plan: store.PlanFree, StorageQuotaGB: 5}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.UpsertRun(ctx, store.Run{ID: "foreign", TenantID: "other", Owner: "acme", Repo: "boop", PRNumber: 7,

@@ -393,7 +393,7 @@ test("resolveCeiling prefers the Job's ceiling over the tier ladder", () => {
 test("the tier ladder is the one the receiver carries", () => {
   assert.deepEqual(
     { ...PACKET_CEILING },
-    { solo: 3, power_solo: 5, team: 8, enterprise: 12 },
+    { free: 3, team: 5, business: 8, enterprise: 12 },
   );
 });
 

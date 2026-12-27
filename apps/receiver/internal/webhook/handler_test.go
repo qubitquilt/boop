@@ -1940,7 +1940,7 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobFailure(t *testing.T) {
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             tenantID,
 		DisplayName:    tenantID,
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {
@@ -2036,7 +2036,7 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobAlreadyExists(t *testing.T) {
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             tenantID,
 		DisplayName:    tenantID,
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {
@@ -2129,7 +2129,7 @@ func TestSubmitJob_DoesNotReleaseLeaseOnSuccess(t *testing.T) {
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             tenantID,
 		DisplayName:    tenantID,
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {

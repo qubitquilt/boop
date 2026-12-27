@@ -417,15 +417,12 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	}
 
 	appID := meta.InstallationID
-	// BOOP-26: the new tenant's limits come from the plan
-	// ladder (internal/store/pricing.go) — the same table
-	// docs/pricing.md publishes — instead of the
-	// hardcoded solo/boop-low/10GB/uncapped shape this
-	// path carried before the ladder existed. New installs
-	// land on Solo (1 GB PVC per repo, boop-low); a plan
-	// upgrade is the operator's move (BOOP-26's billing
-	// page surfaces the quotas the tier buys).
-	spec := store.PlanSpecFor(store.PlanSolo)
+	// BOOP-26 / #461: the new tenant's limits come from the
+	// plan ladder (internal/store/pricing.go) — the same
+	// table docs/pricing.md publishes. #462 stamps Free
+	// when the public-repo eligibility check passes; the
+	// paid entry tier is Team.
+	spec := store.PlanSpecFor(store.PlanTeam)
 	tenant := store.Tenant{
 		ID:                       meta.AccountLogin,
 		DisplayName:              meta.AccountLogin,
@@ -659,7 +656,7 @@ func (h *Handler) handleLegacyInstallation(ctx context.Context, w http.ResponseW
 	// the flow up through /api/signup/status →
 	// /auth/tenant/<slug>/login instead. A failed mint would
 	// only 500 a webhook nobody needed the header for.
-	h.logger.Info("legacy onboarding complete", "delivery", deliveryID, "account", meta.AccountLogin, "sender", meta.SenderLogin, "plan", string(store.PlanSolo))
+	h.logger.Info("legacy onboarding complete", "delivery", deliveryID, "account", meta.AccountLogin, "sender", meta.SenderLogin, "plan", string(store.PlanTeam))
 	writeAck(w, "accepted", "tenant onboarded", deliveryID)
 }
 

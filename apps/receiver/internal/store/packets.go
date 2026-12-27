@@ -7,7 +7,7 @@ package store
 // A packet is one contract (or behavior) reviewed under one concern
 // bundle: the bundle's skills answer the bundle's one question kind
 // over the packet's scope. The tier ladder counts packets, not
-// skills — solo 3, power_solo 5, team 8, enterprise 12 — so the
+// skills — free 3, team 5, business 8, enterprise 12 — so the
 // receiver resolves the packet set (the bundles the tier may use)
 // and the tier's packet ceiling beside it.
 //

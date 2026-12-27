@@ -26,7 +26,7 @@ import (
 func seedWave4Tenant(t *testing.T, s *Store, id string) {
 	t.Helper()
 	if _, err := s.UpsertTenant(context.Background(), Tenant{
-		ID: id, DisplayName: id, Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: id, DisplayName: id, Plan: PlanFree, StorageQuotaGB: 10,
 	}); err != nil {
 		t.Fatalf("seed tenant %s: %v", id, err)
 	}

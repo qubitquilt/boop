@@ -36,7 +36,7 @@ func newMeTenantsFixture(t *testing.T) (*httptest.Server, *store.Store, *Session
 		{"acme", "Acme Corp"},
 		{"other", "Other Inc"},
 	} {
-		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: tc.id, DisplayName: tc.name, Plan: store.PlanSolo, StorageQuotaGB: 10}); err != nil {
+		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: tc.id, DisplayName: tc.name, Plan: store.PlanFree, StorageQuotaGB: 10}); err != nil {
 			t.Fatalf("seed tenant %s: %v", tc.id, err)
 		}
 	}

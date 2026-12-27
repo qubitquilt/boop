@@ -147,9 +147,9 @@ const (
 
 // Defines values for PersonaTierMin.
 const (
+	PersonaTierMinBusiness   PersonaTierMin = "business"
 	PersonaTierMinEnterprise PersonaTierMin = "enterprise"
-	PersonaTierMinPowerSolo  PersonaTierMin = "power_solo"
-	PersonaTierMinSolo       PersonaTierMin = "solo"
+	PersonaTierMinFree       PersonaTierMin = "free"
 	PersonaTierMinTeam       PersonaTierMin = "team"
 )
 
@@ -368,9 +368,9 @@ const (
 
 // Defines values for SkillRecordTierMin.
 const (
+	SkillRecordTierMinBusiness   SkillRecordTierMin = "business"
 	SkillRecordTierMinEnterprise SkillRecordTierMin = "enterprise"
-	SkillRecordTierMinPowerSolo  SkillRecordTierMin = "power_solo"
-	SkillRecordTierMinSolo       SkillRecordTierMin = "solo"
+	SkillRecordTierMinFree       SkillRecordTierMin = "free"
 	SkillRecordTierMinTeam       SkillRecordTierMin = "team"
 )
 
@@ -529,9 +529,9 @@ const (
 
 // Defines values for TierPacketQuotaTier.
 const (
+	TierPacketQuotaTierBusiness   TierPacketQuotaTier = "business"
 	TierPacketQuotaTierEnterprise TierPacketQuotaTier = "enterprise"
-	TierPacketQuotaTierPowerSolo  TierPacketQuotaTier = "power_solo"
-	TierPacketQuotaTierSolo       TierPacketQuotaTier = "solo"
+	TierPacketQuotaTierFree       TierPacketQuotaTier = "free"
 	TierPacketQuotaTierTeam       TierPacketQuotaTier = "team"
 )
 
@@ -559,17 +559,17 @@ const (
 
 // Defines values for PatchPersonaJSONBodyTierMin.
 const (
+	PatchPersonaJSONBodyTierMinBusiness   PatchPersonaJSONBodyTierMin = "business"
 	PatchPersonaJSONBodyTierMinEnterprise PatchPersonaJSONBodyTierMin = "enterprise"
-	PatchPersonaJSONBodyTierMinPowerSolo  PatchPersonaJSONBodyTierMin = "power_solo"
-	PatchPersonaJSONBodyTierMinSolo       PatchPersonaJSONBodyTierMin = "solo"
+	PatchPersonaJSONBodyTierMinFree       PatchPersonaJSONBodyTierMin = "free"
 	PatchPersonaJSONBodyTierMinTeam       PatchPersonaJSONBodyTierMin = "team"
 )
 
 // Defines values for ListAdminSkillsParamsTierMin.
 const (
+	ListAdminSkillsParamsTierMinBusiness   ListAdminSkillsParamsTierMin = "business"
 	ListAdminSkillsParamsTierMinEnterprise ListAdminSkillsParamsTierMin = "enterprise"
-	ListAdminSkillsParamsTierMinPowerSolo  ListAdminSkillsParamsTierMin = "power_solo"
-	ListAdminSkillsParamsTierMinSolo       ListAdminSkillsParamsTierMin = "solo"
+	ListAdminSkillsParamsTierMinFree       ListAdminSkillsParamsTierMin = "free"
 	ListAdminSkillsParamsTierMinTeam       ListAdminSkillsParamsTierMin = "team"
 )
 
@@ -581,9 +581,9 @@ const (
 
 // Defines values for PatchSkillJSONBodyTierMin.
 const (
+	PatchSkillJSONBodyTierMinBusiness   PatchSkillJSONBodyTierMin = "business"
 	PatchSkillJSONBodyTierMinEnterprise PatchSkillJSONBodyTierMin = "enterprise"
-	PatchSkillJSONBodyTierMinPowerSolo  PatchSkillJSONBodyTierMin = "power_solo"
-	PatchSkillJSONBodyTierMinSolo       PatchSkillJSONBodyTierMin = "solo"
+	PatchSkillJSONBodyTierMinFree       PatchSkillJSONBodyTierMin = "free"
 	PatchSkillJSONBodyTierMinTeam       PatchSkillJSONBodyTierMin = "team"
 )
 
@@ -597,9 +597,9 @@ const (
 
 // Defines values for PatchTierParamsTier.
 const (
+	Business   PatchTierParamsTier = "business"
 	Enterprise PatchTierParamsTier = "enterprise"
-	PowerSolo  PatchTierParamsTier = "power_solo"
-	Solo       PatchTierParamsTier = "solo"
+	Free       PatchTierParamsTier = "free"
 	Team       PatchTierParamsTier = "team"
 )
 

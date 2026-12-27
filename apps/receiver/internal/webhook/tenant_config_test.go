@@ -140,7 +140,7 @@ func TestConfigPatch_AuditActorPrefixFollowsTheCookie(t *testing.T) {
 	srv, st, _, adminSessions, _ := newTenantConfigAPIFixture(t)
 
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestTenantConfig_APIEndToEnd(t *testing.T) {
 
 	// Seed: acme tenant with an admin and a member.
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -332,7 +332,7 @@ func TestTenantConfig_GetServesDefaultsForFreshTenant(t *testing.T) {
 
 	// Seed: tenant + admin, deliberately no tenant_config row.
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "fresh", DisplayName: "fresh", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "fresh", DisplayName: "fresh", Plan: store.PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestTenantConfig_PatchInvalidBudgetReturns422(t *testing.T) {
 	srv, st, sessions, _, _ := newTenantConfigAPIFixture(t)
 
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -456,7 +456,7 @@ func TestTenantConfig_PatchInputGuards(t *testing.T) {
 	ctx := context.Background()
 	srv, st, sessions, _, _ := newTenantConfigAPIFixture(t)
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -503,7 +503,7 @@ func TestTenantConfig_NextJobPropagatesPatchedPersona(t *testing.T) {
 
 	// Seed tenant + admin membership, then default config.
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 5,
 		GitHubAppID: ptr(int64(12345)),
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
@@ -630,7 +630,7 @@ func TestTenantConfig_WireKeysMatchFieldEnum(t *testing.T) {
 	srv, st, sessions, _, _ := newTenantConfigAPIFixture(t)
 
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

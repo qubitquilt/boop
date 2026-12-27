@@ -34,7 +34,7 @@ type Persona struct {
 
 // personaColumns is the shared SELECT list.
 const personaColumns = `id, display_name, COALESCE(description, ''), body,
-		COALESCE(tier_min, 'solo'), created_at, updated_at`
+		COALESCE(tier_min, 'free'), created_at, updated_at`
 
 // ErrUnknownPersona is returned by persona reads when the
 // slug does not exist.
@@ -108,7 +108,7 @@ func (s *Store) UpsertPersona(ctx context.Context, p Persona) (Persona, error) {
 		return Persona{}, errors.New("store: UpsertPersona: empty body")
 	}
 	if p.TierMin == "" {
-		p.TierMin = PlanSolo
+		p.TierMin = PlanFree
 	}
 	now := time.Now().UTC()
 	if p.CreatedAt.IsZero() {
@@ -145,7 +145,7 @@ func (s *Store) SeedPersonas(ctx context.Context, fixtures map[string][]byte) er
 	for _, slug := range slugs {
 		if _, err := s.db.ExecContext(ctx, `
 			INSERT INTO personas (id, display_name, description, body, tier_min)
-			VALUES ($1, $2, $3, $4, 'solo')
+			VALUES ($1, $2, $3, $4, 'free')
 			ON CONFLICT (id) DO NOTHING
 		`, slug, personaDisplayName(slug), personaDescription(slug), fixtures[slug]); err != nil {
 			return fmt.Errorf("store: seed persona %s: %w", slug, err)

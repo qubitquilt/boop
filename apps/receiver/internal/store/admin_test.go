@@ -38,7 +38,7 @@ func seedAdminStore(t *testing.T, s *Store, ctx context.Context) {
 	for i := 0; i < 5; i++ {
 		id := fmt.Sprintf("acme%d", i)
 		if _, err := s.UpsertTenant(ctx, Tenant{
-			ID: id, DisplayName: fmt.Sprintf("Acme %d", i), Plan: PlanSolo, StorageQuotaGB: 1,
+			ID: id, DisplayName: fmt.Sprintf("Acme %d", i), Plan: PlanTeam, StorageQuotaGB: 1,
 		}); err != nil {
 			t.Fatalf("seed tenant %s: %v", id, err)
 		}
@@ -274,8 +274,8 @@ func TestPlatformKPIs_NumbersSumFromSeed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("kpis: %v", err)
 	}
-	// 5 active solo tenants at $15 list = $75.
-	if kpis.ActiveTenants != 5 || kpis.MRR != 75 {
+	// 5 active team tenants at $100 list = $500.
+	if kpis.ActiveTenants != 5 || kpis.MRR != 500 {
 		t.Errorf("kpis = %+v, want 5 active / 75 mrr", kpis)
 	}
 	if kpis.RunsToday == 0 {
@@ -302,8 +302,8 @@ func TestPlatformBilling_SpendAndLadder(t *testing.T) {
 		t.Fatalf("rows = %d, want 5", len(rows))
 	}
 	for _, row := range rows {
-		if row.Plan != string(PlanSolo) || row.MonthlyPriceUSD != 15 || row.PlanDisplayName != "Solo" {
-			t.Errorf("row = %+v, want the solo ladder price", row)
+		if row.Plan != string(PlanTeam) || row.MonthlyPriceUSD != 100 || row.PlanDisplayName != "Team" {
+			t.Errorf("row = %+v, want the team ladder price", row)
 		}
 		if row.StripeStatus != "stubbed" {
 			t.Errorf("stripe status = %q, want the stub marker", row.StripeStatus)
@@ -314,7 +314,7 @@ func TestPlatformBilling_SpendAndLadder(t *testing.T) {
 func TestPatchTenantConfigFieldOverride_AuditedDistinctAction(t *testing.T) {
 	s := newAdminStore(t)
 	ctx := context.Background()
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanSolo, StorageQuotaGB: 1}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanFree, StorageQuotaGB: 1}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 	if _, err := s.UpsertTenantConfig(ctx, DefaultTenantConfig("acme")); err != nil {

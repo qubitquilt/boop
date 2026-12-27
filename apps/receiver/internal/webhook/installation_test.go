@@ -261,7 +261,7 @@ func TestHandleInstallation_OnboardCreated(t *testing.T) {
 	if string(tenant.WebhookSecretEnc) != "encrypted-webhook-secret-from-github" {
 		t.Errorf("webhook_secret_enc = %q", tenant.WebhookSecretEnc)
 	}
-	if tenant.Plan != store.PlanSolo {
+	if tenant.Plan != store.PlanFree {
 		t.Errorf("plan = %q, want solo", tenant.Plan)
 	}
 

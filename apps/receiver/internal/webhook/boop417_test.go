@@ -596,7 +596,7 @@ func seedTenantWithByokKey(t *testing.T, st *store.Store, tenantID, key string) 
 func seedTenantWithNoKey(t *testing.T, st *store.Store, tenantID string) {
 	t.Helper()
 	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
-		ID: tenantID, DisplayName: tenantID, Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: tenantID, DisplayName: tenantID, Plan: store.PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

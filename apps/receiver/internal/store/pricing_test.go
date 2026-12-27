@@ -1,10 +1,10 @@
 package store
 
-// BOOP-26: the ladder is a contract between the public
-// pricing page (docs/pricing.md) and the receiver code.
-// These tests pin the contract so the two can only drift
-// together, including the storage quotas and priority
-// classes every tier stamps.
+// BOOP-26 / #461: the ladder is a contract between the
+// public pricing page (docs/pricing.md) and the receiver
+// code. These tests pin the contract so the two can only
+// drift together, including the storage quotas, priority
+// classes, and platform-token budgets every tier stamps.
 
 import (
 	"testing"
@@ -18,34 +18,36 @@ func TestPlanLadder_PinsDocumentedNumbers(t *testing.T) {
 		wantSpec PlanSpec
 	}{
 		{
-			plan: PlanSolo,
+			plan: PlanFree,
 			wantSpec: PlanSpec{
-				Plan:            PlanSolo,
-				DisplayName:     "Solo",
-				MonthlyPriceUSD: 15,
-				PriorityClass:   "boop-low",
-				StorageQuotaGB:  1,
-			},
-		},
-		{
-			plan: PlanPowerSolo,
-			wantSpec: PlanSpec{
-				Plan:            PlanPowerSolo,
-				DisplayName:     "Power Solo",
-				MonthlyPriceUSD: 100,
-				PriorityClass:   "boop-medium",
-				StorageQuotaGB:  30,
+				Plan:                 PlanFree,
+				DisplayName:          "Free",
+				MonthlyPriceUSD:      0,
+				PriorityClass:        "boop-low",
+				StorageQuotaGB:       1,
+				PlatformTokenBudgetUSD: 0,
 			},
 		},
 		{
 			plan: PlanTeam,
 			wantSpec: PlanSpec{
-				Plan:            PlanTeam,
-				DisplayName:     "Team",
-				MonthlyPriceUSD: 400,
-				PriorityClass:   "boop-medium",
-				StorageQuotaGB:  100,
-				MultiUser:       true,
+				Plan:                 PlanTeam,
+				DisplayName:          "Team",
+				MonthlyPriceUSD:      100,
+				PriorityClass:        "boop-medium",
+				StorageQuotaGB:       30,
+				PlatformTokenBudgetUSD: 50,
+			},
+		},
+		{
+			plan: PlanBusiness,
+			wantSpec: PlanSpec{
+				Plan:                 PlanBusiness,
+				DisplayName:          "Business",
+				MonthlyPriceUSD:      400,
+				PriorityClass:        "boop-medium",
+				StorageQuotaGB:       100,
+				PlatformTokenBudgetUSD: 200,
 			},
 		},
 		{
@@ -54,8 +56,7 @@ func TestPlanLadder_PinsDocumentedNumbers(t *testing.T) {
 				Plan:          PlanEnterprise,
 				DisplayName:   "Enterprise",
 				PriorityClass: "boop-high",
-				MultiUser:     true,
-				// Price and storage are custom:
+				// Price, storage, and allowance are custom:
 				// zero here means operator-set.
 			},
 		},
@@ -78,23 +79,23 @@ func TestPlanLadder_PinsDocumentedNumbers(t *testing.T) {
 		if got.StorageQuotaGB != want.StorageQuotaGB {
 			t.Errorf("%s: storage = %d, want %d", tc.plan, got.StorageQuotaGB, want.StorageQuotaGB)
 		}
-		if got.MultiUser != want.MultiUser {
-			t.Errorf("%s: multi_user = %v, want %v", tc.plan, got.MultiUser, want.MultiUser)
+		if got.PlatformTokenBudgetUSD != want.PlatformTokenBudgetUSD {
+			t.Errorf("%s: token budget = %d, want %d", tc.plan, got.PlatformTokenBudgetUSD, want.PlatformTokenBudgetUSD)
 		}
 	}
 }
 
-// TestPlanLadder_UnknownPlanFallsBackToSolo: a hand-edited
+// TestPlanLadder_UnknownPlanFallsBackToFree: a hand-edited
 // plan value must degrade to the cheapest tier's settings,
 // never to a high-priority or deep-review shape.
-func TestPlanLadder_UnknownPlanFallsBackToSolo(t *testing.T) {
-	for _, plan := range []TenantPlan{"", "platinum", "SOLO", "solo legacy"} {
+func TestPlanLadder_UnknownPlanFallsBackToFree(t *testing.T) {
+	for _, plan := range []TenantPlan{"", "platinum", "FREE", "solo legacy"} {
 		got := PlanSpecFor(plan)
-		if got.Plan != PlanSolo {
-			t.Errorf("PlanSpecFor(%q): plan = %q, want solo fallback", plan, got.Plan)
+		if got.Plan != PlanFree {
+			t.Errorf("PlanSpecFor(%q): plan = %q, want free fallback", plan, got.Plan)
 		}
 		if got.PriorityClass != "boop-low" {
-			t.Errorf("PlanSpecFor(%q): %+v, want the solo settings", plan, got)
+			t.Errorf("PlanSpecFor(%q): %+v, want the free settings", plan, got)
 		}
 	}
 }
@@ -178,19 +179,19 @@ func TestPlanAllowsDepth(t *testing.T) {
 		maxDepth ReviewDepth
 	}{
 		{
-			plan:     PlanSolo,
+			plan:     PlanFree,
 			want:     []ReviewDepth{ReviewDepthBase},
 			notWant:  []ReviewDepth{ReviewDepthPlus, ReviewDepthApex},
 			maxDepth: ReviewDepthBase,
 		},
 		{
-			plan:     PlanPowerSolo,
+			plan:     PlanTeam,
 			want:     []ReviewDepth{ReviewDepthBase, ReviewDepthPlus},
 			notWant:  []ReviewDepth{ReviewDepthApex},
 			maxDepth: ReviewDepthPlus,
 		},
 		{
-			plan:     PlanTeam,
+			plan:     PlanBusiness,
 			want:     []ReviewDepth{ReviewDepthBase, ReviewDepthPlus, ReviewDepthApex},
 			notWant:  nil,
 			maxDepth: ReviewDepthApex,
@@ -245,7 +246,7 @@ func TestDepthLadder_ReturnsACopy(t *testing.T) {
 // comparison alone would say "yes" for every plan, because
 // DepthSpecFor resolves the unknown value to base.
 func TestAllowsDepth_UnknownDepthIsNotAllowed(t *testing.T) {
-	for _, plan := range []TenantPlan{PlanSolo, PlanPowerSolo, PlanTeam, PlanEnterprise} {
+	for _, plan := range []TenantPlan{PlanFree, PlanTeam, PlanBusiness, PlanEnterprise} {
 		spec := PlanSpecFor(plan)
 		if spec.AllowsDepth(ReviewDepth("apexx")) {
 			t.Errorf("%s: an unknown depth must not be allowed", plan)

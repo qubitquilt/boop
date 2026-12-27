@@ -348,7 +348,7 @@ func TestHandleLegacyInstallation_CreatesTenantWithPlatformCreds(t *testing.T) {
 	if secret != "legacy-webhook-secret" || tenantID != "acme" {
 		t.Errorf("resolved (%q, %q), want the stamped secret and the account slug", secret, tenantID)
 	}
-	if tenant.Plan != store.PlanSolo {
+	if tenant.Plan != store.PlanFree {
 		t.Errorf("plan = %q, want solo", tenant.Plan)
 	}
 
@@ -407,7 +407,7 @@ func seedTenantForLegacy(t *testing.T, s *store.Store, id, webhookSecret string)
 	if _, err := s.UpsertTenant(context.Background(), store.Tenant{
 		ID:               id,
 		DisplayName:      id,
-		Plan:             store.PlanSolo,
+		Plan:             store.PlanFree,
 		StorageQuotaGB:   5,
 		WebhookSecretEnc: []byte(webhookSecret),
 	}); err != nil {
@@ -650,7 +650,7 @@ func TestHandlePullRequest_DeactivatedTenantAcksRateLimited(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

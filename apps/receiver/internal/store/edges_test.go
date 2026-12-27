@@ -12,7 +12,7 @@ func seedEdgeTenant(t *testing.T, s *Store, id string) {
 	if _, err := s.UpsertTenant(context.Background(), Tenant{
 		ID:          id,
 		DisplayName: id,
-		Plan:        PlanSolo,
+		Plan:        PlanFree,
 	}); err != nil {
 		t.Fatalf("seedEdgeTenant(%s): %v", id, err)
 	}

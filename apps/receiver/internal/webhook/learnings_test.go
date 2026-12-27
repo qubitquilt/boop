@@ -57,7 +57,7 @@ func seedBOOP299Run(t *testing.T, h *Handler, runID, tenantID string) store.Run 
 	t.Helper()
 	if tenantID != "" {
 		if _, err := h.store.UpsertTenant(context.Background(), store.Tenant{
-			ID: tenantID, DisplayName: tenantID, Plan: store.PlanSolo, StorageQuotaGB: 10,
+			ID: tenantID, DisplayName: tenantID, Plan: store.PlanFree, StorageQuotaGB: 10,
 		}); err != nil {
 			t.Fatalf("seed tenant: %v", err)
 		}

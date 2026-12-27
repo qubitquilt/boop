@@ -36,7 +36,7 @@ type Skill struct {
 
 const skillColumns = `name, COALESCE(display_name, ''), COALESCE(description, ''), bucket, effort,
 		COALESCE(file, ''), prompt_template, COALESCE(model_default, ''),
-		temperature_default, COALESCE(tier_min, 'solo'), max_concurrency,
+		temperature_default, COALESCE(tier_min, 'free'), max_concurrency,
 		enabled, created_at, updated_at`
 
 // ErrUnknownSkill is the missing-row sentinel.
@@ -159,7 +159,7 @@ type SkillPatch struct {
 // BOOP-1370: the ladder counts packets, not skills. The stored
 // column is tier_skill_quotas.max_packets_per_review (renamed from
 // max_skills_per_review in migration v70); the numbers are unchanged
-// — solo 3, power_solo 5, team 8, enterprise 12 — only the unit
+// — free 3, team 5, business 8, enterprise 12 — only the unit
 // changed.
 type TierPacketQuota struct {
 	Tier                TenantPlan `json:"tier"`
@@ -168,7 +168,7 @@ type TierPacketQuota struct {
 }
 
 // GetTierPacketQuota returns the packet ceiling for one tier. An
-// unknown tier yields the solo rung (fail closed to the smallest
+// unknown tier yields the free rung (fail closed to the smallest
 // ceiling, never to unbounded).
 func (s *Store) GetTierPacketQuota(ctx context.Context, tier TenantPlan) (TierPacketQuota, error) {
 	row := s.db.QueryRowContext(ctx, `
@@ -244,11 +244,11 @@ func TierRank(plan string) int {
 // persona tier gate uses).
 func tierRank(plan string) int {
 	switch plan {
-	case "solo":
+	case "free":
 		return 0
-	case "power_solo":
-		return 1
 	case "team":
+		return 1
+	case "business":
 		return 2
 	case "enterprise":
 		return 3

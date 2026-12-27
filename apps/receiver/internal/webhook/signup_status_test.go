@@ -28,7 +28,7 @@ func newSignupStatusHandler(t *testing.T) (*Handler, *store.Store) {
 	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
 		ID:          "acme",
 		DisplayName: "Acme Corp",
-		Plan:        store.PlanSolo,
+		Plan:        store.PlanFree,
 		StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
@@ -57,7 +57,7 @@ func TestSignupStatus_ResolvesOnboardedTenant(t *testing.T) {
 	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
 		ID:            "acme",
 		DisplayName:   "Acme Corp",
-		Plan:          store.PlanSolo,
+		Plan:          store.PlanFree,
 		StorageQuotaGB: 5,
 		GitHubAppID:   &installationID,
 	}); err != nil {

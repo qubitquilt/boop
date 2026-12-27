@@ -62,7 +62,7 @@ func newBOOP376Fixture(t *testing.T, graphql atomic.Value) (*httptest.Server, *s
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

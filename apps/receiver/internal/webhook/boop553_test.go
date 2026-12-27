@@ -30,7 +30,7 @@ func newThemeAPIFixture(t *testing.T) (*httptest.Server, *auth.SessionManager, *
 	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme", Plan: store.PlanSolo}); err != nil {
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme", Plan: store.PlanFree}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	for _, m := range []store.Membership{

@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 82
+const currentSchemaVersion = 83
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1471,6 +1471,15 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 82: %w", err)
 		}
 		v = 82
+	}
+	// #461: the flat no-seat ladder. Adds the per-tenant
+	// price override (the solo grandfather lock) and remaps
+	// plan values; see migrateV83.
+	if v < 83 {
+		if err := applyBlock(ctx, db, 83, "migrateV83", migrateV83); err != nil {
+			return fmt.Errorf("migration 83: %w", err)
+		}
+		v = 83
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4823,5 +4832,64 @@ func migrateV82(ctx context.Context, tx *sql.Tx) error {
 	)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_knowledge_entries_theme ON knowledge_entries(tenant_id, theme_id, learned_at DESC, id DESC)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_knowledge_entries_run ON knowledge_entries(tenant_id, run_id)`)
+	return m.migrationError()
+}
+
+// migrateV83 (#461) lands the flat, no-seat pricing ladder:
+// free / team / business / enterprise.
+//
+// Tenants remap by price anchor: team->business ($400),
+// power_solo->team ($100), solo->team grandfathered at the
+// old $15 via the new nullable tenants.price_override_usd
+// column (NULL = ladder price). The order is load-bearing:
+// business first so the solo->team step cannot be swept by
+// the team->business step.
+//
+// tier_skill_quotas keys and skills/personas tier_min remap
+// by quota rung instead — solo->free (3), power_solo->team
+// (5), team->business (8) — so a migrated solo tenant keeps
+// the starter ceiling under its new team plan value rather
+// than inheriting the old team rung's 8. The tier_min column
+// defaults move to 'free' with the values.
+func migrateV83(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v83")
+	m.addColumn("tenants", "price_override_usd", "INTEGER")
+	// Rerun guard. Each block runs in one transaction, so a
+	// crash-resume never sees partial state; the only rerun on
+	// migrated data is a version rewind (the migration tests).
+	// The 'solo' quota row exists only pre-v83 (seeded at v22,
+	// renamed below; rows are never deleted), so its absence
+	// means the remap already landed — and the tenant remap is
+	// not rerun-safe on its own: post-migration 'team' rows
+	// (ex-power_solo, ex-solo) would otherwise be swept to
+	// 'business' by the first UPDATE.
+	var legacyQuota bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM tier_skill_quotas WHERE tier = 'solo')`).Scan(&legacyQuota); err != nil {
+		return fmt.Errorf("migration v83: read quota marker: %w", err)
+	}
+	if !legacyQuota {
+		return m.migrationError()
+	}
+	// Tenant plans, by price anchor (order matters, above).
+	m.exec(`UPDATE tenants SET plan = 'business' WHERE plan = 'team'`)
+	m.exec(`UPDATE tenants SET plan = 'team' WHERE plan = 'power_solo'`)
+	m.exec(`UPDATE tenants SET plan = 'team', price_override_usd = 15 WHERE plan = 'solo'`)
+	// Quota keys and tier floors, by rung.
+	for _, stmt := range []string{
+		`UPDATE tier_skill_quotas SET tier = 'business' WHERE tier = 'team'`,
+		`UPDATE tier_skill_quotas SET tier = 'team' WHERE tier = 'power_solo'`,
+		`UPDATE tier_skill_quotas SET tier = 'free' WHERE tier = 'solo'`,
+		`UPDATE skills SET tier_min = 'business' WHERE tier_min = 'team'`,
+		`UPDATE skills SET tier_min = 'team' WHERE tier_min = 'power_solo'`,
+		`UPDATE skills SET tier_min = 'free' WHERE tier_min = 'solo'`,
+		`UPDATE personas SET tier_min = 'business' WHERE tier_min = 'team'`,
+		`UPDATE personas SET tier_min = 'team' WHERE tier_min = 'power_solo'`,
+		`UPDATE personas SET tier_min = 'free' WHERE tier_min = 'solo'`,
+		`ALTER TABLE skills ALTER COLUMN tier_min SET DEFAULT 'free'`,
+		`ALTER TABLE personas ALTER COLUMN tier_min SET DEFAULT 'free'`,
+	} {
+		m.exec(stmt)
+	}
 	return m.migrationError()
 }

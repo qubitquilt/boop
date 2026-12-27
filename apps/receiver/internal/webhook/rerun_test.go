@@ -582,7 +582,7 @@ func TestHmacFailActor(t *testing.T) {
 func TestCreateRerunJob_ResolvesRepoOverride(t *testing.T) {
 	h := newTestHandlerWithStoreAndKube(t)
 	ctx := context.Background()
-	if _, err := h.store.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := h.store.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme", Plan: store.PlanTeam, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	if _, err := h.store.UpsertTenantRepo(ctx, store.TenantRepo{TenantID: "acme", Owner: "a", Name: "b"}); err != nil {

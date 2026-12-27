@@ -18,7 +18,7 @@ import (
 func seedFeedbackRun(t *testing.T, s *Store, tenantID, runID string) map[string]int64 {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: tenantID, DisplayName: tenantID, Plan: PlanSolo}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: tenantID, DisplayName: tenantID, Plan: PlanFree}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	run := sampleRun(runID, tenantID, "boop", 1, "aaaaaaa", StatusSucceeded, time.Now().UTC())

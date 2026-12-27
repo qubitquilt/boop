@@ -118,7 +118,7 @@ func TestUpsertTenant_UpdatePreservesImmutable(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
-	first := sampleTenant("acme", "Acme", PlanSolo)
+	first := sampleTenant("acme", "Acme", PlanFree)
 	firstCreated, err := s.UpsertTenant(ctx, first)
 	if err != nil {
 		t.Fatalf("first: %v", err)
@@ -164,10 +164,10 @@ func TestUpsertTenant_UpdatePreservesImmutable(t *testing.T) {
 func TestUpsertTenant_RejectsEmptyFields(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	if _, err := s.UpsertTenant(ctx, Tenant{DisplayName: "x", Plan: PlanSolo}); err == nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{DisplayName: "x", Plan: PlanFree}); err == nil {
 		t.Error("empty id accepted")
 	}
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "x", Plan: PlanSolo}); err == nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "x", Plan: PlanFree}); err == nil {
 		t.Error("empty display_name accepted")
 	}
 	if _, err := s.UpsertTenant(ctx, Tenant{ID: "x", DisplayName: "x"}); err == nil {
@@ -208,7 +208,7 @@ func TestListTenants_OrderedByID(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	for _, id := range []string{"acme", "bravo", "delta"} {
-		if _, err := s.UpsertTenant(ctx, sampleTenant(id, id, PlanSolo)); err != nil {
+		if _, err := s.UpsertTenant(ctx, sampleTenant(id, id, PlanFree)); err != nil {
 			t.Fatalf("seed %s: %v", id, err)
 		}
 	}
@@ -234,7 +234,7 @@ func TestListTenants_OrderedByID(t *testing.T) {
 func TestPauseTenant_FlipsAndStamps(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	in := sampleTenant("acme", "Acme", PlanSolo)
+	in := sampleTenant("acme", "Acme", PlanFree)
 	created, err := s.UpsertTenant(ctx, in)
 	if err != nil {
 		t.Fatalf("upsert: %v", err)
@@ -286,13 +286,13 @@ func TestUpsertTenant_DoesNotMovePaused(t *testing.T) {
 	// A paused tenant stays paused when an installation
 	// webhook re-upserts the row (the onboarding literal
 	// carries Paused unset — the Go zero value).
-	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanSolo)); err != nil {
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanFree)); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	if err := s.PauseTenant(ctx, "acme", true); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
-	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanSolo)); err != nil {
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanFree)); err != nil {
 		t.Fatalf("installation.updated re-upsert: %v", err)
 	}
 	got, err := s.GetTenant(ctx, "acme")
@@ -305,7 +305,7 @@ func TestUpsertTenant_DoesNotMovePaused(t *testing.T) {
 
 	// ...and a genuine re-install (installation.created) does
 	// not reactivate it either.
-	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanSolo)); err != nil {
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanFree)); err != nil {
 		t.Fatalf("installation.created re-upsert: %v", err)
 	}
 	got, err = s.GetTenant(ctx, "acme")
@@ -318,7 +318,7 @@ func TestUpsertTenant_DoesNotMovePaused(t *testing.T) {
 
 	// The INSERT path keeps its explicit value: a brand-new
 	// row created with Paused: true lands paused.
-	in := sampleTenant("globex", "Globex", PlanSolo)
+	in := sampleTenant("globex", "Globex", PlanFree)
 	in.Paused = true
 	if _, err := s.UpsertTenant(ctx, in); err != nil {
 		t.Fatalf("insert paused: %v", err)
@@ -397,7 +397,7 @@ func TestUpsertTenantRepo_RoundTrip(t *testing.T) {
 func TestUpsertTenantRepo_AppliesDefaults(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanSolo)); err != nil {
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanFree)); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	in := TenantRepo{TenantID: "acme", Owner: "alpha", Name: "boop"}
@@ -424,7 +424,7 @@ func TestUpsertTenantRepo_AppliesDefaults(t *testing.T) {
 func TestUpsertTenantRepo_PreservesDefaultBranchOnConflict(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanSolo)); err != nil {
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanFree)); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	first := sampleTenantRepo("acme", "alpha", "boop")
@@ -498,7 +498,7 @@ func TestListTenantRepos_FiltersByTenantAndOrders(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	for _, id := range []string{"acme", "bravo"} {
-		if _, err := s.UpsertTenant(ctx, sampleTenant(id, id, PlanSolo)); err != nil {
+		if _, err := s.UpsertTenant(ctx, sampleTenant(id, id, PlanFree)); err != nil {
 			t.Fatalf("seed tenant %s: %v", id, err)
 		}
 	}
@@ -546,7 +546,7 @@ func TestListTenantRepos_FiltersByTenantAndOrders(t *testing.T) {
 func TestMarkOnboardingState_Advances(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanSolo)); err != nil {
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanFree)); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	if _, err := s.UpsertTenantRepo(ctx, sampleTenantRepo("acme", "alpha", "boop")); err != nil {
@@ -709,7 +709,7 @@ func TestOpen_IdempotentMigration_IncludesTenants(t *testing.T) {
 func TestCountTenantReviewsToday(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	tenant := sampleTenant("acme", "Acme", PlanSolo)
+	tenant := sampleTenant("acme", "Acme", PlanFree)
 	tenant.PriorityClass = "boop-medium"
 	if _, err := s.UpsertTenant(ctx, tenant); err != nil {
 		t.Fatalf("upsert tenant: %v", err)
@@ -734,7 +734,7 @@ func TestCountTenantReviewsToday(t *testing.T) {
 			t.Fatalf("upsert run %d: %v", i, err)
 		}
 	}
-	other := sampleTenant("beta", "Beta", PlanSolo)
+	other := sampleTenant("beta", "Beta", PlanFree)
 	if _, err := s.UpsertTenant(ctx, other); err != nil {
 		t.Fatalf("upsert beta: %v", err)
 	}
@@ -893,7 +893,7 @@ func TestListProvisioningTenantRepos(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	for _, id := range []string{"acme", "globex"} {
-		if _, err := s.UpsertTenant(ctx, sampleTenant(id, id, PlanSolo)); err != nil {
+		if _, err := s.UpsertTenant(ctx, sampleTenant(id, id, PlanFree)); err != nil {
 			t.Fatalf("seed tenant %s: %v", id, err)
 		}
 	}

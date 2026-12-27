@@ -24,7 +24,7 @@ func boop348Seed(t *testing.T, h *Handler) {
 	t.Helper()
 	ctx := context.Background()
 	if _, err := h.store.UpsertTenant(ctx, store.Tenant{
-		ID: "tenant-1", DisplayName: "t", Plan: store.PlanSolo, StorageQuotaGB: 1,
+		ID: "tenant-1", DisplayName: "t", Plan: store.PlanFree, StorageQuotaGB: 1,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

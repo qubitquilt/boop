@@ -17,17 +17,16 @@ import (
 const WellKnownCLIClientID = "boop-cli"
 
 // TenantPlan is the pricing-tier a tenant is on. The values are
-// the same as the BOOP-26 plan ladder (solo / power_solo /
-// team / enterprise); the receiver and the dashboard both
-// index them as strings, so the set is fixed for the lifetime
-// of v8. A future pricing change that adds a tier is its own
-// migration; the column is not normalised.
+// the flat, no-seat ladder settled on #461 (free / team /
+// business / enterprise); the receiver and the dashboard both
+// index them as strings. A future pricing change that adds a
+// tier is its own migration; the column is not normalised.
 type TenantPlan string
 
 const (
-	PlanSolo       TenantPlan = "solo"
-	PlanPowerSolo  TenantPlan = "power_solo"
+	PlanFree       TenantPlan = "free"
 	PlanTeam       TenantPlan = "team"
+	PlanBusiness   TenantPlan = "business"
 	PlanEnterprise TenantPlan = "enterprise"
 )
 
@@ -82,7 +81,12 @@ type Tenant struct {
 	WebhookSecretEnc         []byte
 	OpenRouterAPIKeyEnc      []byte
 	OpenRouterMonthlyBudget  *float64
-	MonthlyReviewLimit       int
+	// PriceOverrideUSD is the #461 grandfather lock: migrated
+	// solo tenants keep their $15/mo until they change plan.
+	// NULL (nil) means "use the ladder price"; the effective
+	// price is EffectiveMonthlyPriceUSD. Cleared on plan change.
+	PriceOverrideUSD     *int
+	MonthlyReviewLimit   int
 	PriorityClass            string
 	StorageQuotaGB           int
 	// MaxConcurrentReviews is the tenant's concurrency budget
@@ -111,6 +115,16 @@ type Tenant struct {
 	AllowedCLIClientIDs []string
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+}
+
+// EffectiveMonthlyPriceUSD is the price the billing surface
+// shows: the grandfather override when one is set (#461),
+// else the ladder price for the tenant's plan.
+func (t Tenant) EffectiveMonthlyPriceUSD() int {
+	if t.PriceOverrideUSD != nil {
+		return *t.PriceOverrideUSD
+	}
+	return PlanSpecFor(t.Plan).MonthlyPriceUSD
 }
 
 // TenantRepo is one row in the tenant_repos table. The
@@ -180,11 +194,12 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			webhook_secret_enc,
 			openrouter_api_key_enc,
 			openrouter_monthly_budget_usd,
+			price_override_usd,
 			monthly_review_limit,
 			priority_class, storage_quota_gb, paused,
 			allowed_cli_client_ids,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		ON CONFLICT(id) DO UPDATE SET
 			display_name                = excluded.display_name,
 			plan                        = excluded.plan,
@@ -209,6 +224,11 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			webhook_secret_enc          = COALESCE(excluded.webhook_secret_enc, tenants.webhook_secret_enc),
 			openrouter_api_key_enc      = excluded.openrouter_api_key_enc,
 			openrouter_monthly_budget_usd = excluded.openrouter_monthly_budget_usd,
+			-- price_override_usd follows the credential
+			-- contract: an upsert built without it (nil)
+			-- must not clear a grandfather lock a previous
+			-- write set. NULL in, existing value kept.
+			price_override_usd          = COALESCE(excluded.price_override_usd, tenants.price_override_usd),
 			monthly_review_limit        = excluded.monthly_review_limit,
 			priority_class              = excluded.priority_class,
 			storage_quota_gb            = excluded.storage_quota_gb,
@@ -224,6 +244,7 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 		nullBytes(t.WebhookSecretEnc),
 		nullBytes(t.OpenRouterAPIKeyEnc),
 		nullFloat64Ptr(t.OpenRouterMonthlyBudget),
+		nullIntPtr(t.PriceOverrideUSD),
 		t.MonthlyReviewLimit,
 		t.PriorityClass, t.StorageQuotaGB, boolToInt(t.Paused),
 		marshalCLIClientIDs(t.AllowedCLIClientIDs),
@@ -247,6 +268,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 			webhook_secret_enc,
 			openrouter_api_key_enc,
 			openrouter_monthly_budget_usd,
+			price_override_usd,
 			monthly_review_limit,
 			priority_class, storage_quota_gb, paused,
 			COALESCE(allowed_cli_client_ids, '[]'),
@@ -263,6 +285,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		webhookEnc   []byte
 		openrouter   []byte
 		budget       sql.NullFloat64
+		priceCut     sql.NullInt64
 		paused       int
 		cliIDs       string
 		offboardedAt sql.NullString
@@ -275,6 +298,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		&t.GitHubAppClientID,
 		&clientSecret, &webhookEnc, &openrouter,
 		&budget,
+		&priceCut,
 		&t.MonthlyReviewLimit,
 		&t.PriorityClass, &t.StorageQuotaGB, &paused,
 		&cliIDs,
@@ -298,6 +322,10 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 	if budget.Valid {
 		v := budget.Float64
 		t.OpenRouterMonthlyBudget = &v
+	}
+	if priceCut.Valid {
+		v := int(priceCut.Int64)
+		t.PriceOverrideUSD = &v
 	}
 	t.Paused = paused != 0
 	cliList, derr := unmarshalCLIClientIDs(cliIDs)

@@ -5,7 +5,7 @@ package store
 // bounds how many packets one review dispatches.
 //
 // The rules the tests pin:
-//   - the ladder counts packets (solo 3, power_solo 5, team 8,
+//   - the ladder counts packets (free 3, team 5, business 8,
 //     enterprise 12);
 //   - a bundle row the runner's catalog no longer has never
 //     resolves, so a stale row cannot reach a Job;
@@ -60,7 +60,7 @@ func seedCatalogBundles(t *testing.T, s *Store, ctx context.Context) []ConcernBu
 		t.Fatalf("seed the bundles: %v", err)
 	}
 	for _, e := range entries {
-		seedBundleSkills(t, s, ctx, e.Skills, "solo")
+		seedBundleSkills(t, s, ctx, e.Skills, "free")
 	}
 	return entries
 }
@@ -75,7 +75,7 @@ func packetSetNames(set PacketSet) map[string]PacketBundle {
 	return out
 }
 
-// The ladder counts packets: solo 3, power_solo 5, team 8,
+// The ladder counts packets: free 3, team 5, business 8,
 // enterprise 12. The number is the tier's packet budget for one
 // review.
 func TestResolvePacketSet_TheLadderCountsPackets(t *testing.T) {
@@ -87,9 +87,9 @@ func TestResolvePacketSet_TheLadderCountsPackets(t *testing.T) {
 		tier    TenantPlan
 		ceiling int
 	}{
-		{PlanSolo, 3},
-		{PlanPowerSolo, 5},
-		{PlanTeam, 8},
+		{PlanFree, 3},
+		{PlanTeam, 5},
+		{PlanBusiness, 8},
 		{PlanEnterprise, 12},
 	}
 	for _, tc := range cases {
@@ -156,7 +156,7 @@ func TestResolvePacketSet_NamesTheAlwaysOnBundles(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	entries := seedCatalogBundles(t, s, ctx)
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "acme", Plan: PlanSolo, StorageQuotaGB: 1}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "acme", Plan: PlanFree, StorageQuotaGB: 1}); err != nil {
 		t.Fatal(err)
 	}
 	set, err := s.ResolvePacketSet(ctx, "acme")
@@ -251,7 +251,7 @@ func TestResolvePacketSet_DropsABundleAboveTheTier(t *testing.T) {
 			t.Fatalf("raise the tier floor: %v", err)
 		}
 	}
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "solo-tenant", DisplayName: "s", Plan: PlanSolo, StorageQuotaGB: 1}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "solo-tenant", DisplayName: "s", Plan: PlanFree, StorageQuotaGB: 1}); err != nil {
 		t.Fatal(err)
 	}
 	set, err := s.ResolvePacketSet(ctx, "solo-tenant")
@@ -350,7 +350,7 @@ func TestResolvePacketSet_AgreesWithTheSkillsResolver(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedCatalogBundles(t, s, ctx)
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "acme", Plan: PlanPowerSolo, StorageQuotaGB: 1}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "acme", Plan: PlanTeam, StorageQuotaGB: 1}); err != nil {
 		t.Fatal(err)
 	}
 	menu, err := s.ResolveSkills(ctx, "acme")
@@ -387,7 +387,7 @@ func TestResolvePacketSet_AgreesWithTheSkillsResolver(t *testing.T) {
 func TestPacketSet_WireKeys(t *testing.T) {
 	set := PacketSet{
 		TenantID: "acme",
-		Plan:     "solo",
+		Plan:     "free",
 		Quota:    3,
 		Bundles: []PacketBundle{{
 			Name:           "failure",

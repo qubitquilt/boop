@@ -830,7 +830,7 @@ test("BOOP-343: the skills criteria is the resolved tier menu, not the full cata
   // actually run.
   const menu = ["api-surface", "assertion-intent", "composition-tests"];
   configureResolvedSkills(JSON.stringify({
-    plan: "power_solo",
+    plan: "team",
     quota: 3,
     skills: menu.map((name) => ({ name })),
   }));

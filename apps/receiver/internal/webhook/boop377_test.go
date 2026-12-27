@@ -74,7 +74,7 @@ func newBOOP377FixtureWithRun(t *testing.T, jobStatus string, runStatus store.Ru
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

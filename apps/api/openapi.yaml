@@ -2236,7 +2236,7 @@ paths:
                     items: { $ref: "#/components/schemas/Persona" }
                   plan:
                     type: string
-                    enum: [solo, power_solo, team, enterprise]
+                    enum: [free, team, business, enterprise]
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/profiles:
@@ -3096,7 +3096,7 @@ paths:
                 display_name: { type: string }
                 description: { type: string }
                 body: { type: object }
-                tier_min: { type: string, enum: [solo, power_solo, team, enterprise] }
+                tier_min: { type: string, enum: [free, team, business, enterprise] }
       responses:
         "200":
           description: The saved persona.
@@ -3157,7 +3157,7 @@ paths:
       summary: "The skill catalog (BOOP-49; platform-admin). Filters: tier_min, enabled."
       security: [{ boopSession: [] }]
       parameters:
-        - { name: tier_min, in: query, schema: { type: string, enum: [solo, power_solo, team, enterprise] } }
+        - { name: tier_min, in: query, schema: { type: string, enum: [free, team, business, enterprise] } }
         - { name: enabled, in: query, schema: { type: string, enum: ["true", "false"] } }
       responses:
         "200":
@@ -3211,7 +3211,7 @@ paths:
                 prompt_template: { type: object }
                 model_default: { type: string }
                 temperature_default: { type: number }
-                tier_min: { type: string, enum: [solo, power_solo, team, enterprise] }
+                tier_min: { type: string, enum: [free, team, business, enterprise] }
                 enabled: { type: boolean }
                 max_concurrency: { type: integer, minimum: 1 }
       responses:
@@ -3231,7 +3231,7 @@ paths:
         - name: tier
           in: path
           required: true
-          schema: { type: string, enum: [solo, power_solo, team, enterprise] }
+          schema: { type: string, enum: [free, team, business, enterprise] }
       requestBody:
         required: true
         content:
@@ -3321,7 +3321,7 @@ paths:
                   skills:
                     type: array
                     items: { $ref: "#/components/schemas/SkillRecord" }
-                  plan: { type: string, enum: [solo, power_solo, team, enterprise] }
+                  plan: { type: string, enum: [free, team, business, enterprise] }
                   quota: { type: integer }
                   eligible_count: { type: integer }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -4082,7 +4082,7 @@ components:
         prompt_template: { type: object }
         model_default: { type: string }
         temperature_default: { type: number }
-        tier_min: { type: string, enum: [solo, power_solo, team, enterprise] }
+        tier_min: { type: string, enum: [free, team, business, enterprise] }
         max_concurrency: { type: integer }
         enabled: { type: boolean }
         created_at: { type: string, format: date-time }
@@ -4091,7 +4091,7 @@ components:
       type: object
       required: [tier, max_packets_per_review, description]
       properties:
-        tier: { type: string, enum: [solo, power_solo, team, enterprise] }
+        tier: { type: string, enum: [free, team, business, enterprise] }
         max_packets_per_review: { type: integer }
         description: { type: string }
     PRTypeExpert:
@@ -4111,7 +4111,7 @@ components:
         display_name: { type: string }
         description: { type: string }
         body: { type: object }
-        tier_min: { type: string, enum: [solo, power_solo, team, enterprise] }
+        tier_min: { type: string, enum: [free, team, business, enterprise] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     CLICallbackRequest:

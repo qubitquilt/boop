@@ -83,7 +83,7 @@ func (s *Store) PlatformKPIs(ctx context.Context) (PlatformKPIBlock, error) {
 			continue
 		}
 		active++
-		mrr += PlanSpecFor(t.Plan).MonthlyPriceUSD
+		mrr += t.EffectiveMonthlyPriceUSD()
 	}
 
 	var runsToday int64
@@ -406,7 +406,7 @@ func (s *Store) PlatformBilling(ctx context.Context) ([]PlatformBillingRow, erro
 			DisplayName:        t.DisplayName,
 			Plan:               string(t.Plan),
 			PlanDisplayName:    spec.DisplayName,
-			MonthlyPriceUSD:    spec.MonthlyPriceUSD,
+			MonthlyPriceUSD:    t.EffectiveMonthlyPriceUSD(),
 			Paused:             t.Paused,
 			ReviewsToday:       reviewsToday,
 			MonthlyReviewLimit: t.MonthlyReviewLimit,
