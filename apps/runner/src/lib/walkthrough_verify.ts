@@ -456,23 +456,37 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// Contains no `/` or `.` so extractReferenceCandidates never re-extracts it.
+const OMITTED_PATH_PLACEHOLDER = "(omitted path)";
+
 /**
- * scrubMissingPathTokens removes each dropped path from a prose
- * field. The boundaries keep a bare dropped name (`README.md`) from
- * consuming the tail of a surviving longer path (`docs/README.md`),
- * the same substring trap the walkthrough guard avoids. An optional
- * backtick pair and a `:line` / `#line` suffix go with the token —
- * the extractor strips both when it reads candidates.
+ * scrubMissingPathTokens replaces each dropped path in a prose field
+ * with a short placeholder so mid-sentence removal keeps its grammar
+ * and a path-only field does not collapse to an empty string. The
+ * boundaries keep a bare dropped name (`README.md`) from consuming
+ * the tail of a surviving longer path (`docs/README.md`), the same
+ * substring trap the walkthrough guard avoids. An optional backtick
+ * pair and a `:line` / `#line` suffix (inside or outside the backticks)
+ * go with the token — the extractor strips both when it reads
+ * candidates. A sentence-final `.` stays in the prose, so the
+ * boundary lets it through without consuming it.
  */
 function scrubMissingPathTokens(text: string, missing: ReadonlySet<string>): string {
   let out = text;
   // Longest first, so a path that prefixes another cannot half-eat it.
   for (const rel of [...missing].sort((a, b) => b.length - a.length)) {
+    const escaped = escapeRegExp(rel);
+    const lineSuffix = "(?:[#:]\\d+(?:-\\d+)?)";
+    // A `.` is allowed after the token only when it is sentence
+    // punctuation (not the start of a longer dotted path).
+    const boundary = "(?![\\w/-]|\\.(?=[\\w./-]))";
+    // A suffix inside the backticks takes priority; otherwise the
+    // suffix after the closing backtick goes with the token too.
     const re = new RegExp(
-      `(?<![\\w./-])\`?\\.?${escapeRegExp(rel)}\`?(?:[#:]\\d+(?:-\\d+)?)?(?![\\w./-])`,
+      `(?<![\\w./-])(?:\`\\.?${escaped}${lineSuffix}\`|\`\\.?${escaped}\`${lineSuffix}?|\\.?${escaped}${lineSuffix}?)${boundary}`,
       "g",
     );
-    out = out.replace(re, "");
+    out = out.replace(re, OMITTED_PATH_PLACEHOLDER);
   }
   return out === text ? out : out.replace(/[ \t]{2,}/g, " ").trim();
 }

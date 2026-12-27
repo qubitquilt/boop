@@ -10,7 +10,7 @@
 // — was missed. They live here so the next site reads the rule
 // instead of restating it.
 
-import type { LensTelemetry } from "../types.ts";
+import type { CallResult, LensTelemetry } from "../types.ts";
 
 /**
  * lensContributed reports that a telemetry row records a lens that
@@ -21,8 +21,44 @@ import type { LensTelemetry } from "../types.ts";
  * failed-expert coverage gap, the checklist's failed count), so
  * dropping it from a list of the lenses that ran loses nothing.
  */
-export function lensContributed(row: { failed?: unknown }): boolean {
-  return row.failed !== true;
+export function lensContributed<T extends { failed?: unknown }>(
+  row: T | null | undefined,
+): row is T {
+  return row != null && row.failed !== true;
+}
+
+/**
+ * telemetryFromCallResult builds a LensTelemetry row from a model
+ * call result, returning null when no call result was returned.
+ * Shared by custom-lens, default-expert, and packet-expert builders
+ * so CallResult-derived fields (including `partial`) stay in one place.
+ */
+export function telemetryFromCallResult(
+  lens: string,
+  callResult: Pick<
+    CallResult,
+    "model" | "usage" | "stepCount" | "forcedFinalTurn"
+  > | null | undefined,
+  fallbackModel?: string | null,
+): LensTelemetry | null {
+  if (!callResult) return null;
+  const u = callResult.usage || {};
+  return {
+    lens,
+    model: callResult.model || fallbackModel || "",
+    provider: "openrouter",
+    inputTokens: (u["prompt_tokens"] as number) ?? 0,
+    outputTokens: (u["completion_tokens"] as number) ?? 0,
+    reasoningTokens: (u["reasoning_tokens"] as number) ?? 0,
+    cacheReadTokens: (u["cached_tokens"] as number) ?? 0,
+    cacheWriteTokens: 0,
+    costUsd: (u["cost"] as number) ?? 0,
+    stepCount:
+      typeof callResult.stepCount === "number" && callResult.stepCount > 0
+        ? callResult.stepCount
+        : 1,
+    ...(callResult.forcedFinalTurn === true ? { partial: true } : {}),
+  };
 }
 
 /**

@@ -325,18 +325,21 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 	}
 	// Verify-after-upload (see the handler doc): never record
 	// Uploaded=true for an object this bucket view cannot see.
-	if h.artifactsClient != nil && h.artifactsClient.Configured() {
-		_, exists, err := h.artifactsClient.Stat(r.Context(), key)
-		switch {
-		case err != nil:
-			h.logger.Warn("artifact index verify", "run", jobName, "kind", req.Kind, "key", key, "bucket", h.artifactsClient.Bucket(), "err", err)
-			http.Error(w, "artifact verification unavailable", http.StatusServiceUnavailable)
-			return
-		case !exists:
-			h.logger.Warn("artifact index object missing after upload", "run", jobName, "kind", req.Kind, "key", key, "bucket", h.artifactsClient.Bucket())
-			http.Error(w, "artifact object not found after upload", http.StatusBadGateway)
-			return
-		}
+	exists, verified, err := h.verifyUploadedObject(
+		r.Context(),
+		key,
+		jobName,
+		"artifact index verify",
+		"artifact index object missing after upload",
+		"kind", req.Kind,
+	)
+	switch {
+	case err != nil:
+		http.Error(w, "artifact verification unavailable", http.StatusServiceUnavailable)
+		return
+	case verified && !exists:
+		http.Error(w, "artifact object not found after upload", http.StatusBadGateway)
+		return
 	}
 	retention, err := h.resolveBlobRetention(r.Context(), run, req.RetentionDays)
 	if err != nil {
@@ -381,6 +384,34 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// verifyUploadedObject stats key in the configured artifact bucket and
+// logs structured warn fields (run, extraAttrs..., key, bucket, plus err
+// on failure) when verification fails or the object is definitively absent.
+// It returns (exists, verified, err): verified is false only when no
+// artifact client is configured (verification skipped), so callers can
+// distinguish "not checked" from "bucket confirmed present". Callers keep
+// their own HTTP status mapping (IndexArtifact: 503/502;
+// AdminRunLogs: mint-anyway/404).
+func (h *Handler) verifyUploadedObject(ctx context.Context, key, runID, errMsg, missingMsg string, extraAttrs ...any) (exists, verified bool, err error) {
+	if h.artifactsClient == nil || !h.artifactsClient.Configured() {
+		return true, false, nil
+	}
+	_, exists, err = h.artifactsClient.Stat(ctx, key)
+	if err == nil && exists {
+		return true, true, nil
+	}
+	args := make([]any, 0, 6+len(extraAttrs))
+	args = append(args, "run", runID)
+	args = append(args, extraAttrs...)
+	args = append(args, "key", key, "bucket", h.artifactsClient.Bucket())
+	if err != nil {
+		h.logger.Warn(errMsg, append(args, "err", err)...)
+		return false, true, err
+	}
+	h.logger.Warn(missingMsg, args...)
+	return false, true, nil
 }
 
 // persistPRSummary parses the runner's structured summary

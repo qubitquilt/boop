@@ -496,7 +496,43 @@ test("a dropped bare name does not consume a surviving longer path in prose", as
   );
   assert.equal(out.cards.length, 1);
   assert.match(out.cards[0]!.change, /docs\/README\.md/);
-  assert.match(out.cards[0]!.change, /bare note/);
+  assert.match(out.cards[0]!.change, /bare \(omitted path\) note/);
+});
+
+test("scrubbing a missing path leaves a placeholder for grammar and path-only fields", async () => {
+  const out = await verifyContractCards(
+    [
+      card({
+        change: "see `src/lib/ghost.ts:42` for the old guard",
+        workflow: "src/lib/ghost.ts",
+      }),
+    ],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 1);
+  assert.equal(out.cards[0]!.change, "see (omitted path) for the old guard");
+  assert.equal(out.cards[0]!.workflow, "(omitted path)");
+});
+
+test("scrubbing a sentence-final missing path keeps the sentence period", async () => {
+  const out = await verifyContractCards(
+    [card({ change: "The guard in src/lib/ghost.ts." })],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 1);
+  assert.equal(out.cards[0]!.change, "The guard in (omitted path).");
+});
+
+test("scrubbing a backticked path with a line suffix outside the backticks drops the suffix", async () => {
+  const out = await verifyContractCards(
+    [card({ change: "see `src/lib/ghost.ts`:42 for the old guard" })],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 1);
+  assert.equal(out.cards[0]!.change, "see (omitted path) for the old guard");
 });
 
 // --- barePathMatches: differential pin ----------------------------------
