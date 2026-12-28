@@ -223,7 +223,7 @@ export function PRDetailTables({
               {
                 key: "status",
                 header: "Status",
-                render: (r) => <RunStatusBadge status={r.status} />,
+                render: (r) => <RunStatusBadge status={r.status} audience="tenant" />,
               },
               {
                 key: "reason",
