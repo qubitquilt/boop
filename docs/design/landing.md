@@ -37,8 +37,9 @@ see [README.md design principle 5](./README.md#design-principles).)
 │ 01 HOW IT WORKS       Install · Open a PR · Read         │
 │ 02 WHAT BOOP SURFACES  tiers table + inline sample       │
 │ 03 THE HONEST LIST     what Boop will not do             │
-│ 04 PRICING            Solo · Power Solo · Team · Ent.    │
-│ 05 QUESTIONS          five items                         │
+│ 04 BEYOND REVIEW    memory: ledger · summaries · learnings│
+│ 05 PRICING            Free · Team · Business · Enterprise  │
+│ 06 WHAT HAPPENS NEXT  install · sign in                  │
 ├──────────────────────────────────────────────────────────┤
 │ FINAL CTA         Get Boop on your next PR.  (🐾 chip)   │
 ├──────────────────────────────────────────────────────────┤
@@ -55,7 +56,8 @@ other band.
 
 - Left: the vector pug (32px) + **BoopPr** wordmark, links to `/`.
 - Center-right links: **How it works** (`#how`), **See a review**
-  (`#artifact`), **Sign in** (→ `app.booppr.com/login`), `<ThemeToggle />`.
+  (`#artifact`), **Pricing** (`#pricing`), **Sign in**
+  (→ `app.booppr.com/login`), `<ThemeToggle />`.
 - Right: **Get Boop** — the violet gradient pill (`.btn-dark` →
   `--boop-gradient-button`), linking to the signup funnel on
   `app.booppr.com`. One primary action in the nav.
@@ -64,9 +66,9 @@ other band.
   Workspace & Factory card (Knowledge, Tickets & Goals, Plan & Review).
 - The CTA band uses the vector `<BoopMascot variant="head" size={20} />`
   badge — no paw emoji anywhere on the site.
-- Below 768px the in-page links (**How it works**, **See a review**) are
-  dropped — every one is reachable from the page body. **Sign in** and
-  **Get Boop** stay.
+- Below 768px the in-page links (**How it works**, **See a review**,
+  **Pricing**) are dropped — every one is reachable from the page
+  body. **Sign in** and **Get Boop** stay.
 
 ## Section 2 — Hero
 
@@ -156,17 +158,28 @@ lead "Promises that are specific get kept." Two-column list of five
 items, each prefixed with a ✕ in `--boop-blocking`. This stays the
 conversion lever for senior engineers — above pricing on purpose.
 
-## Section 7 — 04 · Pricing
+## Section 7 — 04 · Beyond review, 05 · Pricing (#460)
 
-Eyebrow `04 · PRICING`. Four cards in a bordered grid. Team carries
-the `Most teams pick this` badge (`--boop-accent-soft` wash with a
-`--boop-accent` border). Cards are flat — no mascot, per the usage
-cap.
+Eyebrow `04 · BEYOND REVIEW`: the code-intelligence memory
+story (findings ledger, per-PR summaries, repo learnings)
+in three cards. Eyebrow `05 · PRICING`: four cards in a
+bordered grid - Free ($0, public repos, BYOK), Team
+($100/mo, $50 platform-token allowance), Business
+($400/mo, $200), Enterprise (custom). Flat pricing, no
+seats; BYOK lifts the allowance cap on paid tiers. Team
+carries the `Most teams pick this` badge
+(`--boop-accent-soft` wash with a `--boop-accent` border).
+Cards are flat - no mascot, per the usage cap. Prices
+published after the #467 re-validation (30-day measured
+average $0.028/review); see docs/pricing.md.
 
-## Section 8 — 05 · Questions
+## Section 8 — 06 · What happens next
 
-Eyebrow `05 · QUESTIONS`. Five accordion items, each row a button
-with a `+` that flips to `–` when open.
+Eyebrow `06 · WHAT HAPPENS NEXT`, heading "Install, and get your
+workspace ready right away.", lead "Installing the GitHub App creates
+your workspace and puts it in the operator queue. Sign in right away
+to configure repos, knowledge, and settings while activation
+completes." (`<WhatHappensNext />`, `id="next"`, in `sections.tsx`.)
 
 ## Section 9 — Final CTA
 
@@ -176,8 +189,8 @@ with the gradient `Get Boop` pill, and a 🐾 peek chip straddling the
 band's top edge — one flourish, per the usage cap. The chip is a
 direct child of the band (not of `.wrap`) so its `left: 50%` resolves
 against the band rather than the content column. Below 640px it tucks
-inline instead, where the absolute offset would collide with the FAQ
-section above. Footnote:
+inline instead, where the absolute offset would collide with the
+What happens next section above. Footnote:
 `Five minutes to install. First review on your next PR.`
 
 ## Section 10 — Footer
@@ -210,5 +223,5 @@ left, `© 2026 Qubitquilt · Terms · Privacy · Status` on the right.
   rendered from [`assets/og-image.svg`](./assets/og-image.svg) — edit
   the SVG and re-render rather than editing the PNG.
 - **Performance budget:** <100KB fonts (two variable fonts, subset),
-  no client JS framework on the landing page beyond the accordion and
-  the carousel. The sample review is server-rendered HTML.
+  no client JS framework on the landing page beyond the carousel.
+  The sample review is server-rendered HTML.

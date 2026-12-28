@@ -384,3 +384,30 @@ footer a:hover { color: var(--boop-fg); }
 @media (max-width: 768px) {
   .hero h1 { font-size: 34px; }
 }
+
+/* ---- pricing (#460): flat no-seat ladder ----
+ * The desktop column count follows the card count (PLANS in
+ * sections.tsx) via auto-fit, not a hardcoded repeat(4, 1fr):
+ * minmax(200px, 1fr) keeps the current four-card row stable at
+ * desktop widths and wraps cleanly if PLANS grows. */
+.price-grid { display: grid; gap: 16px; grid-template-columns: 1fr; }
+@media (min-width: 640px) { .price-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1024px) { .price-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); } }
+.price-card { display: flex; flex-direction: column; }
+.price-card h3 { color: var(--boop-fg-strong); margin-bottom: 4px; }
+.price-badge {
+  align-self: flex-start;
+  font: 500 12px/1 var(--boop-font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--boop-accent-on-soft);
+  background: var(--boop-accent-soft);
+  border: 1px solid var(--boop-accent);
+  border-radius: 999px;
+  padding: 5px 10px;
+  margin-bottom: 12px;
+}
+.price-amount { font-size: 28px; font-weight: 650; color: var(--boop-fg-strong); margin-bottom: 16px; }
+.price-cadence { font-size: 14px; font-weight: 400; color: var(--boop-fg-muted); }
+.price-list { margin: 0; padding-left: 18px; color: var(--boop-fg-soft); font-size: 14px; }
+.price-list li { margin-bottom: 8px; }
