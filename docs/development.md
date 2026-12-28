@@ -880,6 +880,107 @@ or fix forward with a new version. Full semantics live in
 the step-by-step operator procedure is the
 [release runbook](./release-runbook.md).
 
+## Shared Go and TS contract fixtures
+
+When one contract is implemented in both the Go receiver and the
+TypeScript runner, pin it with **one checked-in JSON fixture** that both
+test suites read directly — not two copies of the expected values. This
+is the checked-in Go/TS contract fixture pattern; it generalizes from
+[#1204](https://github.com/qubitquilt/boop/issues/1204) (BOOP-443, the
+`BOOP_OPENROUTER_API_KEY_PATH` env contract) and
+[#865](https://github.com/qubitquilt/boop/issues/865) (BOOP-486, the
+`wrapUntrusted` framing contract).
+
+### Location and consumption
+
+There is no generator and no shared runtime package. The fixture is
+checked into the runner tree:
+
+- Job/env contracts live at
+  `apps/runner/src/lib/testdata/<id>-<subject>-contract.json`.
+- Golden input/output cases live beside the module they pin at
+  `apps/runner/src/lib/<module>/testdata/<subject>.json`.
+
+Go tests in `apps/receiver/internal/webhook/` read the path with
+`os.ReadFile("../../../runner/src/lib/testdata/...")` and
+`json.Unmarshal` into a local anonymous struct with `json` tags. Because
+the path crosses from the receiver tree into the runner tree, those
+tests require a full checkout containing both. TS tests read the same
+file with `readFileSync(new URL("./testdata/...", import.meta.url), "utf8")`
+and `JSON.parse(...) as { ... }`.
+
+Each suite then asserts its own side's behavior against the shared
+values: the Go suite renders the Job and checks its env and mounts, while
+the TS suite feeds the names and paths through `loadConfig` or `run`, or
+compares wrapped bytes. A one-sided rename or framing change fails the
+other suite's test against the unchanged fixture; editing the fixture
+alone cannot make either implementation pass.
+
+### Existing exemplars
+
+| Fixture                                                             | Shape and what it pins                                                                                                                                                                                                                | Go consumer                                                                                                           | TS consumer                                                           |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `apps/runner/src/lib/testdata/boop443-openrouter-env-contract.json` | Flat `envName`, `platformPath`, `tenantPath`; the `BOOP_OPENROUTER_API_KEY_PATH` env name and the two key mount paths (#1204 / BOOP-443).                                                                                             | `apps/receiver/internal/webhook/boop417_test.go` (`TestBOOP443OpenRouterEnvContract`)                                 | `apps/runner/src/lib/config.test.ts`                                  |
+| `apps/runner/src/lib/testdata/boop551-isolated-env-contract.json`   | Flat `cacheDirEnvName`, `tokenadeDirEnvName`; the two isolated-mode path env names (`BOOP_TENANT_CACHE_DIR`, `BOOP_TOKENADE_DIR`; #1451).                                                                                             | `apps/receiver/internal/webhook/boop551_isolated_test.go` (`TestBOOP551_TheIsolatedEnvContractIsSharedWithTheRunner`) | `apps/runner/src/lib/config.test.ts`, `apps/runner/src/index.test.ts` |
+| `apps/runner/src/lib/prompt_parts/testdata/wrap_untrusted.json`     | `cases[]` with `name`, `bodies`, `delimiters: {open, close}`, `wrapped[]`; byte-exact untrusted framing — the data-not-instructions text, delimiter escalation, one pair shared across blocks, and verbatim bodies (#865 / BOOP-486). | `apps/receiver/internal/webhook/fix_prompt_test.go` (`TestFixPromptUntrustedSharedFixture`)                           | `apps/runner/src/lib/prompt_parts.test.ts`                            |
+
+The env contracts pin the _names_ (and, for OpenRouter, the two path
+values); the boundary values on either side are still asserted by their
+own suite. The golden framing fixture pins exact expected bytes: Go
+calls `fixPromptUntrustedDelimiters(c.Bodies...)` and
+`wrapUntrusted(body, open, close)`, TS calls
+`untrustedDelimiters(c.bodies.join("\n"))` and
+`wrapUntrusted(body, delimiters)`, and both compare the resulting
+`delimiters` and `wrapped` strings.
+
+### Minimal example
+
+`apps/runner/src/lib/testdata/boop551-isolated-env-contract.json`:
+
+```json
+{
+  "cacheDirEnvName": "BOOP_TENANT_CACHE_DIR",
+  "tokenadeDirEnvName": "BOOP_TOKENADE_DIR"
+}
+```
+
+Go (`apps/receiver/internal/webhook/boop551_isolated_test.go`):
+
+```go
+data, err := os.ReadFile("../../../runner/src/lib/testdata/boop551-isolated-env-contract.json")
+// json.Unmarshal into a local struct with matching json tags, then
+// assert jobEnv(t, job, contract.CacheDirEnvName) against workMountPath+"/repo".
+```
+
+TS (`apps/runner/src/lib/config.test.ts`):
+
+```ts
+const contract = JSON.parse(
+  readFileSync(
+    new URL("./testdata/boop551-isolated-env-contract.json", import.meta.url),
+    "utf8",
+  ),
+) as { cacheDirEnvName: string; tokenadeDirEnvName: string };
+// loadConfig({ ...validEnv, [contract.cacheDirEnvName]: "/work/repo" })
+// must yield ctx.tenantCacheDir === "/work/repo".
+```
+
+### Starting a new Go/TS mirror
+
+1. Add one JSON file under `apps/runner/src/lib/testdata/`, named
+   `<short-id>-<subject>-contract.json`, or beside the runner module for
+   golden input/output cases. Store only contract values — env names,
+   mount paths, or exact expected bytes — never credentials.
+2. Read it from the receiver test with `os.ReadFile` and assert the
+   rendered Job (env var, mount, or generated text), not just that the
+   JSON parses.
+3. Read the same path from the runner test with
+   `readFileSync(new URL(...))` and assert `loadConfig` or the module's
+   behavior against those values.
+4. Change the fixture and both suites in the same commit. Never update
+   only one suite's expectations; that is the drift the shared fixture
+   exists to catch.
+
 ## Common dev tasks
 
 | Task                                       | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -913,6 +1014,9 @@ the step-by-step operator procedure is the
 | Add or retune a decision                   | `apps/runner/src/lib/decisions/policy.ts` holds the switches and thresholds for every Decisions API (Jev) question. Adding a decision name there needs no `Ctx` field. Its wire shapes are in `decisions/types.ts`; the call sites are `bundle_assignment.ts`, `packet_completeness.ts`, `validate.ts`, `decisions/backstops.ts`, and `decisions/new.ts`. See [runner.md](./runner.md#decisions-api-jev).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | Change a design token                      | `packages/ui/src/tokens.source.ts` is the only place a colour is written by hand. Change it there, then `cd packages/ui && bun scripts/gen-theme.ts` to regenerate `src/tokens.css`, `src/brand/palette.ts`, and `apps/web-site/public/r/boop-theme.json` — all three are generated files and a hand edit is drift. The palette contrast contract is `bun test src`: a change that pushes a pair under its WCAG target fails the suite. The contract is [styleguide.md](./design/styleguide.md) revision 4.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Add a Tailwind class to a shared primitive | `packages/ui` reaches each app through `node_modules`, and Tailwind v4 ignores gitignored paths — so a class used only inside the shared package emits no CSS and the app renders unstyled, with no build error. The `@source` directives in `packages/ui/src/tokens.css` and each app's `src/app/globals.css` are what prevent that. `cd packages/ui && bun scripts/check-theme.ts` compiles each app's stylesheet for real and asserts a probe class from the package reaches the output; the `theme-drift` workflow runs it on every PR.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+For a new Go/TS contract mirror, start with
+[Shared Go and TS contract fixtures](#shared-go-and-ts-contract-fixtures).
 
 Execution event changes cross `apps/runner/src/lib/run_events.ts`, the receiver's
 `run_events` store and handlers, `apps/api/openapi.yaml`, and both consoles.
