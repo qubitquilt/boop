@@ -293,7 +293,9 @@ expect_arm_condition_rejected() {
     fail "${label}: mutated arm condition was accepted, expected rejection: ${fixture}"
   fi
 }
-fixture_and="${compact_real//\|\|/&&}"
+# Bash 5.2's patsub_replacement expands an unescaped & in the
+# replacement to the matched text, so && must be escaped here.
+fixture_and="${compact_real//\|\|/\&\&}"
 expect_arm_condition_rejected "F2 mutation ||-to-&& in approver group" "${fixture_and}"
 fixture_outer="$(printf '%s' "${compact_real}" | sed "s/state=='approved'&&/state=='approved'||/")"
 expect_arm_condition_rejected "F2 mutation outer &&-to-|| after approved state" "${fixture_outer}"
