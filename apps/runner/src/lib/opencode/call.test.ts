@@ -219,7 +219,10 @@ test("a session that ends without text carries its spend on the error", async ()
         assert.match(err.message, /no assistant text/);
         assert.equal(err.usage?.prompt_tokens, 11);
         assert.equal(err.usage?.completion_tokens, 3);
-        assert.equal(err.stepCount, 2);
+        // Tool turn + the empty turn + the host's two empty-response
+        // continuations (opencode >= 2.6.7 retries an empty stop
+        // twice before ending the session).
+        assert.equal(err.stepCount, 4);
         assert.equal(err.model, "openrouter/auto");
         return true;
       },
@@ -288,13 +291,16 @@ test("the final turn carries a notice that the answer is due", async () => {
 
 test("a step-cap final turn that ends empty is salvaged by one forced summary turn (#1526 shape)", async () => {
   // cap 1: turn 0 uses the tool, turn 1 is the tool-less final turn
-  // and ends empty (the model spent it thinking), turn 2 exists
-  // only because call.ts forces it. The salvaged answer is flagged
-  // forcedFinalTurn so coverage reads it as partial, not complete.
+  // and ends empty (the model spent it thinking). Since opencode
+  // 2.6.7 the host continuates an empty stop twice itself; when
+  // those also end empty, call.ts's forced turn is the salvage and
+  // the answer is flagged forcedFinalTurn so coverage reads it as
+  // partial, not complete. (The cap-25 and budget tests below cover
+  // the host-continuation recovery, flagged the same way.)
   const h = await harness((_b, i) =>
     i === 0
       ? { kind: "tool", name: "run_command", args: { command: "echo hi" } }
-      : i === 1
+      : i <= 3
         ? { kind: "empty" }
         : { kind: "text", text: "PARTIAL FINDINGS" },
   );
@@ -304,8 +310,8 @@ test("a step-cap final turn that ends empty is salvaged by one forced summary tu
     assert.equal(result.text, "PARTIAL FINDINGS");
     assert.equal(result.forcedFinalTurn, true, "the salvaged answer must be labelled as forced");
     assert.deepEqual(calls, ["echo hi"]);
-    assert.equal(h.upstream.requests.length, 3, "tool turn, empty final turn, forced turn");
-    const forced = h.upstream.requests[2];
+    assert.equal(h.upstream.requests.length, 5, "tool turn, empty final turn + two host continuations, forced turn");
+    const forced = h.upstream.requests[4];
     assert.deepEqual(forced?.tools ?? [], [], "the forced turn carries no tools");
     assert.match(
       JSON.stringify(forced?.messages ?? []),
@@ -351,7 +357,9 @@ test("a forced final turn that also ends empty still throws the named step-cap e
       () => callAgent("review", h.deps({ tools: [runCommand([])], stepCap: 1 })),
       /ran out of steps \(cap 1\) and returned no assistant text/,
     );
-    assert.equal(h.upstream.requests.length, 3, "tool turn, empty final turn, one forced retry");
+    // Tool turn, empty final turn + two host continuations, then
+    // call.ts's forced turn + its two host continuations.
+    assert.equal(h.upstream.requests.length, 7, "tool turn, empty final turn, one forced retry");
   } finally {
     await h.close();
   }
@@ -362,9 +370,11 @@ test("an empty answer below the cap is not salvaged: no forced turn without a ca
   try {
     await assert.rejects(
       () => callAgent("review", h.deps({ tools: [runCommand([])], stepCap: 5 })),
-      /returned no assistant text after 1 steps/,
+      // The host retries an empty stop twice (opencode >= 2.6.7)
+      // before the session ends, so the count is 3 steps, not 1.
+      /returned no assistant text after 3 steps/,
     );
-    assert.equal(h.upstream.requests.length, 1, "no cap was hit, so no forced turn is issued");
+    assert.equal(h.upstream.requests.length, 3, "no cap was hit, so call.ts issues no forced turn");
   } finally {
     await h.close();
   }

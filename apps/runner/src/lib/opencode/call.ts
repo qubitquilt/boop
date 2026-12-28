@@ -230,6 +230,17 @@ async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID:
         .filter((p) => p.type === "text" && typeof p.text === "string")
         .map((p) => p.text as string)
         .join("");
+    // An assistant turn that stopped with nothing visible. The host
+    // (opencode >= 2.6.7) no longer ends the session on one: it
+    // appends a continuation prompt and asks again, twice, before
+    // giving up. Below the cap that recovery is the host's business;
+    // at the cap or budget stop it replaces the forced turn below, so
+    // the recovered answer must carry the same partial flag.
+    const isEmptyStop = (m: AssistantMessage): boolean =>
+      m.finish === "stop" &&
+      !m.content.some(
+        (p) => p.type === "tool" || (p.type === "text" && typeof p.text === "string" && p.text.trim() !== ""),
+      );
 
     const waitStartedAt = Date.now();
     await waitForTurn(deps.timeoutMs);
@@ -301,6 +312,14 @@ async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID:
           model.id,
         );
       }
+    } else if (
+      (spec.forceFinal === true || spec.modelCalls > deps.stepCap) &&
+      assistants.slice(0, -1).some(isEmptyStop)
+    ) {
+      // The tool-less final turn ended empty and the host's own
+      // continuation recovered it. Same partial answer as the forced
+      // turn below, so flag it the same way.
+      recoveredByForcedFinalTurn = true;
     }
     const reasoning = assistants
       .flatMap((m) => m.content)
