@@ -32,6 +32,10 @@ Maintainer decisions (2026-12-27, recorded on
 
 ## Run it
 
+Modes are exclusive (at most one mode flag) and unknown arguments fail
+fast with usage — a typo can never fall through to a mutating live run.
+The nightly date accepts `--nightly DATE` or `--nightly=DATE`.
+
 ```sh
 # on demand (local: falls back to `gh auth token`)
 node tools/github-smoke/smoke.mjs

@@ -72,20 +72,39 @@ function bodyOf(comment) {
   return typeof comment?.body === "string" ? comment.body : "";
 }
 
-export function findStatusComment(issueComments) {
-  return (
-    issueComments.find(
-      (c) => isBotAuthor(c?.user?.login) && bodyOf(c).includes("<!-- boop-checklist -->"),
-    ) ?? null
+export function findStatusComment(issueComments, headSha = null) {
+  const candidates = issueComments.filter(
+    (c) => isBotAuthor(c?.user?.login) && bodyOf(c).includes("<!-- boop-checklist -->"),
   );
+  if (candidates.length === 0) return null;
+  if (headSha && candidates.length > 1) {
+    // A re-review posts a fresh status comment; the oldest one tracks the
+    // previous head. Prefer the comment tracking this head, else the last.
+    const prefix = `Reviewing \`${headSha.slice(0, 7)}\``;
+    const current = candidates.find((c) => bodyOf(c).includes(prefix));
+    if (current) return current;
+    return candidates[candidates.length - 1];
+  }
+  return candidates[0];
 }
 
-export function findSummaryComment(issueComments) {
-  return (
-    issueComments.find(
-      (c) => isBotAuthor(c?.user?.login) && bodyOf(c).startsWith("## Boop review"),
-    ) ?? null
-  );
+export function findSummaryComment(issueComments, headSha = null) {
+  // reviewHeader() (apps/runner/src/review-header.ts) renders
+  // "## Boop review" for the first review and "## Boop re-review #n"
+  // after that; accept both first lines, never a mid-body mention.
+  const candidates = issueComments.filter((c) => {
+    if (!isBotAuthor(c?.user?.login)) return false;
+    const firstLine = bodyOf(c).split("\n", 1)[0];
+    return /^## Boop (re-review #\d+|review)$/.test(firstLine);
+  });
+  if (candidates.length === 0) return null;
+  if (headSha) {
+    // Current-head selection via the footer marker only: a stale
+    // summary from a prior head must read as "not landed yet", never
+    // as this run's summary (old code silently took the oldest).
+    return candidates.find((c) => parseHeadShaMarker(bodyOf(c)) === headSha) ?? null;
+  }
+  return candidates[0];
 }
 
 export function parseHeadShaMarker(body) {
@@ -98,11 +117,45 @@ export function parseRunId(body) {
   return m ? m[1] : null;
 }
 
-export function parseInlinePostedCount(statusBody) {
-  const m = bodyOf({ body: statusBody }).match(
-    /Post inline findings —\s*(\d+)\s*posted/,
+// inlinesChecklistUpdate (apps/runner/src/lib/workflow_status.ts) renders
+// exactly these detail shapes after "Post inline findings — ":
+//   "none"                                  (attempted 0, unanchored 0)
+//   "U unanchored (in summary)"             (attempted 0, unanchored U)
+//   "P posted"                              (posted === attempted)
+//   "P/A posted[, S skipped][, U unanchored (in summary)]"
+// Anything else returns null, and evaluateAssertions treats null as a
+// FAILING inline assertion — never a pass-through.
+export function parseInlineChecklist(statusBody) {
+  const text = bodyOf({ body: statusBody });
+  const none = text.match(/Post inline findings —\s*none\b/);
+  if (none) return { posted: 0, attempted: 0, skipped: 0, unanchored: 0 };
+  const m = text.match(
+    /Post inline findings —\s*(\d+)(?:\/(\d+))?\s+posted((?:,\s*\d+\s+skipped)?(?:,\s*\d+\s+unanchored \(in summary\))?)/,
   );
-  return m ? Number(m[1]) : null;
+  if (m) {
+    const posted = Number(m[1]);
+    const attempted = m[2] !== undefined ? Number(m[2]) : posted;
+    const suffix = m[3] ?? "";
+    const skipped = Number(suffix.match(/(\d+)\s+skipped/)?.[1] ?? 0);
+    const unanchored = Number(suffix.match(/(\d+)\s+unanchored/)?.[1] ?? 0);
+    return { posted, attempted, skipped, unanchored };
+  }
+  const unanchoredOnly = text.match(
+    /Post inline findings —\s*(\d+)\s+unanchored \(in summary\)/,
+  );
+  if (unanchoredOnly) {
+    return {
+      posted: 0,
+      attempted: 0,
+      skipped: 0,
+      unanchored: Number(unanchoredOnly[1]),
+    };
+  }
+  return null;
+}
+
+export function parseInlinePostedCount(statusBody) {
+  return parseInlineChecklist(statusBody)?.posted ?? null;
 }
 
 export function parseChecklistPassed(statusBody) {
@@ -148,14 +201,15 @@ export function nightlyTitle(date) {
 // local-recorder mode, whose posts land on disk only
 // (deliveredToGithub = !localMode in artifact-writer.ts).
 export function evaluateAssertions({ headSha, issueComments, reviewComments, manifest = null }) {
-  const status = findStatusComment(issueComments);
-  const summary = findSummaryComment(issueComments);
+  const status = findStatusComment(issueComments, headSha);
+  const summary = findSummaryComment(issueComments, headSha);
   const summaryBody = summary ? bodyOf(summary) : "";
   const statusBody = status ? bodyOf(status) : "";
   const footerSha = summary ? parseHeadShaMarker(summaryBody) : null;
   const runId = summary ? parseRunId(summaryBody) : null;
   const inlineCount = reviewComments.filter((c) => isBotAuthor(c?.user?.login)).length;
-  const checklistInlineCount = status ? parseInlinePostedCount(statusBody) : null;
+  const inlineChecklist = status ? parseInlineChecklist(statusBody) : null;
+  const checklistInlineCount = inlineChecklist?.posted ?? null;
   const passedStages = status ? parseChecklistPassed(statusBody) : [];
   const jobTerminal =
     passedStages.includes("cleanup") || passedStages.includes("inlines");
@@ -213,10 +267,16 @@ export function evaluateAssertions({ headSha, issueComments, reviewComments, man
     {
       id: "inline-comment",
       label: "at least one inline bot review comment, reconciled with the checklist count",
+      // Unparsed checklist detail FAILS (never a pass-through): the
+      // rendered shapes are enumerated in parseInlineChecklist, so an
+      // unrecognized shape is exactly the drift this smoke exists to
+      // catch. The fraction form also requires attempted >= posted.
       pass:
         inlineCount >= 1 &&
-        (checklistInlineCount === null || checklistInlineCount === inlineCount),
-      detail: `bot inline comments=${inlineCount} checklist posted=${checklistInlineCount ?? "unparsed"}`,
+        inlineChecklist !== null &&
+        inlineChecklist.posted === inlineCount &&
+        inlineChecklist.attempted >= inlineChecklist.posted,
+      detail: `bot inline comments=${inlineCount} checklist posted=${checklistInlineCount ?? "unparsed"} attempted=${inlineChecklist?.attempted ?? "unparsed"} skipped=${inlineChecklist?.skipped ?? "unparsed"} unanchored=${inlineChecklist?.unanchored ?? "unparsed"}`,
     },
   ];
 
@@ -430,6 +490,22 @@ async function pollAssertions(client, org, repo, prNumber, headSha, cfg) {
   }
 }
 
+// Admin run-detail artifact rows serialize store.Artifact: id, run_id,
+// kind, s3_key, size_bytes, sha256, uploaded, created_at — there is no
+// name/path. The wrong-JSON trap is real: freeze manifests also carry
+// kind "manifest" (keys like .../manifest/input.json), so the match is
+// the artifact.manifest.json basename in s3_key, never a substring.
+export function findManifestArtifact(artifacts) {
+  const rows = Array.isArray(artifacts) ? artifacts : [];
+  return (
+    rows.find((a) => {
+      const key = String(a?.s3_key ?? "");
+      const basename = key.split("/").pop();
+      return basename === "artifact.manifest.json" && (a?.kind === "manifest" || !a?.kind);
+    }) ?? null
+  );
+}
+
 // Optional strict manifest read. Session JWTs live 24h, so this is a
 // manual-run aid, never a durable CI dependency; failures only warn and
 // the by-delivery proof stands.
@@ -444,9 +520,7 @@ async function fetchManifest(runId, cfg) {
     const detailRes = await fetch(`${cfg.receiverUrl}/api/admin/runs/${runId}`, { headers });
     if (!detailRes.ok) throw new Error(`HTTP ${detailRes.status}`);
     const detail = await detailRes.json();
-    const artifact = (detail.artifacts ?? []).find((a) =>
-      String(a.name ?? a.path ?? "").includes("manifest"),
-    );
+    const artifact = findManifestArtifact(detail.artifacts);
     if (!artifact?.id) throw new Error("no manifest artifact in run detail");
     const rawRes = await fetch(
       `${cfg.receiverUrl}/api/admin/runs/${runId}/artifacts/${artifact.id}/raw`,
@@ -534,21 +608,52 @@ async function postRecoveryComment(client, cfg, date, runId, prUrl) {
 
 // --- Modes --------------------------------------------------------------------
 
-function parseArgs(argv) {
-  const args = { mode: "run", nightlyDate: null };
+export const USAGE = [
+  "Usage:",
+  "  node tools/github-smoke/smoke.mjs [--nightly DATE | --nightly=DATE]",
+  "  node tools/github-smoke/smoke.mjs [--dry-run | --preflight-only | --seed-invalid-token]",
+  "Modes are exclusive: at most one mode flag. DATE is YYYY-MM-DD (UTC).",
+  "Unknown arguments fail fast with this usage and never start a run.",
+].join("\n");
+
+export class UsageError extends Error {}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function parseArgs(argv) {
+  const modes = [];
+  let nightlyDate = null;
+  const setMode = (mode, flag) => modes.push({ mode, flag });
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "--dry-run") args.mode = "dry-run";
-    else if (arg === "--preflight-only") args.mode = "preflight";
-    else if (arg === "--seed-invalid-token") args.mode = "seed-invalid-token";
-    else if (arg === "--nightly") {
-      args.mode = "nightly";
-      args.nightlyDate = argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[(i += 1)] : null;
-    } else if (arg === "--date") {
-      args.nightlyDate = argv[(i += 1)];
+    if (arg === "--dry-run") setMode("dry-run", arg);
+    else if (arg === "--preflight-only") setMode("preflight", arg);
+    else if (arg === "--seed-invalid-token") setMode("seed-invalid-token", arg);
+    else if (arg === "--nightly" || arg.startsWith("--nightly=")) {
+      let value = arg === "--nightly" ? argv[i + 1] : arg.slice("--nightly=".length);
+      if (arg === "--nightly") {
+        if (!value || value.startsWith("--")) {
+          throw new UsageError(`--nightly requires a YYYY-MM-DD date argument\n${USAGE}`);
+        }
+        i += 1;
+      }
+      if (!DATE_RE.test(value ?? "")) {
+        throw new UsageError(`--nightly date must be YYYY-MM-DD, got "${value ?? ""}"\n${USAGE}`);
+      }
+      nightlyDate = value;
+      setMode("nightly", "--nightly");
+    } else if (arg.startsWith("--")) {
+      throw new UsageError(`unrecognised argument ${arg}\n${USAGE}`);
+    } else {
+      throw new UsageError(`unexpected positional argument ${arg}\n${USAGE}`);
     }
   }
-  return args;
+  if (modes.length > 1) {
+    throw new UsageError(
+      `conflicting mode flags: ${modes.map((m) => m.flag).join(", ")} — choose exactly one mode\n${USAGE}`,
+    );
+  }
+  return { mode: modes[0]?.mode ?? "run", nightlyDate };
 }
 
 function readConfig() {
@@ -583,14 +688,22 @@ async function runSeedInvalidToken() {
 }
 
 async function main(argv = process.argv.slice(2)) {
-  const args = parseArgs(argv);
+  let args;
+  try {
+    args = parseArgs(argv);
+  } catch (err) {
+    if (err instanceof UsageError) {
+      console.error(`[smoke] ${err.message}`);
+      return 2;
+    }
+    throw err;
+  }
   const cfg = readConfig();
 
   if (args.mode === "dry-run") {
     log(`dry-run plan: org=${cfg.org} repo=${cfg.repo} app=${cfg.appSlug} ticketRepo=${cfg.ticketRepo}`);
     log(`dry-run plan: token present=${Boolean(resolveToken())} timeout=${cfg.timeoutSecs}s poll=${cfg.pollSecs}s`);
     log("dry-run plan: ensure repo -> check App all-repos install -> fixture branch+files -> PR -> poll assertions -> teardown (success deletes repo, failure retains)");
-    if (args.mode === "nightly") log(`dry-run plan: nightly date=${args.nightlyDate ?? "today-utc"}`);
     return 0;
   }
 
