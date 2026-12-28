@@ -2926,7 +2926,8 @@ export interface components {
             platform_token_budget_usd?: number;
             /** @enum {string} */
             billing_mode?: "platform" | "byok";
-            max_review_depth?: string;
+            /** @enum {string} */
+            max_review_depth?: "base" | "plus" | "apex";
             max_concurrent_reviews?: number;
             intelligence_retention_days?: number;
         };

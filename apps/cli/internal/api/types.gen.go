@@ -168,6 +168,13 @@ const (
 	PlanLimitsBillingModePlatform PlanLimitsBillingMode = "platform"
 )
 
+// Defines values for PlanLimitsMaxReviewDepth.
+const (
+	PlanLimitsMaxReviewDepthApex PlanLimitsMaxReviewDepth = "apex"
+	PlanLimitsMaxReviewDepthBase PlanLimitsMaxReviewDepth = "base"
+	PlanLimitsMaxReviewDepthPlus PlanLimitsMaxReviewDepth = "plus"
+)
+
 // Defines values for PlanStatus.
 const (
 	PlanStatusApproved   PlanStatus = "approved"
@@ -317,9 +324,9 @@ const (
 
 // Defines values for RunStatsReviewDepth.
 const (
-	Apex RunStatsReviewDepth = "apex"
-	Base RunStatsReviewDepth = "base"
-	Plus RunStatsReviewDepth = "plus"
+	RunStatsReviewDepthApex RunStatsReviewDepth = "apex"
+	RunStatsReviewDepthBase RunStatsReviewDepth = "base"
+	RunStatsReviewDepthPlus RunStatsReviewDepth = "plus"
 )
 
 // Defines values for RunStatus.
@@ -1807,19 +1814,22 @@ type PlanItemState string
 
 // PlanLimits defines model for PlanLimits.
 type PlanLimits struct {
-	BillingMode               *PlanLimitsBillingMode `json:"billing_mode,omitempty"`
-	IntelligenceRetentionDays *int                   `json:"intelligence_retention_days,omitempty"`
-	MaxConcurrentReviews      *int                   `json:"max_concurrent_reviews,omitempty"`
-	MaxReviewDepth            *string                `json:"max_review_depth,omitempty"`
-	MonthlyPriceUsd           *int                   `json:"monthly_price_usd,omitempty"`
-	MonthlyReviewLimit        int                    `json:"monthly_review_limit"`
-	PlatformTokenBudgetUsd    *int                   `json:"platform_token_budget_usd,omitempty"`
-	PriorityClass             string                 `json:"priority_class"`
-	StorageQuotaGb            int                    `json:"storage_quota_gb"`
+	BillingMode               *PlanLimitsBillingMode    `json:"billing_mode,omitempty"`
+	IntelligenceRetentionDays *int                      `json:"intelligence_retention_days,omitempty"`
+	MaxConcurrentReviews      *int                      `json:"max_concurrent_reviews,omitempty"`
+	MaxReviewDepth            *PlanLimitsMaxReviewDepth `json:"max_review_depth,omitempty"`
+	MonthlyPriceUsd           *int                      `json:"monthly_price_usd,omitempty"`
+	MonthlyReviewLimit        int                       `json:"monthly_review_limit"`
+	PlatformTokenBudgetUsd    *int                      `json:"platform_token_budget_usd,omitempty"`
+	PriorityClass             string                    `json:"priority_class"`
+	StorageQuotaGb            int                       `json:"storage_quota_gb"`
 }
 
 // PlanLimitsBillingMode defines model for PlanLimits.BillingMode.
 type PlanLimitsBillingMode string
+
+// PlanLimitsMaxReviewDepth defines model for PlanLimits.MaxReviewDepth.
+type PlanLimitsMaxReviewDepth string
 
 // PlanProposedTheme A theme proposal surfaced by the planner that requires tenant
 // confirmation before it can group plan items (BOOP-572).
