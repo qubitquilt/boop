@@ -111,6 +111,31 @@ jobs:
           grep -q '^kind: RuntimeClass$' /tmp/boop-pugquilt.yaml || { echo "the overlay drops the RuntimeClass" >&2; exit 1; }
           grep -q '^handler: runsc$' /tmp/boop-pugquilt.yaml || { echo "the overlay drops the runsc handler" >&2; exit 1; }
 
+      # #1565 / DBOS cutover enabled: the receiver must boot with
+      # BOOP_ORCHESTRATOR_DBOS="1" so DBOS enqueues runs. A silent
+      # revert to "0" (or an overlay override) leaves the orchestrator
+      # dark behind green checks: ticket recording works, no runs
+      # enqueue, and nothing fails loudly. Both the base and the
+      # pugquilt render are checked, scoped to the receiver Deployment
+      # so a ConfigMap entry cannot satisfy the assertion. A
+      # deliberate flip-back must update this assertion in the same
+      # commit.
+      - name: Assert the DBOS cutover flag
+        run: |
+          set -euo pipefail
+          for rendered in /tmp/boop-base.yaml /tmp/boop-pugquilt.yaml; do
+            deployment=$(awk 'BEGIN { RS="\n---\n" } /kind: Deployment/ && /name: boop-receiver/ { print }' "$rendered")
+            if [ -z "$deployment" ]; then
+              echo "#1565 / DBOS cutover enabled: the receiver Deployment is missing from ${rendered}" >&2
+              exit 1
+            fi
+            value=$(awk '/^[[:space:]]*- name: BOOP_ORCHESTRATOR_DBOS$/ { getline; sub(/^[[:space:]]*value: /, ""); print; exit }' <<<"$deployment")
+            if [ "$value" != '"1"' ]; then
+              echo "#1565 / DBOS cutover enabled: the receiver Deployment in ${rendered} does not set BOOP_ORCHESTRATOR_DBOS to \"1\" (got ${value:-<missing>}); a deliberate flip-back must update this assertion in the same commit" >&2
+              exit 1
+            fi
+          done
+
   compat:
     name: gvisor compatibility contract
     runs-on: boop-runner-set
