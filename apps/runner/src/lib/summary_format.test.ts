@@ -86,6 +86,36 @@ test("formatReviewComment: the findings table becomes a presented table", () => 
   assert.ok(!out.includes("🔴"), "tier emoji gone");
 });
 
+test("formatReviewComment: a finding with a verification receipt carries the verification line (BOOP-320)", () => {
+  // The receipt line is deterministic, not narrator-dependent: the
+  // narrator receives it as input but may drop it from its prose,
+  // and the #677 live run posted summaries with receipts in
+  // findings.json and no line in the comment.
+  const withReceipt = findings().map((f) =>
+    f.id === "B1"
+      ? finding({
+          id: "B1",
+          severity: "blocking",
+          path: "src/a.ts",
+          line: 10,
+          verification: {
+            description: "discount(1000, 10) != 900",
+            interpreter: "python3",
+            status: "confirmed",
+            exitCode: 0,
+          },
+        })
+      : f,
+  );
+  const out = formatReviewComment(tableSummary(), withReceipt);
+  assert.ok(
+    out.includes("verification: confirmed — discount(1000, 10) != 900"),
+    out,
+  );
+  // No receipt, no line.
+  assert.ok(!formatReviewComment(tableSummary(), findings()).includes("verification:"));
+});
+
 test("formatReviewComment: the unanchored findings get the same table shape", () => {
   // The bullets are built by unanchoredBullet — the same builder the
   // fold (workflow.ts) calls — so this test parses the producer's
@@ -112,6 +142,37 @@ test("formatReviewComment: the unanchored findings get the same table shape", ()
   assert.match(out, /## Findings without a resolved anchor/);
   assert.match(out, /\| ID \| Finding \|\n\| -- \| ------- \|\n\| !\[F2 Follow-up\]\(https:\/\/shieldcn\.dev\/group\/badge\/F2-grey\+badge\/Follow--up-important\.svg\?size=xs&color=important\) \| \*\*Only the prompt-level framing test seeds an empty skill list\*\*<br><sub>`apps\/x\/workflow\.test\.ts`<\/sub> \|/);
   assert.ok(!out.includes("- `F2` (apps/x"), "the bullet form is gone");
+});
+
+test("formatReviewComment: an unanchored row carries its finding's verification receipt (BOOP-320)", () => {
+  const summary = [
+    "## Findings without a resolved anchor",
+    "",
+    unanchoredBullet("avg-empty-raises", "apps/x/workflow.ts", "average raises on empty input"),
+    "",
+    "Commented",
+  ].join("\n");
+  const withReceipt = [
+    finding({
+      id: "avg-empty-raises",
+      severity: "follow-up",
+      path: "apps/x/workflow.ts",
+      verification: {
+        description: "average([]) raises instead of returning 0.0",
+        interpreter: "python3",
+        status: "unverified",
+        exitCode: 1,
+        reason: "the script exited 1",
+      },
+    }),
+  ];
+  const out = formatReviewComment(summary, withReceipt);
+  assert.ok(
+    out.includes(
+      "verification: not confirmed — average([]) raises instead of returning 0.0",
+    ),
+    out,
+  );
 });
 
 test("formatReviewComment: an unanchored path with spaces keeps its location", () => {
@@ -1131,6 +1192,37 @@ test("formatReviewComment: the Also-flagged section becomes the presented table 
   const lastRowAt = out.lastIndexOf("<sub>`no anchor`</sub>");
   assert.ok(pointerAt > -1 && lastRowAt > -1 && pointerAt > lastRowAt,
     "the pointer must follow the presented rows");
+});
+
+test("formatReviewComment: an Also-flagged row carries its finding's verification receipt (BOOP-320)", () => {
+  const raw = [
+    "## Also flagged (not inlined)",
+    "",
+    "| ID | Tier | Location | Summary |",
+    "|----|------|----------|---------|",
+    "| api-1s-deadline | Follow-up | `no anchor` | use `a \\| b` marker here |",
+    "",
+  ].join("\n");
+  const withReceipt = [
+    finding({
+      id: "api-1s-deadline",
+      severity: "follow-up",
+      path: "src/overflow.ts",
+      verification: {
+        description: "deadline fires at 1s under load",
+        interpreter: "sh",
+        status: "unverified",
+        exitCode: 1,
+        reason: "the script exited 1",
+      },
+    }),
+  ];
+  const out = formatReviewComment(raw, withReceipt);
+  assert.ok(
+    out.includes("verification: not confirmed — deadline fires at 1s under load"),
+    out,
+  );
+  assert.ok(!out.includes("verification: unverified"), out);
 });
 
 test("formatReviewComment: a non-conforming Also-flagged row bails the rewrite (BOOP-82)", () => {

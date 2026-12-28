@@ -118,6 +118,10 @@ function fakeFs(files: Record<string, string>) {
     writeFile: async (p: string, body: string) => {
       store.set(p, body);
     },
+    mkdir: async () => {},
+    unlink: async (p: string) => {
+      store.delete(p);
+    },
     stat: async (p: string) => {
       if (!store.has(p)) {
         throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
@@ -445,6 +449,110 @@ test("every finding carries the packet's assignment (BOOP-1376)", () => {
   assert.deepEqual(assignment.contracts, ["the review dispatch pipeline"]);
 });
 
+test("the packet prompt asks for a verification script only when the flag is on (BOOP-320)", () => {
+  // The packet path is the dispatch path: without the spec in its
+  // prompt the verification flag changes nothing a packet review
+  // does, whatever the classic expert path asks.
+  const off = buildPacketPrompt(
+    baseCtx as unknown as Ctx,
+    makeDeps(null),
+    DISPATCH_PACKET,
+    [DISPATCH_CARD],
+    PROMPT_PARTS,
+  );
+  assert.doesNotMatch(off.user, /"verification"/);
+  const on = buildPacketPrompt(
+    { ...baseCtx, featureFlags: { verification: true } } as unknown as Ctx,
+    makeDeps(null),
+    DISPATCH_PACKET,
+    [DISPATCH_CARD],
+    PROMPT_PARTS,
+  );
+  assert.match(on.user, /"verification"/);
+  assert.match(on.user, /"script"/);
+  assert.match(on.user, /"interpreter"/);
+});
+
+test("the answer holds a verification script pending execution only when the flag is on (BOOP-320)", () => {
+  const reply = JSON.stringify({
+    verdict: "concerns",
+    ranges_read: [],
+    findings: [
+      {
+        id: "f1",
+        severity: "blocking",
+        title: "t",
+        body: "b",
+        path: WORKFLOW,
+        line: 12,
+        verification: {
+          description: "repro",
+          interpreter: "sh",
+          script: "true\n",
+        },
+      },
+    ],
+  });
+  const on = parsePacketAnswer(reply, DISPATCH_PACKET, { verificationEnabled: true });
+  const held = on.answer.findings[0]!.verification;
+  assert.equal(held?.status, "unverified");
+  assert.equal(held?.description, "repro");
+  assert.equal(held?.script, "true\n");
+
+  const off = parsePacketAnswer(reply, DISPATCH_PACKET);
+  assert.equal(off.answer.findings[0]!.verification, undefined);
+});
+
+test("a dispatched packet runs its verification script and keeps only the receipt (BOOP-320)", async () => {
+  const reply = JSON.stringify({
+    verdict: "concerns",
+    ranges_read: [{ path: WORKFLOW, start: 11, end: 15 }],
+    findings: [
+      {
+        id: "f1",
+        severity: "blocking",
+        title: "t",
+        body: "b",
+        path: WORKFLOW,
+        line: 12,
+        verification: {
+          description: "repro",
+          interpreter: "sh",
+          script: "true\n",
+        },
+      },
+    ],
+  });
+  const { fn } = answeringCallOpenRouter(() => reply);
+  const fs = fakeFs(MOUNTED);
+  const deps = makeDeps(fn, { fs });
+  const ctx = {
+    ...baseCtx,
+    featureFlags: { verification: true },
+  } as unknown as Ctx;
+  const result = await dispatchPackets(ctx, deps, { ...PLAN, packets: [DISPATCH_PACKET] }, [
+    DISPATCH_CARD,
+  ]);
+  const verification = result.findings[0]!.verification;
+  assert.equal(verification?.status, "confirmed");
+  assert.equal(verification?.exitCode, 0);
+  // The receipt carries no script, and no script file is left behind.
+  assert.equal(verification?.script, undefined);
+  assert.equal(
+    [...fs.store.keys()].filter((k) => k.endsWith(".script")).length,
+    0,
+  );
+
+  // Flag off: the block is dropped unread and no receipt appears.
+  const offResult = await dispatchPackets(
+    baseCtx as unknown as Ctx,
+    deps,
+    { ...PLAN, packets: [DISPATCH_PACKET] },
+    [DISPATCH_CARD],
+  );
+  assert.equal(offResult.findings[0]!.verification, undefined);
+});
+
 test("a packet with no bundle falls back to the generic review question", () => {
   const bare: Packet = { ...DISPATCH_PACKET, bundles: [] };
   const parsed = parsePacketAnswer(GOOD_REPLY, bare);
@@ -680,6 +788,51 @@ test("a crashed attempt resumes: the completed packet is not re-run and keeps it
   assert.equal(second.packets[0]!.answer.findings.length, 1);
   assert.equal(second.packets[0]!.answer.unverified.length, 1);
   assert.equal(second.findings.length, 1);
+});
+
+test("a crashed attempt resumes with the verification receipt rebuilt (BOOP-320)", async () => {
+  // The resume re-parse reads the persisted reply without asking
+  // the model again, so it must re-run the script itself: a pending
+  // script riding the finding downstream would leak the script body
+  // into the artifacts and skip the severity cap.
+  const reply = JSON.stringify({
+    verdict: "concerns",
+    ranges_read: [{ path: WORKFLOW, start: 11, end: 15 }],
+    findings: [
+      {
+        id: "f1",
+        severity: "blocking",
+        title: "t",
+        body: "b",
+        path: WORKFLOW,
+        line: 12,
+        verification: {
+          description: "repro",
+          interpreter: "sh",
+          script: "true\n",
+        },
+      },
+    ],
+  });
+  const fs = fakeFs(MOUNTED);
+  const { calls, fn } = answeringCallOpenRouter(() => reply);
+  const deps = makeDeps(fn, { fs, dispatchSnapshotPath: "/work/expert-progress.json" });
+  const plan = { ...PLAN, packets: [DISPATCH_PACKET] };
+  const ctx = { ...baseCtx, featureFlags: { verification: true } } as unknown as Ctx;
+
+  const first = await dispatchPackets(ctx, deps, plan, [DISPATCH_CARD]);
+  assert.equal(calls.length, 1);
+  assert.equal(first.findings[0]!.verification?.status, "confirmed");
+  assert.equal(first.findings[0]!.verification?.script, undefined);
+
+  const second = await dispatchPackets(ctx, deps, plan, [DISPATCH_CARD]);
+  assert.equal(calls.length, 1, "the completed packet must not run again");
+  assert.equal(second.findings[0]!.verification?.status, "confirmed");
+  assert.equal(second.findings[0]!.verification?.script, undefined);
+  assert.equal(
+    [...fs.store.keys()].filter((k) => k.endsWith(".script")).length,
+    0,
+  );
 });
 
 test("a packet that fails does not take the other packets down", async () => {
