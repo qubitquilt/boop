@@ -4,10 +4,12 @@
 # Uses a fake `gh` on PATH to serve canned PR/reviews payloads and
 # record auto-merge attempts, proving: no approval on the current
 # head arms nothing (check and arm paths), an approval by anyone
-# other than @qubit-quilt-agent or on another commit arms nothing, a
-# qualifying approval arms auto-merge, an already-armed PR whose head
-# moved is disarmed, a failed arm/disarms fails loud, and a failed
-# read (PR, auto-merge state, or reviews) on an armed PR disarms
+# other than a qualifying approver (@qubit-quilt-agent or repository
+# owner @michaelruelas) or on another commit arms nothing, a
+# qualifying approval (either approver) arms auto-merge, an
+# already-armed PR whose head moved is disarmed, a failed
+# arm/disarm fails loud, and a failed read (PR, auto-merge state, or
+# reviews) on an armed PR disarms
 # before exiting non-zero instead of leaving the armed PR free to
 # merge an unreviewed head. The shim matches the exact argument
 # shapes the gate script passes (flags included) and applies the
@@ -22,6 +24,7 @@ PR="1617"
 HEAD_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 STALE_SHA="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 CODEOWNER="qubit-quilt-agent"
+REPO_OWNER="michaelruelas"
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -122,6 +125,9 @@ reviews_changes_requested='[{"user":{"login":"qubit-quilt-agent"},"state":"CHANG
 reviews_approved='[{"user":{"login":"qubit-quilt-agent"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"}]'
 reviews_approved_then_cr='[{"user":{"login":"qubit-quilt-agent"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"},{"user":{"login":"qubit-quilt-agent"},"state":"CHANGES_REQUESTED","commit_id":"'${HEAD_SHA}'"}]'
 reviews_cr_then_approved='[{"user":{"login":"qubit-quilt-agent"},"state":"CHANGES_REQUESTED","commit_id":"'${HEAD_SHA}'"},{"user":{"login":"qubit-quilt-agent"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"}]'
+reviews_owner_approved='[{"user":{"login":"michaelruelas"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"}]'
+reviews_owner_stale_commit='[{"user":{"login":"michaelruelas"},"state":"APPROVED","commit_id":"'${STALE_SHA}'"}]'
+reviews_owner_approved_then_cr='[{"user":{"login":"michaelruelas"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"},{"user":{"login":"michaelruelas"},"state":"CHANGES_REQUESTED","commit_id":"'${HEAD_SHA}'"}]'
 
 # 1. check, no reviews at all: waits, arms nothing (the PR #1617 shape).
 run_gate "check pending" 0 "waiting for @qubit-quilt-agent CODEOWNERS approval" \
@@ -257,9 +263,10 @@ run_gate "check cr then approved" 0 "Auto-merge enabled for PR #${PR}." \
   "${HEAD_SHA}" "${reviews_cr_then_approved}" 0 false check "${REPO}" "${PR}"
 assert_merge_armed "check cr then approved"
 
-# 24. F1: arm with a head-matching approval from a non-code-owner arms
-# nothing; the script itself enforces the approver identity.
-run_gate "arm wrong reviewer" 0 "is not from code owner @qubit-quilt-agent; auto-merge not armed" \
+# 24. F1: arm with a head-matching approval from a non-qualifying
+# reviewer arms nothing; the script itself enforces the approver
+# identity (qualifying approvers: @qubit-quilt-agent, @michaelruelas).
+run_gate "arm wrong reviewer" 0 "is not from a qualifying approver (@qubit-quilt-agent or @michaelruelas); auto-merge not armed" \
   "${HEAD_SHA}" "${reviews_none}" 0 false arm "${REPO}" "${PR}" "${HEAD_SHA}" "someone-else"
 assert_merge_not_armed "arm wrong reviewer"
 
@@ -268,5 +275,40 @@ assert_merge_not_armed "arm wrong reviewer"
 run_gate "arm wrong reviewer disarms" 0 "Auto-merge disarmed for PR #${PR}" \
   "${HEAD_SHA}" "${reviews_none}" 0 true arm "${REPO}" "${PR}" "${HEAD_SHA}" "someone-else"
 assert_disarmed "arm wrong reviewer disarms"
+
+# 26. Owner approval arms in check mode: repository owner
+# @michaelruelas is a qualifying approver alongside the CODEOWNERS
+# bot (the bot never reviews, proven live on pin PR #1629).
+run_gate "check owner approved arms" 0 "Auto-merge enabled for PR #${PR}." \
+  "${HEAD_SHA}" "${reviews_owner_approved}" 0 false check "${REPO}" "${PR}"
+assert_merge_armed "check owner approved arms"
+
+# 27. Owner approval arms in arm mode with a head-matching SHA.
+run_gate "arm owner matching arms" 0 "Auto-merge enabled for PR #${PR}." \
+  "${HEAD_SHA}" "${reviews_none}" 0 false arm "${REPO}" "${PR}" "${HEAD_SHA}" "${REPO_OWNER}"
+assert_merge_armed "arm owner matching arms"
+
+# 28. Owner approval on a stale commit does not arm in check mode:
+# the approved-commit == current-head re-verification still applies
+# to the owner.
+run_gate "check owner stale commit" 0 "waiting for @qubit-quilt-agent CODEOWNERS approval or @michaelruelas approval" \
+  "${HEAD_SHA}" "${reviews_owner_stale_commit}" 0 false check "${REPO}" "${PR}"
+assert_merge_not_armed "check owner stale commit"
+
+# 29. Owner approval on a stale commit does not arm in arm mode.
+run_gate "arm owner stale" 0 "stale approval, auto-merge not armed" \
+  "${HEAD_SHA}" "${reviews_none}" 0 false arm "${REPO}" "${PR}" "${STALE_SHA}" "${REPO_OWNER}"
+assert_merge_not_armed "arm owner stale"
+
+# 30. Owner approval followed by owner's own changes-requested on
+# the same head: latest per user wins, so check mode waits.
+run_gate "check owner approved then cr" 0 "waiting for @qubit-quilt-agent CODEOWNERS approval or @michaelruelas approval" \
+  "${HEAD_SHA}" "${reviews_owner_approved_then_cr}" 0 false check "${REPO}" "${PR}"
+assert_merge_not_armed "check owner approved then cr"
+
+# 31. Owner arm approval that fails to arm fails loud, same as the
+# CODEOWNERS bot path.
+run_gate "arm owner fails" 1 "Auto-merge not enabled for PR #${PR}" \
+  "${HEAD_SHA}" "${reviews_none}" 22 false arm "${REPO}" "${PR}" "${HEAD_SHA}" "${REPO_OWNER}"
 
 echo "PASS: all digest-pin-review-gate.sh contract tests passed"

@@ -46,12 +46,14 @@ name: sync-image-digests
 # with cancel-in-progress disabled, so a stray run cannot cancel a
 # release tail.
 #
-# Code-owner gate (#1618): auto-merge is armed only after
-# @qubit-quilt-agent has approved the pin PR's current head
-# (digest-pin-review-gate.sh). sync-pin-review-arm.yaml re-arms
-# auto-merge when that approval lands between sync runs. Before
-# this gate, PR #1617 auto-merged six seconds after the review was
-# requested, with no review submitted.
+# Code-owner gate (#1618): auto-merge is armed only after a
+# qualifying approver (@qubit-quilt-agent or the repository owner
+# @michaelruelas, who actually reviews pin PRs) has approved the
+# pin PR's current head (digest-pin-review-gate.sh).
+# sync-pin-review-arm.yaml re-arms auto-merge when that approval
+# lands between sync runs. Before this gate, PR #1617 auto-merged
+# six seconds after the review was requested, with no review
+# submitted.
 #
 # The CLI image is excluded: it has no overlay or JOB_IMAGE consumer.
 # Its build workflow publishes the same unified `vX.Y.Z` release tags
@@ -379,8 +381,9 @@ jobs:
             PR_NUMBER="${CREATED_PR}"
           fi
 
-          # Code-owner gate (#1618): arm auto-merge only once
-          # @qubit-quilt-agent has approved the PR's current head.
+          # Code-owner gate (#1618): arm auto-merge only once a
+          # qualifying approver (@qubit-quilt-agent or repository
+          # owner @michaelruelas) has approved the PR's current head.
           # On create that approval cannot exist yet, and on update a
           # new push invalidates any earlier approval, so this warns
           # and leaves the PR open in the usual case; the approval

@@ -157,15 +157,17 @@ if grep -qE 'gh pr merge [^#]*--auto' <<< "${sync_noncomment}"; then
 fi
 
 # 6. Review-arrival gate (#1618): sync-pin-review-arm.yaml must fire
-# only on a code-owner approval of a same-repo pin PR, and must pass
-# the reviewer login to the gate script (which re-verifies it). The
-# gate script is the policy owner; this static pin keeps the
+# only on a qualifying-approver approval (@qubit-quilt-agent or
+# repository owner @michaelruelas) of a same-repo pin PR, and must
+# pass the reviewer login to the gate script (which re-verifies it).
+# The gate script is the policy owner; this static pin keeps the
 # workflow condition from being loosened silently.
 [ -f "${ARM_YAML}" ] || fail "sync-pin-review-arm.yaml not found at ${ARM_YAML}"
 arm_noncomment="$(grep -vE '^[[:space:]]*#' "${ARM_YAML}")"
 for want in \
   "github.event.review.state == 'approved'" \
   "github.event.review.user.login == 'qubit-quilt-agent'" \
+  "github.event.review.user.login == 'michaelruelas'" \
   "startsWith(github.event.pull_request.head.ref, 'chore/sync-image-digests-')" \
   "github.event.pull_request.head.repo.full_name == github.repository" \
   "digest-pin-review-gate.sh arm" \
