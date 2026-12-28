@@ -229,6 +229,7 @@ export function DataTable<T>({
         <button
           type="button"
           onClick={exportCsv}
+          data-boop-touch=""
           className="cursor-pointer rounded-sm border border-input px-2.5 py-1 text-[length:var(--boop-font-size-xs)] text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none"
         >
           Export CSV
@@ -328,11 +329,12 @@ export function DataTable<T>({
         </Table>
       </div>
       {pages > 1 ? (
-        <div className="mt-2 flex items-center gap-2 px-inset text-[length:var(--boop-font-size-xs)] text-muted-foreground">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-inset pb-3 text-[length:var(--boop-font-size-xs)] text-muted-foreground">
           <button
             type="button"
             disabled={current === 0}
             onClick={() => setPage(current - 1)}
+            data-boop-touch=""
             className="cursor-pointer rounded-sm border border-input px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
           >
             Prev
@@ -344,6 +346,7 @@ export function DataTable<T>({
             type="button"
             disabled={current >= pages - 1}
             onClick={() => setPage(current + 1)}
+            data-boop-touch=""
             className="cursor-pointer rounded-sm border border-input px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
           >
             Next

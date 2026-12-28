@@ -95,7 +95,6 @@ export default async function RunDetailPage(props: {
         </Link>
       </div>
       <Surface
-        className="[&>[data-slot=card-header]]:flex-wrap [&>[data-slot=card-header]>div:first-child]:w-full sm:[&>[data-slot=card-header]>div:first-child]:w-auto [&>[data-slot=card-header]>div:last-child]:max-w-full [&>[data-slot=card-header]>div:last-child]:flex-wrap"
         header={
           <SurfaceHeaderTitle
             title={runTitle}

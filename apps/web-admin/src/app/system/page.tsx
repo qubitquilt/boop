@@ -71,6 +71,7 @@ function StuckRunsPanel({ runs }: { runs: Run[] }) {
     return <p className={EMPTY}>No runs are past the reconciler&apos;s orphan grace.</p>;
   }
   return (
+    <div data-boop-scroll-x="" className="overflow-x-auto">
     <Table>
       <TableHeader>
         <TableRow>
@@ -109,6 +110,7 @@ function StuckRunsPanel({ runs }: { runs: Run[] }) {
         ))}
       </TableBody>
     </Table>
+    </div>
   );
 }
 
@@ -117,6 +119,7 @@ function FleetTable({ rows }: { rows: FleetRow[] }) {
     return <p className={EMPTY}>No tenant activity in the last 24 hours.</p>;
   }
   return (
+    <div data-boop-scroll-x="" className="overflow-x-auto">
     <Table>
       <TableHeader>
         <TableRow>
@@ -147,6 +150,7 @@ function FleetTable({ rows }: { rows: FleetRow[] }) {
         ))}
       </TableBody>
     </Table>
+    </div>
   );
 }
 
@@ -160,6 +164,7 @@ function RecentFailuresTable({ runs }: { runs: AdminRunsResponse["runs"] }) {
     return <p className={EMPTY}>No failed runs in the window.</p>;
   }
   return (
+    <div data-boop-scroll-x="" className="overflow-x-auto">
     <Table>
       <TableHeader>
         <TableRow>
@@ -200,6 +205,7 @@ function RecentFailuresTable({ runs }: { runs: AdminRunsResponse["runs"] }) {
         ))}
       </TableBody>
     </Table>
+    </div>
   );
 }
 

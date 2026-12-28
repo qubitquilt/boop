@@ -356,6 +356,7 @@ export const tokens = {
   "--boop-sidebar-width": "234px",
   "--boop-sidebar-width-icon": "60px",
   "--boop-topbar-height": "59px",
+  "--boop-bottom-nav-height": "58px",
   "--boop-tabbar-height": "40px",
   "--boop-gutter": "24px",
 } as const satisfies Record<string, string | { light: string; dark: string }>;

@@ -209,7 +209,7 @@ function FlagsInner() {
         }
       >
         <div className="mb-6 flex flex-wrap items-end gap-3">
-          <div className="flex w-40 flex-col gap-1">
+          <div className="flex w-full flex-col gap-1 sm:w-40">
             <Label htmlFor="flag-tenant" className="text-xs text-muted-foreground">Tenant</Label>
             <Input
               id="flag-tenant"
@@ -226,11 +226,11 @@ function FlagsInner() {
               ))}
             </datalist>
           </div>
-          <div className="flex w-48 flex-col gap-1">
+          <div className="flex w-full flex-col gap-1 sm:w-48">
             <Label htmlFor="flag-repo" className="text-xs text-muted-foreground">Repo (optional)</Label>
             <Input id="flag-repo" placeholder="owner/name" value={repo} onChange={(e) => setRepo(e.target.value)} />
           </div>
-          <div className="flex w-48 flex-col gap-1">
+          <div className="flex w-full flex-col gap-1 sm:w-48">
             <Label htmlFor="flag-key" className="text-xs text-muted-foreground">Flag key</Label>
             <Input
               id="flag-key"
@@ -245,7 +245,7 @@ function FlagsInner() {
               ))}
             </datalist>
           </div>
-          <div className="flex w-24 flex-col gap-1">
+          <div className="flex w-full flex-col gap-1 sm:w-24">
             <Label htmlFor="flag-rollout" className="text-xs text-muted-foreground">Rollout %</Label>
             <Input
               id="flag-rollout"

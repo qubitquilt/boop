@@ -1,16 +1,46 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { Atkinson_Hyperlegible_Next, Source_Code_Pro } from "next/font/google";
-import { AppProviders, HydrationSignal } from "@boop/ui";
+import { AppProviders, HydrationSignal, PwaRegistrar } from "@boop/ui";
 import "./globals.css";
 
 import { AdminChrome } from "./_components/admin-chrome";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#0B0914" },
+    { media: "(prefers-color-scheme: light)", color: "#F8F7FC" },
+  ],
+};
 
 // No page in this app exports a title today — every browser tab read
 // "Untitled" and every screen-reader page announcement was blank. The
 // template lets each route's `metadata` supply the part before the dot.
 export const metadata: Metadata = {
   title: { default: "BoopPr admin", template: "%s · BoopPr admin" },
+  applicationName: "BoopPr Admin",
+  description: "Platform operator console for BoopPr.",
+  appleWebApp: {
+    capable: true,
+    title: "Boop Admin",
+    statusBarStyle: "default",
+  },
+  formatDetection: {
+    telephone: false,
+  },
+  icons: {
+    icon: [
+      { url: "/icons/icon-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [
+      { url: "/icons/apple-icon-180.png", sizes: "180x180", type: "image/png" },
+    ],
+  },
 };
 
 // Layout shell: html/body + the AppShell. The topbar is
@@ -73,6 +103,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="m-0 bg-background font-sans text-sm leading-normal text-foreground antialiased">
         <AppProviders>
           <HydrationSignal />
+          <PwaRegistrar />
           <AdminChrome>{children}</AdminChrome>
         </AppProviders>
       </body>

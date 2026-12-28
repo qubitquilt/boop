@@ -608,6 +608,7 @@ export default function KnowledgePage(props: {
             </Surface>
           ) : (
             <Surface header={<SurfaceHeaderTitle title="Known risk areas" subtitle={`${riskAreas.length} recorded location(s)`} />}>
+              <div data-boop-scroll-x="" className="overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -630,6 +631,7 @@ export default function KnowledgePage(props: {
                   ))}
                 </TableBody>
               </Table>
+              </div>
             </Surface>
           )}
         </div>

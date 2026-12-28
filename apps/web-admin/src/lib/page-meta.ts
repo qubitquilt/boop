@@ -9,6 +9,7 @@ export const ADMIN_PAGE_META: Record<string, PageMeta> = {
   "/": { eyebrow: "Platform", title: "Welcome" },
   // The shell wraps /login too, so this page's topbar IS its heading.
   "/login": { eyebrow: "Platform", title: "Sign in" },
+  "/offline": { eyebrow: "Platform", title: "Offline" },
   "/tenants": { eyebrow: "Platform", title: "Tenants" },
   "/runs": { eyebrow: "Runs", title: "Runs" },
   "/queue": { eyebrow: "Runs", title: "Queue" },

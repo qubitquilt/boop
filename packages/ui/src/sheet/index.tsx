@@ -57,10 +57,10 @@ function SheetContent({
       <DialogPrimitive.Content
         data-slot="sheet-content"
         className={cn(
-          "fixed inset-y-0 z-50 flex h-full w-full flex-col gap-4 border-border bg-card p-6 text-card-foreground shadow-lg outline-none duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
+          "fixed inset-y-0 z-50 flex h-dvh w-full flex-col gap-4 border-border bg-card px-6 pt-[calc(1.5rem+env(safe-area-inset-top,0px))] pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] text-card-foreground shadow-lg outline-none duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
           side === "left"
-            ? "left-0 max-w-xs border-r"
-            : "right-0 max-w-md border-l",
+            ? "left-0 max-w-[min(20rem,88vw)] border-r"
+            : "right-0 max-w-[min(28rem,92vw)] border-l",
           className,
         )}
         {...props}
@@ -69,7 +69,7 @@ function SheetContent({
         {showCloseButton ? (
           <DialogPrimitive.Close
             data-slot="sheet-close"
-            className="absolute top-4 right-4 rounded-sm p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring disabled:pointer-events-none"
+            className="absolute top-3 right-3 inline-flex size-9 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring disabled:pointer-events-none"
           >
             <XIcon className="size-4" aria-hidden />
             <span className="sr-only">Close</span>

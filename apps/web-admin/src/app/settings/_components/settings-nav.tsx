@@ -19,9 +19,10 @@ export function AdminSettingsNav() {
   return (
     <nav
       aria-label="Platform settings sections"
-      className="border-b border-border bg-background px-[var(--boop-gutter)] py-2.5"
+      data-boop-tabs-scroll=""
+      className="overflow-x-auto border-b border-border bg-background px-[var(--boop-gutter)] py-2.5"
     >
-      <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-1.5">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-nowrap items-center gap-1.5 sm:flex-wrap">
         {SETTINGS_NAV.map((item) => {
           const active =
             "exact" in item && item.exact
@@ -32,8 +33,9 @@ export function AdminSettingsNav() {
               key={item.href}
               href={item.href}
               aria-current={active ? "page" : undefined}
+              data-boop-touch=""
               className={cn(
-                "rounded-sm border px-2.5 py-1 text-xs font-medium no-underline transition-colors",
+                "shrink-0 rounded-sm border px-2.5 py-1 text-xs font-medium whitespace-nowrap no-underline transition-colors inline-flex items-center",
                 active
                   ? "border-primary bg-accent text-accent-foreground"
                   : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
