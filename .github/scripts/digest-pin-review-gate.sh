@@ -50,9 +50,13 @@ APPROVER_LOGINS=("${CODEOWNER_LOGIN}" "${REPO_OWNER_LOGIN}")
 APPROVER_DISPLAY="@${CODEOWNER_LOGIN} or @${REPO_OWNER_LOGIN}"
 
 is_qualifying_approver() {
-  local login="$1" approver
+  local login="$1" approver login_lower approver_lower
+  # GitHub logins are case-insensitive: compare lowercased so a
+  # casing variant cannot silently fall back to warn + exit 0.
+  login_lower="$(printf '%s' "${login}" | tr '[:upper:]' '[:lower:]')"
   for approver in "${APPROVER_LOGINS[@]}"; do
-    if [ "${login}" = "${approver}" ]; then
+    approver_lower="$(printf '%s' "${approver}" | tr '[:upper:]' '[:lower:]')"
+    if [ "${login_lower}" = "${approver_lower}" ]; then
       return 0
     fi
   done
@@ -169,17 +173,17 @@ else
     || fail_closed "Could not read reviews for PR #${pr} in ${repo}; auto-merge not armed."
   # Latest review per user wins: an approval followed by a
   # changes-requested review on the same commit must not arm.
-  approvers_json="$(printf '%s\n' "${APPROVER_LOGINS[@]}" | jq -R . | jq -sc .)"
+  approvers_json="$(printf '%s\n' "${APPROVER_LOGINS[@]}" | tr '[:upper:]' '[:lower:]' | jq -R . | jq -sc .)"
   approved_count="$(printf '%s' "${reviews_json}" | jq -s --argjson approvers "${approvers_json}" --arg sha "${head_sha}" '
     (add // [])
     | map(select(.user != null and .user.login != null))
-    | reduce .[] as $r ({}; .[$r.user.login] = $r)
-    | [.[] | select((.user.login as $login | $approvers | index($login) != null) and .state == "APPROVED" and .commit_id == $sha)]
+    | reduce .[] as $r ({}; .[$r.user.login | ascii_downcase] = $r)
+    | [.[] | select(((.user.login | ascii_downcase) as $login | $approvers | index($login) != null) and .state == "APPROVED" and .commit_id == $sha)]
     | length
   ')"
   if [ "${approved_count}" = "0" ]; then
     disarm_if_armed
-    echo "::warning::Digest pin PR #${pr} is not auto-merge armed: waiting for @${CODEOWNER_LOGIN} CODEOWNERS approval or @${REPO_OWNER_LOGIN} approval on ${head_sha} (#1618 gate)."
+    echo "::warning::Digest pin PR #${pr} is not auto-merge armed: waiting for ${APPROVER_DISPLAY} approval on ${head_sha} (#1618 gate)."
     exit 0
   fi
 fi

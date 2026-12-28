@@ -128,24 +128,27 @@ reviews_cr_then_approved='[{"user":{"login":"qubit-quilt-agent"},"state":"CHANGE
 reviews_owner_approved='[{"user":{"login":"michaelruelas"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"}]'
 reviews_owner_stale_commit='[{"user":{"login":"michaelruelas"},"state":"APPROVED","commit_id":"'${STALE_SHA}'"}]'
 reviews_owner_approved_then_cr='[{"user":{"login":"michaelruelas"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"},{"user":{"login":"michaelruelas"},"state":"CHANGES_REQUESTED","commit_id":"'${HEAD_SHA}'"}]'
+reviews_owner_approved_mixed_case='[{"user":{"login":"MichaelRuelas"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"}]'
+reviews_codeowner_approved_upper='[{"user":{"login":"QUBIT-QUILT-AGENT"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"}]'
+reviews_owner_mixed_case_then_cr='[{"user":{"login":"MichaelRuelas"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"},{"user":{"login":"michaelruelas"},"state":"CHANGES_REQUESTED","commit_id":"'${HEAD_SHA}'"}]'
 
 # 1. check, no reviews at all: waits, arms nothing (the PR #1617 shape).
-run_gate "check pending" 0 "waiting for @qubit-quilt-agent CODEOWNERS approval" \
+run_gate "check pending" 0 "waiting for @qubit-quilt-agent or @michaelruelas approval" \
   "${HEAD_SHA}" "${reviews_none}" 0 false check "${REPO}" "${PR}"
 assert_merge_not_armed "check pending"
 
 # 2. check, approval by a non-code-owner: still waits.
-run_gate "check other user" 0 "waiting for @qubit-quilt-agent CODEOWNERS approval" \
+run_gate "check other user" 0 "waiting for @qubit-quilt-agent or @michaelruelas approval" \
   "${HEAD_SHA}" "${reviews_other_user}" 0 false check "${REPO}" "${PR}"
 assert_merge_not_armed "check other user"
 
 # 3. check, code-owner approval on a stale commit: still waits.
-run_gate "check stale commit" 0 "waiting for @qubit-quilt-agent CODEOWNERS approval" \
+run_gate "check stale commit" 0 "waiting for @qubit-quilt-agent or @michaelruelas approval" \
   "${HEAD_SHA}" "${reviews_stale_commit}" 0 false check "${REPO}" "${PR}"
 assert_merge_not_armed "check stale commit"
 
 # 4. check, code-owner changes-requested on the head: still waits.
-run_gate "check changes requested" 0 "waiting for @qubit-quilt-agent CODEOWNERS approval" \
+run_gate "check changes requested" 0 "waiting for @qubit-quilt-agent or @michaelruelas approval" \
   "${HEAD_SHA}" "${reviews_changes_requested}" 0 false check "${REPO}" "${PR}"
 assert_merge_not_armed "check changes requested"
 
@@ -248,7 +251,7 @@ assert_disarmed "check pr read fails disarms"
 
 # 21. F2: code-owner approval followed by changes-requested on the same
 # head: the latest review wins, so it waits and arms nothing.
-run_gate "check approved then cr" 0 "waiting for @qubit-quilt-agent CODEOWNERS approval" \
+run_gate "check approved then cr" 0 "waiting for @qubit-quilt-agent or @michaelruelas approval" \
   "${HEAD_SHA}" "${reviews_approved_then_cr}" 0 false check "${REPO}" "${PR}"
 assert_merge_not_armed "check approved then cr"
 
@@ -291,7 +294,7 @@ assert_merge_armed "arm owner matching arms"
 # 28. Owner approval on a stale commit does not arm in check mode:
 # the approved-commit == current-head re-verification still applies
 # to the owner.
-run_gate "check owner stale commit" 0 "waiting for @qubit-quilt-agent CODEOWNERS approval or @michaelruelas approval" \
+run_gate "check owner stale commit" 0 "waiting for @qubit-quilt-agent or @michaelruelas approval" \
   "${HEAD_SHA}" "${reviews_owner_stale_commit}" 0 false check "${REPO}" "${PR}"
 assert_merge_not_armed "check owner stale commit"
 
@@ -302,7 +305,7 @@ assert_merge_not_armed "arm owner stale"
 
 # 30. Owner approval followed by owner's own changes-requested on
 # the same head: latest per user wins, so check mode waits.
-run_gate "check owner approved then cr" 0 "waiting for @qubit-quilt-agent CODEOWNERS approval or @michaelruelas approval" \
+run_gate "check owner approved then cr" 0 "waiting for @qubit-quilt-agent or @michaelruelas approval" \
   "${HEAD_SHA}" "${reviews_owner_approved_then_cr}" 0 false check "${REPO}" "${PR}"
 assert_merge_not_armed "check owner approved then cr"
 
@@ -310,5 +313,28 @@ assert_merge_not_armed "check owner approved then cr"
 # CODEOWNERS bot path.
 run_gate "arm owner fails" 1 "Auto-merge not enabled for PR #${PR}" \
   "${HEAD_SHA}" "${reviews_none}" 22 false arm "${REPO}" "${PR}" "${HEAD_SHA}" "${REPO_OWNER}"
+
+# 32. O1: GitHub logins are case-insensitive, so a casing variant of a
+# qualifying approver still arms in check mode (owner, mixed case).
+run_gate "check owner mixed-case approved arms" 0 "Auto-merge enabled for PR #${PR}." \
+  "${HEAD_SHA}" "${reviews_owner_approved_mixed_case}" 0 false check "${REPO}" "${PR}"
+assert_merge_armed "check owner mixed-case approved arms"
+
+# 33. O1: arm mode compares lowercased logins, so a mixed-case owner
+# approval arms instead of warning and exiting 0 unarmed.
+run_gate "arm owner mixed-case arms" 0 "Auto-merge enabled for PR #${PR}." \
+  "${HEAD_SHA}" "${reviews_none}" 0 false arm "${REPO}" "${PR}" "${HEAD_SHA}" "MichaelRuelas"
+assert_merge_armed "arm owner mixed-case arms"
+
+# 34. O1: upper-case CODEOWNERS bot login arms in check mode.
+run_gate "check codeowner upper approved arms" 0 "Auto-merge enabled for PR #${PR}." \
+  "${HEAD_SHA}" "${reviews_codeowner_approved_upper}" 0 false check "${REPO}" "${PR}"
+assert_merge_armed "check codeowner upper approved arms"
+
+# 35. O1 latest-per-user keys are lowercased too: a mixed-case approval
+# followed by the same user's changes-requested still waits.
+run_gate "check owner mixed-case then cr" 0 "waiting for @qubit-quilt-agent or @michaelruelas approval" \
+  "${HEAD_SHA}" "${reviews_owner_mixed_case_then_cr}" 0 false check "${REPO}" "${PR}"
+assert_merge_not_armed "check owner mixed-case then cr"
 
 echo "PASS: all digest-pin-review-gate.sh contract tests passed"
