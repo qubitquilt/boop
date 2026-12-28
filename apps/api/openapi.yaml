@@ -6134,13 +6134,14 @@ components:
         commit: { type: string, description: "The full commit SHA the receiver image was built from (see GET /api/version)." }
     SystemHealthNow:
       type: object
-      required: [pending_runs, running_runs, runs_last_hour, stuck_runs]
+      required: [pending_runs, running_runs, runs_last_hour, stuck_runs, failed_provisioning_tenants]
       properties:
         pending_runs: { type: integer }
         running_runs: { type: integer }
         oldest_pending_age_seconds: { type: integer, description: Absent when nothing is pending. }
         runs_last_hour: { type: integer }
         stuck_runs: { type: integer, description: Running runs whose heartbeat is older than the reconciler's orphan grace. }
+        failed_provisioning_tenants: { type: integer, description: "Distinct tenants with at least one tenant_repos row in onboarding_state='failed' (a provisioning failure is not a run)." }
     SystemHealthPerformance:
       type: object
       required: [window_7d, window_30d, failure_classes]

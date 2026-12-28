@@ -4599,6 +4599,8 @@ export interface components {
             runs_last_hour: number;
             /** @description Running runs whose heartbeat is older than the reconciler's orphan grace. */
             stuck_runs: number;
+            /** @description Distinct tenants with at least one tenant_repos row in onboarding_state='failed' (a provisioning failure is not a run). */
+            failed_provisioning_tenants: number;
         };
         SystemHealthPerformance: {
             window_7d: components["schemas"]["SystemHealthWindow"];

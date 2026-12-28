@@ -15,10 +15,17 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
+
+// provisionSystemActor attributes reconciler-observed provisioning
+// failures (a terminal or vanished init Job) to the background loop
+// rather than to a human admin. RecordAuditEvent rejects an empty
+// actor, so the background path needs a stable name of its own.
+const provisionSystemActor = "system:onboarding-reconciler"
 
 // activationTimeout bounds one resume's provisioning pass
 // (BOOP-114): ListTenantRepos + an OnboardTenantRepo call —
@@ -131,6 +138,9 @@ func (h *Handler) pauseTenant(w http.ResponseWriter, r *http.Request, paused boo
 		repos, err := h.store.ListTenantRepos(provisionCtx, tenantID)
 		if err != nil {
 			h.logger.Warn("admin tenant resume repos", "tenant", tenantID, "err", err)
+			h.recordProvisionAudit(r, "provision.repos.failed", tenantID, map[string]any{
+				"error": err.Error(),
+			})
 			http.Error(w, "store error", http.StatusInternalServerError)
 			return
 		}
@@ -138,11 +148,34 @@ func (h *Handler) pauseTenant(w http.ResponseWriter, r *http.Request, paused boo
 			if repo.OnboardingState == store.OnboardingReady {
 				continue
 			}
-			if _, err := h.OnboardTenantRepo(provisionCtx, tenantID, repo.Owner, repo.Name, repo.DefaultBranch); err != nil {
-				h.logger.Warn("admin tenant resume provision", "tenant", tenantID, "owner", repo.Owner, "name", repo.Name, "err", err)
+			row, err := h.OnboardTenantRepo(provisionCtx, tenantID, repo.Owner, repo.Name, repo.DefaultBranch)
+			if err != nil {
+				step := provisionStepFromError(err)
+				h.logger.Warn("admin tenant resume provision", "tenant", tenantID, "owner", repo.Owner, "name", repo.Name, "step", step, "err", err)
+				h.recordProvisionAudit(r, "provision."+step+".failed", tenantID, map[string]any{
+					"owner": repo.Owner,
+					"name":  repo.Name,
+					"step":  step,
+					"error": err.Error(),
+				})
+				// A failed pass must leave a visible indicator on the
+				// tenant detail repos tab, not a repo that looks forever
+				// "pending". The CAS protects a concurrent completion
+				// callback on a row already in "provisioning".
+				h.markRepoProvisioningFailed(r, repo)
 				http.Error(w, "provision failed; retry resume", http.StatusInternalServerError)
 				return
 			}
+			// This acknowledges the provisioning submission, NOT the
+			// init Job's clone result — that lands later through the
+			// completion callback or the reconciler's failed mark.
+			h.recordProvisionAudit(r, "provision.repo.ok", tenantID, map[string]any{
+				"owner":      repo.Owner,
+				"name":       repo.Name,
+				"pvc_name":   row.PVCName,
+				"lease_name": row.LeaseName,
+				"init_job":   initJobNameFor(tenantID, repo.Owner, repo.Name),
+			})
 		}
 		if len(repos) > 0 {
 			h.logger.Info("tenant resume provisioned repos", "tenant", tenantID, "repos", len(repos))
@@ -167,4 +200,72 @@ func (h *Handler) pauseTenant(w http.ResponseWriter, r *http.Request, paused boo
 		h.logger.Warn("admin tenant pause audit", "tenant", tenantID, "err", err)
 	}
 	writeJSON(w, http.StatusOK, AdminTenantPauseAction{TenantID: tenantID, Paused: paused})
+}
+
+// recordProvisionAudit appends one provision.* audit row targeted at
+// the tenant so it appears in the admin tenant detail audit tab and
+// the platform audit trail without needing kubectl. The write uses a
+// bounded context detached from request cancellation: once an init
+// Job failure is known, its audit row must land even if the caller
+// timed out. Failures are logged, never allowed to alter the resume
+// response (matching the pause/resume audit convention above).
+func (h *Handler) recordProvisionAudit(r *http.Request, action, tenantID string, details map[string]any) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeQueryTimeout)
+	defer cancel()
+	details["ip"] = clientIP(r)
+	if _, err := h.store.RecordAuditEvent(ctx, store.AuditEvent{
+		Action:   action,
+		Actor:    sessionActor(r),
+		TargetID: tenantID,
+		Details:  store.MarshalDetails(details),
+	}); err != nil {
+		h.logger.Warn("admin tenant provision audit", "tenant", tenantID, "action", action, "err", err)
+	}
+}
+
+// markRepoProvisioningFailed flags a resumed repo whose provisioning
+// call failed so the admin tenant detail repos tab shows
+// onboarding_state="failed" immediately, without waiting for the
+// reconciler's orphan grace. A row already in "provisioning" gets the
+// reconciler's compare-and-set so a concurrent completion callback
+// that actually succeeded is never overwritten.
+func (h *Handler) markRepoProvisioningFailed(r *http.Request, repo store.TenantRepo) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeQueryTimeout)
+	defer cancel()
+	var err error
+	if repo.ProvisioningSince != nil {
+		var marked bool
+		marked, err = h.store.MarkOnboardingFailedIfProvisioning(ctx, repo.TenantID, repo.Owner, repo.Name, *repo.ProvisioningSince)
+		if err == nil && !marked {
+			return // the row moved on; its newer state is truer
+		}
+	} else {
+		err = h.store.MarkOnboardingState(ctx, repo.TenantID, repo.Owner, repo.Name, store.OnboardingFailed)
+	}
+	if err != nil {
+		h.logger.Warn("admin tenant resume mark failed", "tenant", repo.TenantID, "owner", repo.Owner, "name", repo.Name, "err", err)
+	}
+}
+
+// provisionStepFromError names the step that failed inside
+// OnboardTenantRepo so the audit action reads provision.<step>.failed
+// and the operator can tell a PVC failure from an init Job failure.
+// The prefixes are the ones OnboardTenantRepo and its helpers return;
+// anything unrecognised lands on the generic "repo" step.
+func provisionStepFromError(err error) string {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "mint installation token"), strings.Contains(msg, "mint init job token"):
+		return "token"
+	case strings.Contains(msg, "create pvc"):
+		return "pvc"
+	case strings.Contains(msg, "create lease"):
+		return "lease"
+	case strings.Contains(msg, "init job"):
+		return "init_job"
+	case strings.Contains(msg, "load tenant"):
+		return "tenant"
+	default:
+		return "repo"
+	}
 }

@@ -1901,6 +1901,46 @@ drift is corrected by delete + recreate.
   tenant that already exists (BOOP-113 keeps `paused` writable only
   through `PauseTenant`), and pausing does not deprovision.
 
+### `POST /api/admin/tenants/{id}/resume` contract (#1140 observability pass)
+
+The endpoint answers `200 {"tenant_id", "paused": false}` once the
+provisioning **submission** for every not-ready `tenant_repos` row
+has succeeded and `PauseTenant` has cleared the flag. On a store
+error or a failed PVC / Lease / init-Job submission it answers
+`500` and leaves the tenant paused; on an unknown tenant it answers
+`404`. Response semantics are unchanged by #1140 — the sync-vs-async
+decision is still open with the maintainer.
+
+What resume does **not** wait for: the init Job's clone and LFS pull.
+`OnboardTenantRepo` writes the `tenant_repos` row in
+`onboarding_state='provisioning'` and submits the init Job; the Job's
+completion callback later flips it to `ready`, and the onboarding
+reconciler marks it `failed` when the Job is terminal or vanishes
+past its grace. So a `200` from resume means "submitted", not
+"clone succeeded" — the first review can still fail until the Job
+finishes.
+
+Operator visibility without `kubectl`:
+
+- Every repo's submission writes a `provision.repo.ok` audit row
+  (actor = the admin session, `target_id` = tenant id, details =
+  owner, name, PVC, Lease, init Job name); a failed submission writes
+  `provision.<step>.failed` (step ∈ `pvc`, `lease`, `init_job`,
+  `token`, `tenant`, `repo`) with the owner, name, and error, and
+  marks that `tenant_repos` row `onboarding_state='failed'` so the
+  admin tenant detail repos tab shows the problem immediately. A
+  repo-listing failure writes `provision.repos.failed`.
+- When the reconciler later finds a terminal or vanished init Job,
+  it marks the row `failed` and writes `provision.init_job.failed`
+  with actor `system:onboarding-reconciler` and the failure reason in
+  details. All `provision.*` rows target the tenant, so they appear
+  in the admin tenant detail audit tab and the platform audit feed.
+- `GET /api/admin/system/health` reports
+  `now.failed_provisioning_tenants`: the count of distinct tenants
+  with at least one `tenant_repos` row in `onboarding_state='failed'`.
+  A failed provisioning pass is not a run and does not enter any run
+  status or failure-class count.
+
 ## Session auth (BOOP-24)
 
 `internal/auth` owns session identity: `GET /auth/tenant/{slug}/login`

@@ -397,6 +397,26 @@ func (h *Handler) reconcileOneOnboarding(ctx context.Context, row store.TenantRe
 	// is deleted an hour later.
 	h.logger.Warn("reconcile onboarding: marked failed",
 		"tenant", row.TenantID, "owner", row.Owner, "name", row.Name, "reason", reason)
+	// #1140: mirror the verdict into the audit trail targeted at the
+	// tenant so the admin tenant detail audit tab carries the failure
+	// reason after the init Job's TTL reaps the evidence. A failed
+	// provisioning pass is not a run, so no run status is written.
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeQueryTimeout)
+	defer cancel()
+	if _, aerr := h.store.RecordAuditEvent(auditCtx, store.AuditEvent{
+		Action:   "provision.init_job.failed",
+		Actor:    provisionSystemActor,
+		TargetID: row.TenantID,
+		Details: store.MarshalDetails(map[string]any{
+			"owner":    row.Owner,
+			"name":     row.Name,
+			"init_job": jobName,
+			"error":    reason,
+		}),
+	}); aerr != nil {
+		h.logger.Warn("reconcile onboarding: audit failed",
+			"tenant", row.TenantID, "owner", row.Owner, "name", row.Name, "err", aerr)
+	}
 }
 
 // reconcileJobsOnce runs one pass of the reconciler. It
