@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { SearchIcon } from "lucide-react";
+import { SearchIcon, XIcon } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -102,7 +102,7 @@ export function CommandPalette({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="gap-0 overflow-hidden bg-popover p-0 text-popover-foreground sm:max-w-lg"
+        className="top-[12%] translate-y-0 gap-0 overflow-hidden bg-popover p-0 text-popover-foreground sm:top-[50%] sm:max-w-lg sm:-translate-y-1/2"
         data-testid="command-palette"
       >
         <DialogHeader className="sr-only">
@@ -143,6 +143,15 @@ export function CommandPalette({
           <kbd className="hidden rounded-sm border border-border bg-muted px-1.5 py-0.5 font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground sm:inline">
             ESC
           </kbd>
+          <button
+            type="button"
+            onClick={() => onOpenChange(false)}
+            aria-label="Close command palette"
+            data-boop-touch=""
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-sm border-0 bg-transparent text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring sm:hidden"
+          >
+            <XIcon size={16} aria-hidden />
+          </button>
         </div>
         <div
           role="listbox"
@@ -167,6 +176,7 @@ export function CommandPalette({
                       type="button"
                       role="option"
                       aria-selected={active}
+                      data-boop-touch=""
                       onMouseEnter={() => setActiveIndex(flatIndex)}
                       onClick={() => selectItem(item)}
                       className={cn(

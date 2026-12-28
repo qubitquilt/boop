@@ -109,46 +109,52 @@ export function BarSeriesChart({
   const fmt = formatValue ?? ((v: number) => String(v));
   return (
     <figure style={{ margin: 0 }}>
-      <table style={{ width: "100%", borderCollapse: "collapse" }}>
-        <tbody>
-          {entries.map((e) => (
-            <tr key={e.label}>
-              <td
-                style={{
-                  fontSize: "var(--boop-font-size-2xs)",
-                  padding: "0.15rem 0.5rem 0.15rem 0",
-                  whiteSpace: "nowrap",
-                  color: "var(--boop-fg-muted)",
-                }}
-              >
-                {e.label}
-              </td>
-              <td style={{ width: "100%" }}>
-                <div
+      <div data-boop-scroll-x="" className="overflow-x-auto">
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <tbody>
+            {entries.map((e) => (
+              <tr key={e.label}>
+                <td
+                  title={e.label}
                   style={{
-                    height: 10,
-                    borderRadius: "var(--boop-radius-sm)",
-                    background: "var(--boop-gradient-bar)",
-                    opacity: 0.85,
-                    width: `${Math.max((e.value / span) * 100, 1)}%`,
+                    fontSize: "var(--boop-font-size-2xs)",
+                    padding: "0.15rem 0.5rem 0.15rem 0",
+                    whiteSpace: "nowrap",
+                    maxWidth: 160,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    color: "var(--boop-fg-muted)",
                   }}
-                  title={`${e.label}: ${fmt(e.value)}`}
-                />
-              </td>
-              <td
-                style={{
-                  fontSize: "var(--boop-font-size-2xs)",
-                  paddingLeft: "var(--boop-spacing-sm)",
-                  textAlign: "right",
-                  color: "var(--boop-fg-soft)",
-                }}
-              >
-                {fmt(e.value)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+                >
+                  {e.label}
+                </td>
+                <td style={{ width: "100%" }}>
+                  <div
+                    style={{
+                      height: 10,
+                      borderRadius: "var(--boop-radius-sm)",
+                      background: "var(--boop-gradient-bar)",
+                      opacity: 0.85,
+                      width: `${Math.max((e.value / span) * 100, 1)}%`,
+                    }}
+                    title={`${e.label}: ${fmt(e.value)}`}
+                  />
+                </td>
+                <td
+                  style={{
+                    fontSize: "var(--boop-font-size-2xs)",
+                    paddingLeft: "var(--boop-spacing-sm)",
+                    textAlign: "right",
+                    color: "var(--boop-fg-soft)",
+                  }}
+                >
+                  {fmt(e.value)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <figcaption style={captionStyle}>
         {label} — max {fmt(max)}
       </figcaption>

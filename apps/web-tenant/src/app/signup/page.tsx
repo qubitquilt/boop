@@ -12,7 +12,7 @@ export const metadata = { title: "Install" };
 
 export default function SignupPage() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-background p-6">
+    <div className="flex min-h-dvh flex-col items-center justify-center bg-background p-6">
       <CornerThemeToggle />
       <Surface className="w-full max-w-[460px]" padding="var(--boop-spacing-lg)">
         <div className="flex flex-col gap-5">

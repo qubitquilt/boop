@@ -74,6 +74,7 @@ export * from "./plan-board";
 export * from "./theme";
 export * from "./theme-toggle";
 export * from "./providers";
+export * from "./pwa";
 export * from "./lib/utils";
 // The registry Badge is the building block the status badges compose
 // from; the consoles need it directly for the states that have no
@@ -199,6 +200,7 @@ export {
   ContainerIcon,
   CpuIcon,
   CreditCardIcon,
+  DownloadIcon,
   ExternalLinkIcon,
   FileCode2Icon,
   FlagIcon,
@@ -223,10 +225,12 @@ export {
   SettingsIcon,
   ShieldIcon,
   SlidersHorizontalIcon,
+  SmartphoneIcon,
   SparklesIcon,
   UserRoundIcon,
   UsersIcon,
   WalletIcon,
+  WifiOffIcon,
   WrenchIcon,
   XIcon,
 } from "lucide-react";

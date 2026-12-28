@@ -183,6 +183,16 @@ export function TenantShell({
   const base = `/t/${encodeURIComponent(slug)}`;
 
   const items = mapNavLinks(PRIMARY, base, router);
+  const mobileNav = mapNavLinks(
+    [
+      { key: "home", label: "Overview", href: "/home" },
+      { key: "prs", label: "PRs", href: "/prs" },
+      { key: "runs", label: "Runs", href: "/runs" },
+      { key: "tickets", label: "Tickets", href: "/tickets" },
+    ],
+    base,
+    router,
+  );
   const workspaceItems: SectionItem[] = [
     ...(canManageWorkspace
       ? [{ key: "settings", label: "Settings", href: "/settings" }]
@@ -263,6 +273,8 @@ export function TenantShell({
         }}
         primary={items}
         sections={sections}
+        mobileNav={mobileNav}
+        pwaAppName="BoopPr"
         activeKey={activeKey}
         usage={
           monthlyUsagePct != null && monthlyUsageDetail

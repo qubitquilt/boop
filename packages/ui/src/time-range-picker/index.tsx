@@ -60,6 +60,7 @@ export function TimeRangePicker({
     <div
       style={{
         display: "inline-flex",
+        maxWidth: "100%",
         gap: "var(--boop-spacing-sm)",
         alignItems: "center",
         // Four chips plus two datetime fields are wider than a phone.
@@ -74,6 +75,7 @@ export function TimeRangePicker({
           key={p.label}
           type="button"
           aria-pressed={activeLabel === p.label}
+          data-boop-touch=""
           className={activeLabel === p.label ? chipActive : chip}
           onClick={() => {
             setActiveLabel(p.label);
@@ -89,17 +91,27 @@ export function TimeRangePicker({
       <button
         type="button"
         aria-pressed={custom}
+        data-boop-touch=""
         className={custom ? chipActive : chip}
         onClick={() => setActiveLabel("custom")}
       >
         Custom
       </button>
       {custom ? (
-        <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+        <span
+          style={{
+            display: "inline-flex",
+            gap: 6,
+            flexWrap: "wrap",
+            maxWidth: "100%",
+            minWidth: 0,
+          }}
+        >
           <input
             type="datetime-local"
             aria-label="From date and time"
             value={value.from.slice(0, 16)}
+            style={{ maxWidth: "100%", minWidth: 0 }}
             onChange={(e) => {
               const from = e.target.value
                 ? new Date(e.target.value).toISOString()
@@ -112,6 +124,7 @@ export function TimeRangePicker({
             type="datetime-local"
             aria-label="To date and time"
             value={value.to.slice(0, 16)}
+            style={{ maxWidth: "100%", minWidth: 0 }}
             onChange={(e) => {
               const to = e.target.value
                 ? new Date(e.target.value).toISOString()

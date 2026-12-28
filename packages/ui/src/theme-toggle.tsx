@@ -112,7 +112,12 @@ export function CornerThemeToggle() {
   return (
     <div
       data-testid="boop-theme-toggle-corner"
-      style={{ position: "fixed", top: 16, right: 16, zIndex: 10 }}
+      style={{
+        position: "fixed",
+        top: "calc(16px + env(safe-area-inset-top, 0px))",
+        right: "calc(16px + env(safe-area-inset-right, 0px))",
+        zIndex: 10,
+      }}
     >
       <ThemeToggle />
     </div>

@@ -215,6 +215,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
         }}
         primary={items}
         sections={sections}
+        mobileNav={items.slice(0, 4)}
+        pwaAppName="BoopPr Admin"
         activeKey={activeKey}
         user={{
           initials: "PA",
