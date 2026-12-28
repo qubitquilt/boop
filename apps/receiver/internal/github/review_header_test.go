@@ -1,6 +1,11 @@
 package github
 
-import "testing"
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+)
 
 // Headers the runner is expected to emit. Mirrored by
 // apps/runner/src/review-header.test.mjs — change both if you change the format.
@@ -104,5 +109,116 @@ func TestExtractPriorReviewSHA(t *testing.T) {
 	// Malformed marker (non-hex chars between the colons).
 	if got := extractPriorReviewSHA("## 🐾 Boop's review\n\n<!-- boop-head-sha: not-a-sha -->"); got != "" {
 		t.Errorf("malformed-marker extract = %q, want empty", got)
+	}
+	// BOOP-1128: a degraded summary carries boop-head-sha too, but it
+	// must never anchor the next review's delta.
+	degraded := ReviewSummaryHeader(2) + "\n\nbody\n\n" +
+		"<!-- boop-head-sha: " + fullSHA + " -->\n" +
+		"<!-- boop-review-degraded: 2 failed experts -->"
+	if got := extractPriorReviewSHA(degraded); got != "" {
+		t.Errorf("degraded-marker extract = %q, want empty", got)
+	}
+	// Legacy summaries on disk without the marker: the placeholder
+	// template body still identifies an incomplete review.
+	legacy := ReviewSummaryHeader(1) + "\n\n" +
+		"The multi-expert review could not run to completion. The dispatched experts failed before producing findings. This is not an approval.\n\n" +
+		"<!-- boop-head-sha: " + fullSHA + " -->"
+	if got := extractPriorReviewSHA(legacy); got != "" {
+		t.Errorf("legacy degraded template extract = %q, want empty", got)
+	}
+}
+
+// BOOP-1128: CountPriorReviews keeps counting every prior summary for
+// #N numbering, but applies both anchor skip rules to the SHA it
+// returns for PR_PREVIOUS_HEAD_SHA.
+func TestCountPriorReviewsAnchorRules(t *testing.T) {
+	const (
+		shaA = "aaaaaaa111111111111111111111111111111111"
+		shaB = "bbbbbbb222222222222222222222222222222222"
+		shaC = "ccccccc333333333333333333333333333333333"
+	)
+	complete := func(sha string) string {
+		return ReviewSummaryHeader(2) + "\n\nbody\n<!-- boop-head-sha: " + sha + " -->"
+	}
+	degraded := func(sha, reason string) string {
+		return complete(sha) + "\n<!-- boop-review-degraded: " + reason + " -->"
+	}
+	legacyDegraded := ReviewSummaryHeader(1) + "\n\nThe multi-expert review could not run to completion. This is not an approval.\n<!-- boop-head-sha: " + shaA + " -->"
+
+	cases := []struct {
+		name      string
+		comments  []string
+		headSHA   string
+		wantCount int
+		wantSHA   string
+	}{
+		{
+			name:      "complete summary on a different SHA anchors",
+			comments:  []string{complete(shaA)},
+			headSHA:   shaB,
+			wantCount: 1,
+			wantSHA:   shaA,
+		},
+		{
+			name:      "same-SHA complete summary still counts but leaves anchor empty",
+			comments:  []string{complete(shaA)},
+			headSHA:   shaA,
+			wantCount: 1,
+			wantSHA:   "",
+		},
+		{
+			name:      "degraded marker still counts but cannot anchor",
+			comments:  []string{complete(shaA), degraded(shaB, "2 failed experts")},
+			headSHA:   shaC,
+			wantCount: 2,
+			wantSHA:   "",
+		},
+		{
+			name:      "legacy degraded template still counts but cannot anchor",
+			comments:  []string{legacyDegraded},
+			headSHA:   shaB,
+			wantCount: 1,
+			wantSHA:   "",
+		},
+		{
+			name:      "complete summary after a degraded one anchors again",
+			comments:  []string{degraded(shaA, "failed"), complete(shaB)},
+			headSHA:   shaC,
+			wantCount: 2,
+			wantSHA:   shaB,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bodies := make([]map[string]string, 0, len(tc.comments))
+			for _, body := range tc.comments {
+				bodies = append(bodies, map[string]string{"body": body})
+			}
+			commentJSON, err := json.Marshal(bodies)
+			if err != nil {
+				t.Fatalf("marshal comments: %v", err)
+			}
+			mgr := newTestManagerWithTransport(t, "http://github.test", roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				switch {
+				case r.Method == http.MethodPost && r.URL.Path == "/app/installations/42/access_tokens":
+					return testJSONResponse(http.StatusOK, `{"token":"ghs_test","expires_at":"2030-01-01T00:00:00Z"}`), nil
+				case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/boop/issues/7/comments":
+					return testJSONResponse(http.StatusOK, string(commentJSON)), nil
+				default:
+					return testJSONResponse(http.StatusNotFound, `{"message":"not found"}`), nil
+				}
+			}))
+			client := mgr.ClientFor(42)
+			count, sha, err := client.CountPriorReviews(context.Background(), "acme", "boop", 7, tc.headSHA)
+			if err != nil {
+				t.Fatalf("CountPriorReviews: %v", err)
+			}
+			if count != tc.wantCount {
+				t.Errorf("count = %d, want %d", count, tc.wantCount)
+			}
+			if sha != tc.wantSHA {
+				t.Errorf("anchor SHA = %q, want %q", sha, tc.wantSHA)
+			}
+		})
 	}
 }

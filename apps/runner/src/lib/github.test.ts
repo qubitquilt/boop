@@ -366,6 +366,41 @@ test("postReview posts summary with head-SHA marker", async () => {  let capture
   assert.match(captured.body, /<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->/);
 });
 
+test("postReview stamps the degraded marker beside the head SHA (BOOP-1128)", async () => {
+  let captured: { body: string } | undefined;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => {
+      captured = args as { body: string };
+      return { data: {} };
+    },
+  });
+  await postReview(octokit, "## TL;DR\nCould not complete.", 2, "low", ctx, {}, undefined, null, null, null, {
+    degradedReason: "2 failed experts",
+  });
+  assert.ok(captured);
+  assert.match(captured.body, /<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->/);
+  assert.match(captured.body, /<!-- boop-review-degraded: 2 failed experts -->/);
+  assert.match(
+    captured.body,
+    /<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->\n<!-- boop-review-degraded: 2 failed experts -->/,
+    "the degraded marker must ride beside the head SHA marker",
+  );
+});
+
+test("postReview omits the degraded marker for a complete review (BOOP-1128)", async () => {
+  let captured: { body: string } | undefined;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => {
+      captured = args as { body: string };
+      return { data: {} };
+    },
+  });
+  await postReview(octokit, "## TL;DR\nLooks good.", 1, "high", ctx);
+  assert.ok(captured);
+  assert.match(captured.body, /<!-- boop-head-sha:/);
+  assert.doesNotMatch(captured.body, /boop-review-degraded/);
+});
+
 test("postReview retries the summary POST on a transient 5xx (run 339 dead-egg)", async () => {
   let attempts = 0;
   let captured: { body: string } | undefined;

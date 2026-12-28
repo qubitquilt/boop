@@ -329,7 +329,7 @@ type ghClientAPI interface {
 // ordering and the "no orphan status comment" invariant.
 type ghIssueClientAPI interface {
 	FetchPullRequest(ctx context.Context, owner, repo string, number int) (*boopgithub.PullRequest, error)
-	CountPriorReviews(ctx context.Context, owner, repo string, issueNumber int) (int, string, error)
+	CountPriorReviews(ctx context.Context, owner, repo string, issueNumber int, headSHA string) (int, string, error)
 	AddCommentReaction(ctx context.Context, owner, repo string, commentID int64, content string) error
 	PostIssueComment(ctx context.Context, owner, repo string, issueNumber int, body string) (int64, error)
 }
@@ -1594,7 +1594,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	// pull request's runs. The GitHub call stays for the previous
 	// head SHA (the runner's prior-review context), and its count
 	// of prior comments is no longer the review number's source.
-	_, previousHeadSHA, err := h.computeReviewNumber(ctx, client, pr.Owner, pr.Repo, pr.Number)
+	_, previousHeadSHA, err := h.computeReviewNumber(ctx, client, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA)
 	if err != nil {
 		h.logger.Warn("count prior reviews", "delivery", delivery, "err", err)
 		// Non-fatal — the runner still runs.
@@ -1826,7 +1826,7 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	// BOOP-524: the review number is resolved once, from the
 	// pull request's runs. The GitHub call stays for the previous
 	// head SHA.
-	_, previousHeadSHA, err := h.computeReviewNumber(ctx, client, ic.Owner, ic.Repo, pr.Number)
+	_, previousHeadSHA, err := h.computeReviewNumber(ctx, client, ic.Owner, ic.Repo, pr.Number, pr.HeadSHA)
 	if err != nil {
 		h.logger.Warn("count prior reviews", "delivery", delivery, "err", err)
 		previousHeadSHA = ""
@@ -2054,14 +2054,14 @@ func isTriageableIssueAction(action string) bool {
 }
 
 // computeReviewNumber returns the 1-based index of the review this
-// run will produce, plus the head SHA of the most recent prior Boop
-// summary (empty if no marker was found). The next run labels
-// itself #N and — when previousHeadSHA is set — diffs only the delta
-// from that commit instead of the full main..head range. Falls
-// back to (1, "", nil) on error so a transient GitHub hiccup never
-// blocks a review.
-func (h *Handler) computeReviewNumber(ctx context.Context, client ghIssueClientAPI, owner, repo string, number int) (int, string, error) {
-	n, lastSHA, err := client.CountPriorReviews(ctx, owner, repo, number)
+// run will produce, plus the head SHA of the most recent complete
+// prior Boop summary that may anchor this run's delta (empty when
+// none qualifies). The next run labels itself #N and — when
+// previousHeadSHA is set — diffs only the delta from that commit
+// instead of the full base...head range. Falls back to (1, "", nil)
+// on error so a transient GitHub hiccup never blocks a review.
+func (h *Handler) computeReviewNumber(ctx context.Context, client ghIssueClientAPI, owner, repo string, number int, headSHA string) (int, string, error) {
+	n, lastSHA, err := client.CountPriorReviews(ctx, owner, repo, number, headSHA)
 	if err != nil {
 		return 0, "", err
 	}

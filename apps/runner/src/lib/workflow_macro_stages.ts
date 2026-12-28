@@ -36,6 +36,7 @@ import {
   formatReviewAndVerdict,
   renderConvergenceBlock,
   signalBlockers,
+  type ReviewCoverage,
 } from "./summary_format.ts";
 import {
   CI_ARTIFACT_GAP_MARKER,
@@ -822,6 +823,30 @@ function buildReviewArtifacts(ctx: Ctx, deps: Deps, state: State): { artifacts: 
   };
 }
 
+// BOOP-1128: the reason stamped into `<!-- boop-review-degraded: ... -->`
+// at post time. The receiver skips any summary carrying that marker as
+// a delta anchor so a push after a degraded review covers everything
+// the degraded run never actually reviewed. Any non-complete coverage
+// yields a reason; the placeholder body's own text catches a fallback
+// summary whose state did not record the failure.
+function degradedReviewReason(state: State, coverage: ReviewCoverage): string | null {
+  if (coverage !== "complete") {
+    const failedExperts = state.failedExperts?.length ?? 0;
+    if (failedExperts > 0) {
+      return `${failedExperts} failed expert${failedExperts === 1 ? "" : "s"}`;
+    }
+    if (state.narrateFailed) return "narrate failed";
+    if (state.classifierDegraded) return "classifier degraded";
+    if (state.selectionDegradedReason) return "selection degraded";
+    if ((state.coverageReport?.unreadRanges?.length ?? 0) > 0) return "unread changed ranges";
+    return coverage === "failed" ? "review coverage failed" : "partial review coverage";
+  }
+  if (state.review?.summary.includes("could not run to completion")) {
+    return "expert dispatch failed";
+  }
+  return null;
+}
+
 export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
   if (!state.review || !state.octokit) {
     throw new Error("summaryStage: missing review or octokit (gate should have caught this)");
@@ -862,12 +887,13 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
     appendSummaryBlock(state, renderReviewVerdictBlock(reviewVerdict));
   }
   const presented = applyPresentedSummary(state);
+  const coverage = deriveReviewCoverage(state);
   deps.log("summary", MERGE_SIGNAL_DERIVED, {
     confidence: state.review.confidence,
     verdict: presented.verdict,
     narrator_confidence: narratorConfidence,
     open_blocking: presented.openBlocking,
-    coverage: deriveReviewCoverage(state),
+    coverage,
   });
   // Compute the inline keys here so postReview can enforce
   // "summary may only reference inline findings" before
@@ -929,6 +955,7 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
     presented.verdict,
     {
       findings: state.findings,
+      degradedReason: degradedReviewReason(state, coverage),
       onLintReport: (report) => {
         state.summaryLint = report;
         if (report.gaps.length > 0) {

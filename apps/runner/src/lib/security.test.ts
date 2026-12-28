@@ -130,6 +130,33 @@ test("reviewRange returns previousHead...head on re-reviews", () => {
   );
 });
 
+test("reviewRange reviews full when previousHeadSha equals prHeadSha (BOOP-1128)", () => {
+  // A same-SHA re-review of an unchanged commit would otherwise walk an
+  // empty previous...head diff and post a false all-clear. Defense in
+  // depth for the receiver's anchor skip: any caller must get full range.
+  assert.equal(
+    reviewRange({
+      reviewNumber: 2,
+      previousHeadSha: VALID_HEAD,
+      prBaseRef: "main",
+      prHeadSha: VALID_HEAD,
+      checkpointAllowsNarrowing: true,
+    }),
+    `main...${VALID_HEAD}`,
+  );
+  // Also when the checkpoint gate refused to narrow (same answer).
+  assert.equal(
+    reviewRange({
+      reviewNumber: 3,
+      previousHeadSha: VALID_HEAD,
+      prBaseRef: "main",
+      prHeadSha: VALID_HEAD,
+      checkpointAllowsNarrowing: false,
+    }),
+    `main...${VALID_HEAD}`,
+  );
+});
+
 test("reviewRange ignores previousHeadSha below reviewNumber 2", () => {
   assert.equal(
     reviewRange({ reviewNumber: 1, previousHeadSha: VALID_PREV, prBaseRef: "main", prHeadSha: VALID_HEAD }),

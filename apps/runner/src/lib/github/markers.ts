@@ -52,6 +52,10 @@ export const HEAD_SHA_MARKER_PREFIX = "<!-- boop-head-sha:";
 // rides beside the head-SHA marker, never replaces it (older readers
 // still dedupe on the head marker).
 export const CHECKPOINT_MARKER_PREFIX = "<!-- boop-checkpoint:";
+// BOOP-1128: stamped beside boop-head-sha when a summary did not
+// complete. The receiver skips such summaries as delta anchors so the
+// next review covers everything the degraded run never reviewed.
+export const DEGRADED_MARKER_PREFIX = "<!-- boop-review-degraded:";
 
 export const HTML_COMMENT_CLOSE = "-->";
 
@@ -65,6 +69,14 @@ export function renderReviewIdMarker(reviewId: string): string {
 
 export function renderHeadShaMarker(headSha: string): string {
   return `${HEAD_SHA_MARKER_PREFIX} ${headSha} ${HTML_COMMENT_CLOSE}`;
+}
+
+// renderDegradedMarker emits the hidden completeness marker. The
+// reason is sanitized so it cannot break out of the HTML comment.
+export function renderDegradedMarker(reason: string): string {
+  const safeReason =
+    reason.replace(/[\r\n>]/g, " ").replace(/--/g, "- -").trim() || "incomplete";
+  return `${DEGRADED_MARKER_PREFIX} ${safeReason} ${HTML_COMMENT_CLOSE}`;
 }
 
 // bodyNamesReview reports whether a comment body carries THIS run's

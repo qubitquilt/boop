@@ -337,7 +337,7 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	// request's runs. The GitHub call stays for the previous head
 	// SHA (the runner's prior-review context).
 	previousHeadSHA := ""
-	if _, lastSHA, ferr := client.CountPriorReviews(r.Context(), owner, repo, number); ferr == nil {
+	if _, lastSHA, ferr := client.CountPriorReviews(r.Context(), owner, repo, number, headSHA); ferr == nil {
 		previousHeadSHA = lastSHA
 	} else {
 		h.logger.Warn("on-demand count prior", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", ferr)

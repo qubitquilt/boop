@@ -268,7 +268,7 @@ func (h *Handler) resolveReviewNumber(ctx context.Context, client ghIssueClientA
 				"owner", owner, "repo", repo, "pr", prNumber)
 			return 1, nil
 		}
-		count, _, err := client.CountPriorReviews(ctx, owner, repo, prNumber)
+		count, _, err := client.CountPriorReviews(ctx, owner, repo, prNumber, "")
 		if err != nil {
 			// The count is unknown, not zero. The number falls back
 			// to 1 and the failure is logged, exactly as the
