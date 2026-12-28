@@ -16,6 +16,7 @@ import {
   Surface,
   SurfaceHeaderTitle,
   TimeRangePicker,
+  downloadCsvFile,
 } from "@boop/ui";
 import type { TenantAuditResponse } from "@boop/api-client/tenant";
 import { auditToCsv, type AuditEvent } from "@/lib/audit-csv";
@@ -51,12 +52,7 @@ function auditQueryKey({ actor, action, targetID, range }: AuditQuery): string {
 
 /** downloadAuditCsv writes the filtered rows to a file in the browser. */
 function downloadAuditCsv(events: AuditEvent[], filename: string): void {
-  const blob = new Blob([auditToCsv(events)], { type: "text/csv" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(a.href);
+  downloadCsvFile(auditToCsv(events), filename);
 }
 
 /**

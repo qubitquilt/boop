@@ -130,6 +130,7 @@ function AdminsInner() {
             },
           ]}
           rows={admins.data?.admins ?? []}
+          loading={admins.loading}
           rowKey={(a) => a.oidc_sub || a.email}
           emptyLabel="No rows. Sign-in access comes from GitHub org ownership, so this list can stay empty."
           csvFilename="platform-admins.csv"

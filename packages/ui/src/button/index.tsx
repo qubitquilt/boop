@@ -23,10 +23,12 @@ import { buttonVariants } from "../components/ui/button";
  * submit-adjacent button that must not submit. `aria-label` and
  * `title` pass through for icon-only / tooltip use.
  *
- * `loading` is the async state (BOOP-495). It disables the button and
- * sets `aria-busy`, preventing repeat clicks. The caller's icon and
- * label stay beside an added spinner, so the action remains named.
- * The spinner stops under `prefers-reduced-motion`.
+ * `loading` is the async state (BOOP-495 / #843). Loading is not
+ * disabled: the control keeps its full strength, announces `aria-busy`,
+ * suppresses repeat activations, and swaps its label for `loadingLabel`
+ * when the caller provides one. The caller's icon stays beside an added
+ * spinner, so the action remains named. The spinner stops under
+ * `prefers-reduced-motion`.
  *
  * There is no "use client" here, so the button renders inside a Server
  * Component. A caller that needs `onClick` lives in a client component
@@ -40,8 +42,10 @@ export type ButtonProps = {
   children: ReactNode;
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
-  /** The async state: disables the button and announces the wait. */
+  /** The async state: full-strength control with a spinner and `aria-busy`. */
   loading?: boolean;
+  /** Label that replaces `children` while `loading` is true. */
+  loadingLabel?: string;
   type?: "button" | "submit" | "reset";
   fullWidth?: boolean;
   title?: string;
@@ -67,6 +71,7 @@ export function Button({
   onClick,
   disabled = false,
   loading = false,
+  loadingLabel,
   type = "button",
   fullWidth = false,
   title,
@@ -77,8 +82,14 @@ export function Button({
   return (
     <button
       type={type}
-      onClick={onClick}
-      disabled={disabled || loading}
+      onClick={
+        loading
+          ? (event) => {
+              event.preventDefault();
+            }
+          : onClick
+      }
+      disabled={disabled}
       aria-busy={loading || undefined}
       data-testid={testId ?? `boop-button-${variant}`}
       title={title}
@@ -100,7 +111,7 @@ export function Button({
           className="size-4 animate-spin motion-reduce:animate-none"
         />
       ) : null}
-      {children}
+      {loading && loadingLabel !== undefined ? loadingLabel : children}
     </button>
   );
 }

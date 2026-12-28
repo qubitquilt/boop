@@ -359,6 +359,34 @@ export const tokens = {
   "--boop-bottom-nav-height": "58px",
   "--boop-tabbar-height": "40px",
   "--boop-gutter": "24px",
+
+  /* ── Motion ───────────────────────────────────────────────── */
+  /* Durations and easings for transitions and busy indicators.
+   * Reduced-motion still wins at the media-query level in base.css. */
+  "--boop-motion-fast": "120ms",
+  "--boop-motion-normal": "180ms",
+  "--boop-motion-slow": "300ms",
+  "--boop-ease-standard": "cubic-bezier(0.2, 0, 0, 1)",
+  "--boop-ease-entrance": "cubic-bezier(0.16, 1, 0.3, 1)",
+  "--boop-ease-exit": "cubic-bezier(0.4, 0, 1, 1)",
+
+  /* ── Z-index scale ────────────────────────────────────────── */
+  /* One stack for every console: sticky chrome below dropdowns,
+   * dropdowns below overlays, modals above overlays, toasts on top.
+   * Consumers migrate to these names opportunistically. */
+  "--boop-z-base": "0",
+  "--boop-z-sticky": "10",
+  "--boop-z-dropdown": "20",
+  "--boop-z-overlay": "30",
+  "--boop-z-modal": "40",
+  "--boop-z-toast": "50",
+
+  /* ── Focus-ring geometry ──────────────────────────────────── */
+  /* The one focus signature (styleguide §8): a 3px ring in --ring
+   * at full opacity, flush by default; a clipped container switches
+   * to an inset ring of the same width. */
+  "--boop-focus-ring-width": "3px",
+  "--boop-focus-ring-offset": "0px",
 } as const satisfies Record<string, string | { light: string; dark: string }>;
 
 /**

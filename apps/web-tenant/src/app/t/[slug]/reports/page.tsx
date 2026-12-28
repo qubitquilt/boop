@@ -15,6 +15,8 @@ import {
   TimeSeriesChart,
   ToggleGroup,
   ToggleGroupItem,
+  downloadCsvFile,
+  toCsvMatrix,
 } from "@boop/ui";
 
 import { fmtUSD, tenantApi } from "@/lib/client-api";
@@ -72,20 +74,20 @@ function labelFor(dim: Dimension, b: Record<string, unknown>): string {
 }
 
 function csvFor(dim: Dimension, rows: ReportBucket[]): string {
-  const esc = (v: string) =>
-    /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-  const header =
-    "bucket_start," +
-    (dim === "by-repo"
-      ? "owner,repo"
-      : dim === "by-user"
-        ? "user_id,login"
-        : dim === "by-skill"
-          ? "skill"
-          : "model") +
-    ",runs,cost_usd";
-  const body = rows
-    .map((r) => {
+  return toCsvMatrix([
+    [
+      "bucket_start",
+      dim === "by-repo"
+        ? "owner,repo"
+        : dim === "by-user"
+          ? "user_id,login"
+          : dim === "by-skill"
+            ? "skill"
+            : "model",
+      "runs",
+      "cost_usd",
+    ],
+    ...rows.map((r) => {
       const b = r as unknown as Record<string, unknown>;
       const key =
         dim === "by-repo"
@@ -93,21 +95,13 @@ function csvFor(dim: Dimension, rows: ReportBucket[]): string {
           : dim === "by-user"
             ? `${b["user_id"]},${b["login"]}`
             : labelFor(dim, b);
-      return [r.bucket_start, key, String(r.runs), String(r.cost_usd ?? "")]
-        .map(esc)
-        .join(",");
-    })
-    .join("\n");
-  return `${header}\n${body}`;
+      return [r.bucket_start, key, String(r.runs), String(r.cost_usd ?? "")];
+    }),
+  ]);
 }
 
 function download(rows: ReportBucket[], dim: Dimension, slug: string): void {
-  const blob = new Blob([csvFor(dim, rows)], { type: "text/csv" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `boop-${slug}-${dim}.csv`;
-  a.click();
-  URL.revokeObjectURL(a.href);
+  downloadCsvFile(csvFor(dim, rows), `boop-${slug}-${dim}.csv`);
 }
 
 function DimensionCard({
