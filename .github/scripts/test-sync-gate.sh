@@ -14,6 +14,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 YAML="${SCRIPT_DIR}/../workflows/sync-image-digests.yaml"
+ARM_YAML="${SCRIPT_DIR}/../workflows/sync-pin-review-arm.yaml"
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -145,11 +146,34 @@ assert_outputs "unexpected event" false ""
 # 5. Code-owner gate (#1618): the workflow must arm auto-merge only
 # through digest-pin-review-gate.sh, never unconditionally. The old
 # direct arm merged PR #1617 six seconds after the @qubit-quilt-agent
-# review was requested, with no review submitted.
-grep -qF 'digest-pin-review-gate.sh check' "${YAML}" \
+# review was requested, with no review submitted. Only non-comment
+# lines are matched, so documenting the old bypass in a comment does
+# not trip the guard.
+sync_noncomment="$(grep -vE '^[[:space:]]*#' "${YAML}")"
+grep -qF 'digest-pin-review-gate.sh check' <<< "${sync_noncomment}" \
   || fail "sync-image-digests.yaml does not call digest-pin-review-gate.sh check (#1618 gate missing)"
-if grep -qE 'gh pr merge [^#]*--auto' "${YAML}"; then
+if grep -qE 'gh pr merge [^#]*--auto' <<< "${sync_noncomment}"; then
   fail "sync-image-digests.yaml arms auto-merge directly, bypassing the #1618 code-owner gate"
 fi
+
+# 6. Review-arrival gate (#1618): sync-pin-review-arm.yaml must fire
+# only on a code-owner approval of a same-repo pin PR, and must pass
+# the reviewer login to the gate script (which re-verifies it). The
+# gate script is the policy owner; this static pin keeps the
+# workflow condition from being loosened silently.
+[ -f "${ARM_YAML}" ] || fail "sync-pin-review-arm.yaml not found at ${ARM_YAML}"
+arm_noncomment="$(grep -vE '^[[:space:]]*#' "${ARM_YAML}")"
+for want in \
+  "github.event.review.state == 'approved'" \
+  "github.event.review.user.login == 'qubit-quilt-agent'" \
+  "startsWith(github.event.pull_request.head.ref, 'chore/sync-image-digests-')" \
+  "github.event.pull_request.head.repo.full_name == github.repository" \
+  "digest-pin-review-gate.sh arm" \
+  "REVIEWER_LOGIN:" \
+  "github.event.review.user.login" \
+  "\"\${REVIEWER_LOGIN}\""; do
+  grep -qF "${want}" <<< "${arm_noncomment}" \
+    || fail "sync-pin-review-arm.yaml no longer pins '${want}' (#1618 review-arrival gate loosened)"
+done
 
 echo "PASS: sync gate contract tests passed"
