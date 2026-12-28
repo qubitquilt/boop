@@ -385,11 +385,15 @@ footer a:hover { color: var(--boop-fg); }
   .hero h1 { font-size: 34px; }
 }
 
-/* ---- pricing (#460): flat no-seat ladder, four cards ---- */
+/* ---- pricing (#460): flat no-seat ladder ----
+ * The desktop column count follows the card count (PLANS in
+ * sections.tsx) via auto-fit, not a hardcoded repeat(4, 1fr):
+ * minmax(200px, 1fr) keeps the current four-card row stable at
+ * desktop widths and wraps cleanly if PLANS grows. */
 .price-grid { display: grid; gap: 16px; grid-template-columns: 1fr; }
 @media (min-width: 640px) { .price-grid { grid-template-columns: repeat(2, 1fr); } }
-@media (min-width: 1024px) { .price-grid { grid-template-columns: repeat(4, 1fr); } }
-.price-card { position: relative; display: flex; flex-direction: column; }
+@media (min-width: 1024px) { .price-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); } }
+.price-card { display: flex; flex-direction: column; }
 .price-card h3 { color: var(--boop-fg-strong); margin-bottom: 4px; }
 .price-badge {
   align-self: flex-start;
