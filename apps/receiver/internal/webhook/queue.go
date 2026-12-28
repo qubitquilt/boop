@@ -417,6 +417,13 @@ func queuedSubmitArgs(p store.PendingReview, current *github.PullRequest) submit
 		triggeredBy:            "BoopPr (queued)",
 		installationID:         p.InstallationID,
 		verifiedTenantID:       p.TenantID,
+		// #462: the drain fetched the pull request's current
+		// head, so it carries that fetch's visibility answer
+		// — and requires one, failing the Free gate closed
+		// (the queued head survives for the next tick) when
+		// the fetch did not carry base.repo.private.
+		repoVisibility:        repoVisibilityFromPrivatePtr(current.RepoPrivate),
+		requireRepoVisibility: true,
 	}
 }
 

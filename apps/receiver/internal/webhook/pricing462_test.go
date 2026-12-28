@@ -50,7 +50,7 @@ func TestFreeTierPrivateRepoRefusedAtSubmit(t *testing.T) {
 	res, err := h.submitJobCore(ctx, submitJobArgs{
 		delivery: "d-free-private", owner: "ossorg", repo: "secret", number: 1,
 		headSHA: "aaaaaaa", baseRef: "main", installationID: 12345, verifiedTenantID: "ossorg",
-		repoPrivate: true,
+		repoVisibility: repoVisibilityPrivate,
 	})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
@@ -60,5 +60,58 @@ func TestFreeTierPrivateRepoRefusedAtSubmit(t *testing.T) {
 	}
 	if enq.len() != 0 {
 		t.Fatalf("expected 0 enqueues, got %d", enq.len())
+	}
+}
+
+// The on-demand path fetches the pull request before it
+// submits, so it marks the args requireRepoVisibility: a
+// fetch that carried no visibility answer must fail closed
+// (rate-limited unverified), never read as a public repo.
+func TestFreeTierUnknownVisibilityFailsClosedWhenRequired(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedBillingTenant(t, st, "ossorg", 12346, store.PlanFree, store.BillingModeBYOK, []byte("test-byok-key"))
+	h, enq := newBOOP526Handler(t, st, kubefake.NewSimpleClientset(), nil)
+
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery: "d-free-unknown", owner: "ossorg", repo: "secret", number: 1,
+		headSHA: "aaaaaaa", baseRef: "main", installationID: 12346, verifiedTenantID: "ossorg",
+		// repoVisibility left at its zero value: unknown.
+		requireRepoVisibility: true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if res.Outcome != outcomeRateLimited || res.ResetReason != "repo_visibility_unverified" {
+		t.Fatalf("got (%v, %q), want (rate limited, repo_visibility_unverified)", res.Outcome, res.ResetReason)
+	}
+	if enq.len() != 0 {
+		t.Fatalf("expected 0 enqueues, got %d", enq.len())
+	}
+}
+
+// The same fetch-shaped args with a public answer submit
+// normally: the requirement is proof of visibility, not a
+// block on the on-demand path.
+func TestFreeTierPublicVisibilityRequiredSubmits(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedBillingTenant(t, st, "ossorg", 12347, store.PlanFree, store.BillingModeBYOK, []byte("test-byok-key"))
+	h, enq := newBOOP526Handler(t, st, kubefake.NewSimpleClientset(), nil)
+
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery: "d-free-public", owner: "ossorg", repo: "public", number: 1,
+		headSHA: "aaaaaaa", baseRef: "main", installationID: 12347, verifiedTenantID: "ossorg",
+		repoVisibility:        repoVisibilityPublic,
+		requireRepoVisibility: true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if res.Outcome != outcomeAccepted {
+		t.Fatalf("got (%v, %q, %q), want accepted", res.Outcome, res.ResetReason, res.Detail)
+	}
+	if enq.len() != 1 {
+		t.Fatalf("expected 1 enqueue, got %d", enq.len())
 	}
 }

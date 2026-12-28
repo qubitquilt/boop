@@ -465,8 +465,20 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	if spec.Plan == store.PlanFree {
 		billingMode = store.BillingModeBYOK
 	}
+	// The lookup distinguishes "no row yet" from "the store
+	// could not answer". Only the first may fall through to
+	// the recomputed default above: on any other error the
+	// upsert would write that non-empty default over a
+	// stored BYOK choice, so a transient store error on a
+	// redelivery would silently flip the tenant to platform.
+	// Fail closed instead (the submit gate's rule): return
+	// the error and let GitHub redeliver.
+	planChanged := false
 	if existing, gerr := h.store.GetTenant(ctx, meta.AccountLogin); gerr == nil {
 		billingMode = existing.BillingMode
+		planChanged = existing.Plan != spec.Plan
+	} else if !errors.Is(gerr, store.ErrUnknownTenant) {
+		return fmt.Errorf("onboard: lookup existing tenant: %w", gerr)
 	}
 	tenant := store.Tenant{
 		ID:                       meta.AccountLogin,
@@ -495,6 +507,21 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	row, err := h.store.UpsertTenant(ctx, tenant)
 	if err != nil {
 		return fmt.Errorf("onboard: upsert tenant: %w", err)
+	}
+
+	// #461: the grandfather price lock ends with the plan it
+	// was granted on. UpsertTenant's COALESCE contract keeps
+	// a stored override across nil-override upserts (so a
+	// same-plan redelivery cannot drop it), which means a
+	// re-stamp onto a different plan must clear it explicitly
+	// — otherwise a Free row would keep reporting the $15
+	// lock. The off-Team clause also mops up a lock a failed
+	// clear left behind on an earlier redelivery.
+	if row.PriceOverrideUSD != nil && (planChanged || spec.Plan != store.PlanTeam) {
+		if err := h.store.ClearTenantPriceOverride(ctx, row.ID); err != nil {
+			return fmt.Errorf("onboard: clear price override after plan change: %w", err)
+		}
+		row.PriceOverrideUSD = nil
 	}
 
 	// BOOP-114: a new signup connects but does not run. The row

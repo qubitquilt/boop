@@ -694,3 +694,77 @@ var (
 	_ = io.Discard
 	_ = slog.LevelInfo
 )
+
+// #461/#464: a reinstall that re-stamps a different plan
+// (here: a grandfathered Team tenant whose repos are all
+// public, so onboarding stamps Free) clears the $15 price
+// lock with the plan change, keeps the stored BYOK mode,
+// and the Free row reports the $0 ladder price — never a
+// stale $15.
+func TestHandleInstallation_PlanChangeClearsGrandfatherLock(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+
+	h, _ := newOnboardingHandler(t)
+	h.store = st
+	h.kmsProvider = kms.NewNoop()
+	h.sessions = mustSessionManager(t, "test-session-jwt-secret")
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	h.cfg.TargetNamespace = "dev-tools"
+
+	override := 15
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID: "qubitquilt", DisplayName: "qubitquilt", Plan: store.PlanTeam,
+		PriceOverrideUSD: &override, BillingMode: store.BillingModeBYOK,
+	}); err != nil {
+		t.Fatalf("seed grandfathered tenant: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	h.handleInstallation(ctx, w, "delivery-gf", "qubitquilt", "qubitquilt", []byte(sampleInstallationCreatedBody))
+	if w.Code < 200 || w.Code >= 300 {
+		t.Fatalf("status = %d, want 2xx; body=%s", w.Code, w.Body.String())
+	}
+
+	tenant, err := st.GetTenant(ctx, "qubitquilt")
+	if err != nil {
+		t.Fatalf("get tenant: %v", err)
+	}
+	if tenant.Plan != store.PlanFree {
+		t.Errorf("plan = %q, want free (all sample repos are public)", tenant.Plan)
+	}
+	if tenant.BillingMode != store.BillingModeBYOK {
+		t.Errorf("billing_mode = %q, want byok (stored choice preserved)", tenant.BillingMode)
+	}
+	if tenant.PriceOverrideUSD != nil {
+		t.Errorf("price_override = %d, want cleared on plan change", *tenant.PriceOverrideUSD)
+	}
+	if got := tenant.EffectiveMonthlyPriceUSD(); got != 0 {
+		t.Errorf("effective price = %d, want 0 on Free", got)
+	}
+}
+
+// #464: a store error (not merely "no such tenant") during
+// onboarding fails closed before the upsert. The recomputed
+// default must never reach UpsertTenant on a lookup failure:
+// it would write platform over a stored BYOK choice.
+func TestOnboardTenantFromInstallation_StoreOutageFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+
+	h, _ := newOnboardingHandler(t)
+	h.store = st
+	h.kmsProvider = kms.NewNoop()
+
+	meta, _, err := parseInstallation([]byte(sampleInstallationCreatedBody))
+	if err != nil {
+		t.Fatalf("parse installation: %v", err)
+	}
+	if err := st.DB().Close(); err != nil {
+		t.Fatalf("close store db: %v", err)
+	}
+	err = h.onboardTenantFromInstallation(ctx, meta, onboardingCredentials{}, false)
+	if err == nil || !strings.Contains(err.Error(), "lookup existing tenant") {
+		t.Fatalf("onboard during outage err = %v, want the lookup failure, before any upsert", err)
+	}
+}

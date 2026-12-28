@@ -465,9 +465,16 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		triggeredByUserID: userID,
 		installationID:    *installID,
 		labels:            nil,
-		attempt:           attempt,
-		parentRunID:       priorRunID,
-		explicitRerun:     true,
+		// #462: this path fetched the pull request above, so
+		// it carries the fetch's visibility answer — and
+		// requires one: a fetch that did not carry
+		// base.repo.private fails the Free gate closed
+		// instead of reading as public.
+		repoVisibility:        repoVisibilityFromPrivatePtr(pr.RepoPrivate),
+		requireRepoVisibility: true,
+		attempt:               attempt,
+		parentRunID:           priorRunID,
+		explicitRerun:         true,
 		// The path tenant is the session-authorized identity for
 		// this POST — the same authoritative-attribution contract
 		// the webhook path gets from the HMAC-verified slug

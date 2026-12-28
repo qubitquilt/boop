@@ -375,9 +375,10 @@ type PlatformBillingRow struct {
 
 // PlatformBilling returns the per-tenant billing overview
 // (BOOP-32). Reviews.today reuses the tenant usage counter;
-// spend rides the TenantSpendSince aggregation so the
-// admin billing page and the tenant billing page can never
-// disagree.
+// spend rides the platform-only aggregation
+// (TenantPlatformSpendSince) the #464 allowance gate reads,
+// so the admin billing page and the gate can never
+// disagree about what drew on the platform allowance.
 func (s *Store) PlatformBilling(ctx context.Context) ([]PlatformBillingRow, error) {
 	tenants, err := s.ListTenants(ctx)
 	if err != nil {
@@ -393,7 +394,7 @@ func (s *Store) PlatformBilling(ctx context.Context) ([]PlatformBillingRow, erro
 		if err != nil {
 			return nil, fmt.Errorf("store: platform billing reviews today: %w", err)
 		}
-		spend, err := s.TenantSpendSince(ctx, t.ID, monthStart, now)
+		spend, err := s.TenantPlatformSpendSince(ctx, t.ID, monthStart, now)
 		if err != nil {
 			return nil, fmt.Errorf("store: platform billing spend: %w", err)
 		}

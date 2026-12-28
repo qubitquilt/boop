@@ -8,11 +8,11 @@ import (
 
 // #464: the platform-token allowance gate. Platform-mode
 // tenants draw on the plan's bundled monthly budget
-// (PlanSpec.PlatformTokenBudgetUSD), metered in USD of token
-// cost from the same telemetry aggregation the KPI strip
-// reads (TenantSpendSince), so the dashboard and the gate
-// can never disagree. Exhaustion is a hard stop: no metered
-// or soft overage. BYOK mode has no allowance cap.
+// (PlanSpec.PlatformTokenBudgetUSD), metered in USD of
+// platform-token cost (TenantPlatformSpendSince: BYOK rows
+// excluded, as MeasurePerReviewCost's platform figures).
+// Exhaustion is a hard stop: no metered or soft overage.
+// BYOK mode has no allowance cap.
 
 // TenantHasBYOK reports whether the tenant carries a BYOK
 // substrate: a stored tenant secret (the BOOP-293 OpenRouter
@@ -66,7 +66,7 @@ func (s *Store) PlatformBudgetFor(ctx context.Context, t Tenant, now time.Time) 
 		return budget, nil
 	}
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	spent, err := s.TenantSpendSince(ctx, t.ID, monthStart, now)
+	spent, err := s.TenantPlatformSpendSince(ctx, t.ID, monthStart, now)
 	if err != nil {
 		return PlatformBudget{}, err
 	}

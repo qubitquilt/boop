@@ -43,10 +43,18 @@ is multi-member; membership is tenant RBAC, not a plan axis.
 - **Free** - public repositories / OSS only, bring your own
   key (#462). Eligibility is enforced at onboarding/install
   time (every installed repo must be public, else the paid
-  entry tier is stamped) and again at webhook time: a
+  entry tier is stamped) and again at submit time: a
   private repo on a Free tenant gets no run - refused, never
-  silently upgraded. One review at a time at `boop-low`
-  priority, base depth, 1 GB of checkout history per repo.
+  silently upgraded. The webhook paths read visibility from
+  the delivery payload; the on-demand re-review and the
+  queued drains fetch the pull request first and carry its
+  answer, failing closed (retryable, no run started) when
+  the fetch carries no visibility. A coalesced follow-up
+  submits with no fresh fetch: its pending head exists only
+  because the delivery or run it follows already passed
+  this gate, so it inherits that verdict. One review at a
+  time at `boop-low` priority, base depth, 1 GB of checkout
+  history per repo.
 - **Team** - the entry paid tier. Cluster-default priority,
   30 GB of checkout history, the Plus review depth, and a
   $50/mo bundled platform-token allowance.
@@ -172,9 +180,13 @@ allowance above is the tier-level one.
 Grandfathering: migrated solo tenants keep $15/mo locked
 until they change plan or cancel. The lock is the nullable
 `tenants.price_override_usd` column (NULL = ladder price);
-the effective price is the override when set, else
-`PlanSpecFor(plan).MonthlyPriceUSD`. Plan changes clear
-the override.
+the effective price is the override when set on a Team row,
+else `PlanSpecFor(plan).MonthlyPriceUSD`. A plan change
+clears the override: onboarding (the only plan writer)
+clears the column when a re-stamp changes the plan, and
+the effective price ignores an override on any plan other
+than Team, so a stale lock can never price a Free tenant
+at $15.
 
 `tier_skill_quotas` keys and persona/skill `tier_min`
 values remap by quota rung, not by tenant plan:

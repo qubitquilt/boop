@@ -92,3 +92,38 @@ func TestPruneIntelligence_PerTierWindows(t *testing.T) {
 		t.Errorf("open finding pruned, want kept")
 	}
 }
+
+// A plan value that is not on the ladder must not inherit
+// the Free spec's 30-day window by fallback: retention
+// fails toward keeping data (and logs the skip), so a
+// hand-edited plan value cannot prune a tenant's
+// intelligence on the most aggressive window.
+func TestPruneIntelligence_UnknownPlanFailsTowardKeepingData(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	old := now.Add(-400 * 24 * time.Hour).Format(time.RFC3339Nano)
+
+	seedIntelligenceTenant(t, s, ctx, "mysteryco", TenantPlan("bogus-plan"))
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO pr_summaries (run_id, tenant_id, owner, repo, pr_number, created_at)
+		VALUES ('old-mystery', 'mysteryco', 'o', 'r', 1, $1)`, old); err != nil {
+		t.Fatalf("seed summary: %v", err)
+	}
+
+	res, err := s.PruneIntelligence(ctx, now)
+	if err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	if res.Summaries != 0 {
+		t.Errorf("summaries pruned = %d, want 0 for an unknown plan", res.Summaries)
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pr_summaries WHERE run_id = 'old-mystery'`).Scan(&n); err != nil {
+		t.Fatalf("count summary: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("unknown-plan summary pruned, want kept")
+	}
+}

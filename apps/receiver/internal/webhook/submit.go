@@ -190,12 +190,22 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// #462: the Free plan is public-repository only. A private
 	// repo on a Free tenant gets no run — refused here, at the
 	// one ingress every webhook delivery passes — and never a
-	// silent upgrade to a paid plan. Paths that carry no
-	// payload visibility (coalesced pushes, on-demand) leave
-	// repoPrivate false and pass; the onboarding stamp plus
-	// this gate are the two enforcement points the decision
-	// names.
-	if tenantFacts.Plan == store.PlanFree && args.repoPrivate {
+	// silent upgrade to a paid plan. The onboarding stamp
+	// plus this gate are the two enforcement points the
+	// decision names.
+	//
+	// Visibility arrives tri-state. The webhook paths carry
+	// the payload's answer; the on-demand POST and the queued
+	// drains fetch the pull request first and mark the args
+	// requireRepoVisibility, so for them an unknown answer
+	// fails closed (rate-limited unverified, the pause-gate
+	// shape: the next attempt re-fetches). The one path that
+	// submits with unknown visibility and no requirement is
+	// the coalesced follow-up: its pending head exists only
+	// because a delivery or a run for this repository already
+	// passed this gate, so the follow-up inherits that
+	// verdict rather than re-deriving it.
+	if tenantFacts.Plan == store.PlanFree && args.repoVisibility == repoVisibilityPrivate {
 		res.Outcome = outcomeRefused
 		res.ResetReason = "free_tier_private_repo"
 		res.Detail = fmt.Sprintf("the Free plan covers public repositories only; %s/%s is private", args.owner, args.repo)
@@ -203,6 +213,16 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 			"delivery", args.delivery,
 			"tenant", tenantID,
 			"repo", args.owner+"/"+args.repo)
+		return resolvedIntent{}, res, nil
+	}
+	if tenantFacts.Plan == store.PlanFree && args.requireRepoVisibility && args.repoVisibility == repoVisibilityUnknown {
+		h.logger.Error("free tier repo visibility unverified",
+			"delivery", args.delivery,
+			"tenant", tenantID,
+			"repo", args.owner+"/"+args.repo)
+		res.Outcome = outcomeRateLimited
+		res.ResetReason = "repo_visibility_unverified"
+		res.Detail = rateLimitedDetail("repo_visibility_unverified", time.Time{})
 		return resolvedIntent{}, res, nil
 	}
 

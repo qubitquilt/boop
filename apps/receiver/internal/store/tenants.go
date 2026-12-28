@@ -92,9 +92,13 @@ type Tenant struct {
 	OpenRouterAPIKeyEnc      []byte
 	OpenRouterMonthlyBudget  *float64
 	// PriceOverrideUSD is the #461 grandfather lock: migrated
-	// solo tenants keep their $15/mo until they change plan.
-	// NULL (nil) means "use the ladder price"; the effective
-	// price is EffectiveMonthlyPriceUSD. Cleared on plan change.
+	// solo tenants keep their $15/mo while on Team. NULL (nil)
+	// means "use the ladder price"; the effective price is
+	// EffectiveMonthlyPriceUSD. UpsertTenant never clears it
+	// (a nil upsert keeps the stored lock, so redeliveries
+	// cannot drop it); ClearTenantPriceOverride is the
+	// clearing path, called by onboarding when it re-stamps a
+	// different plan.
 	PriceOverrideUSD     *int
 	// BillingMode is the stored #464 choice: "platform"
 	// (bundled token allowance) or "byok" (tenant's own key).
@@ -133,9 +137,15 @@ type Tenant struct {
 
 // EffectiveMonthlyPriceUSD is the price the billing surface
 // shows: the grandfather override when one is set (#461),
-// else the ladder price for the tenant's plan.
+// else the ladder price for the tenant's plan. The override
+// is the solo->team migration lock, so it applies only
+// while the tenant is on Team: a stale lock left on a row
+// that has since been re-stamped Free (public-only reinstall)
+// must never price that row at $15. Onboarding clears the
+// column on a plan change (ClearTenantPriceOverride); this
+// guard keeps the price right even if a clear is ever missed.
 func (t Tenant) EffectiveMonthlyPriceUSD() int {
-	if t.PriceOverrideUSD != nil {
+	if t.Plan == PlanTeam && t.PriceOverrideUSD != nil {
 		return *t.PriceOverrideUSD
 	}
 	return PlanSpecFor(t.Plan).MonthlyPriceUSD
@@ -491,6 +501,30 @@ func (s *Store) PauseTenant(ctx context.Context, id string, paused bool) error {
 	}
 	if n, err := res.RowsAffected(); err != nil {
 		return fmt.Errorf("store: pause tenant rows: %w", err)
+	} else if n == 0 {
+		return nil
+	}
+	return nil
+}
+
+// ClearTenantPriceOverride nulls the #461 grandfather lock
+// and stamps updated_at. This is the clearing path the
+// UpsertTenant COALESCE contract deliberately does not
+// provide (a nil override there means "keep"): onboarding
+// calls it when a re-stamp changes the tenant's plan, so
+// the lock ends with the plan it was granted on. A missing
+// tenant is a no-op, like PauseTenant.
+func (s *Store) ClearTenantPriceOverride(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE tenants
+		SET price_override_usd = NULL, updated_at = $1
+		WHERE id = $2
+	`, time.Now().UTC().Format(time.RFC3339Nano), id)
+	if err != nil {
+		return fmt.Errorf("store: clear tenant price override: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("store: clear tenant price override rows: %w", err)
 	} else if n == 0 {
 		return nil
 	}

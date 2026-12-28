@@ -314,7 +314,7 @@ func queueGHManagerWithServerErrors(t *testing.T, heads map[int]string, serverEr
 				return jsonResp(404, `{"message":"not found"}`), nil
 			}
 			return jsonResp(200, fmt.Sprintf(
-				`{"number":%d,"title":%q,"body":%q,"head":{"sha":%q},"base":{"ref":"main"},"base_repo":{"default_branch":"main"},"user":{"login":"alice"}}`,
+				`{"number":%d,"title":%q,"body":%q,"head":{"sha":%q},"base":{"ref":"main","repo":{"private":false,"default_branch":"main"}},"base_repo":{"default_branch":"main"},"user":{"login":"alice"}}`,
 				number, fmt.Sprintf("pull request %d", number), fmt.Sprintf("body of pull request %d", number), sha)), nil
 		case strings.HasSuffix(req.URL.Path, "/comments"):
 			return jsonResp(200, `[]`), nil

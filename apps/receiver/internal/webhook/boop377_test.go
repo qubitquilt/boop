@@ -52,7 +52,7 @@ func newBOOP377FixtureWithRun(t *testing.T, jobStatus string, runStatus store.Ru
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"number": 7, "title": "Add the thing", "state": "open",
 			"head": map[string]any{"sha": "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-			"base": map[string]any{"ref": "main", "sha": "bbbbbbb1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			"base": map[string]any{"ref": "main", "sha": "bbbbbbb1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "repo": map[string]any{"private": false, "default_branch": "main"}},
 		})
 	})
 	mux.HandleFunc("GET /repos/acme/boop/issues/7/comments", func(w http.ResponseWriter, r *http.Request) {

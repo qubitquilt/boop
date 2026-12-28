@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -38,7 +39,19 @@ func (s *Store) PruneIntelligence(ctx context.Context, now time.Time) (Intellige
 		return res, fmt.Errorf("store: prune intelligence list tenants: %w", err)
 	}
 	for _, t := range tenants {
-		days := PlanSpecFor(t.Plan).IntelligenceRetentionDays
+		// PlanSpecFor falls back to the Free spec (the shortest
+		// window) for a plan it does not know. Retention must
+		// not prune on that guess: a hand-edited or otherwise
+		// unexpected plan value keeps its data and says so in
+		// the log, instead of losing rows to the most
+		// aggressive window on the ladder.
+		spec, known := planLadder[t.Plan]
+		if !known {
+			slog.Warn("store: prune intelligence skipped tenant with unknown plan",
+				"tenant", t.ID, "plan", string(t.Plan))
+			continue
+		}
+		days := spec.IntelligenceRetentionDays
 		if days <= 0 {
 			continue
 		}

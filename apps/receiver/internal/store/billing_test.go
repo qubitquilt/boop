@@ -126,6 +126,30 @@ func TestPlatformBudgetFor_Gate(t *testing.T) {
 		t.Errorf("budget = %+v, want exhausted at $75 spent", b)
 	}
 
+	// BYOK spend never drew on the platform allowance, so it
+	// must not count toward it either: a $1,000 BYOK month
+	// followed by a switch to platform leaves the gate
+	// reading only the $75 of platform spend.
+	byokRunID := "boop-teamco-billinggate-byok0"
+	if _, err := s.UpsertRun(ctx, Run{
+		ID: byokRunID, Owner: "teamco", Repo: "app", PRNumber: 2,
+		CommitSHA: "0000000", BaseRef: "main", ReviewNumber: 1,
+		Status: StatusSucceeded, TenantID: "teamco",
+		StartedAt: monthStart.Add(time.Hour), CreatedAt: monthStart, UpdatedAt: monthStart,
+	}); err != nil {
+		t.Fatalf("seed byok run: %v", err)
+	}
+	if err := s.RecordTelemetry(ctx, Telemetry{RunID: byokRunID, Model: "test/model", CostUSD: 1000, IsByok: true}); err != nil {
+		t.Fatalf("seed byok telemetry: %v", err)
+	}
+	b, err = s.PlatformBudgetFor(ctx, team, now)
+	if err != nil {
+		t.Fatalf("budget after byok spend: %v", err)
+	}
+	if b.SpentUSD != 75 {
+		t.Errorf("budget spent = %v, want 75 (platform rows only; BYOK $1000 excluded)", b.SpentUSD)
+	}
+
 	// BYOK mode is never gated by the allowance.
 	byokTeam := team
 	byokTeam.BillingMode = BillingModeBYOK
@@ -146,6 +170,29 @@ func TestPlatformBudgetFor_Gate(t *testing.T) {
 	}
 	if b.Exhausted || b.BudgetUSD != 0 {
 		t.Errorf("enterprise budget = %+v, want open per-contract", b)
+	}
+}
+
+// The #461 grandfather lock applies only while the tenant
+// is on Team (the plan the solo->team migration stamped):
+// a lock left on a row re-stamped to another plan must not
+// price that row.
+func TestEffectiveMonthlyPriceUSD_GrandfatherScope(t *testing.T) {
+	override := 15
+	cases := []struct {
+		name string
+		tn   Tenant
+		want int
+	}{
+		{"team with lock", Tenant{Plan: PlanTeam, PriceOverrideUSD: &override}, 15},
+		{"team without lock", Tenant{Plan: PlanTeam}, 100},
+		{"free with stale lock", Tenant{Plan: PlanFree, PriceOverrideUSD: &override}, 0},
+		{"business with stale lock", Tenant{Plan: PlanBusiness, PriceOverrideUSD: &override}, 400},
+	}
+	for _, tc := range cases {
+		if got := tc.tn.EffectiveMonthlyPriceUSD(); got != tc.want {
+			t.Errorf("%s: price = %d, want %d", tc.name, got, tc.want)
+		}
 	}
 }
 

@@ -121,6 +121,13 @@ type PullRequest struct {
 	MergedAt           *time.Time
 	ClosedAt           *time.Time
 	UpdatedAt          *time.Time
+	// RepoPrivate is base.repo.private from the REST payload
+	// (#462): the visibility the Free-tier gate decides on.
+	// A pointer so "GitHub did not say" (nil) stays distinct
+	// from "public" (false) — the go-github getter collapses
+	// both to false, and the submit gate fails closed on the
+	// distinction for the paths that fetch.
+	RepoPrivate *bool
 }
 
 // FetchPullRequest retrieves the PR's current head SHA and base ref.
@@ -177,6 +184,10 @@ func (c *Client) FetchPullRequest(ctx context.Context, owner, repo string, numbe
 	if v := pr.UpdatedAt; v != nil {
 		t := v.Time
 		out.UpdatedAt = &t
+	}
+	if repo := pr.GetBase().GetRepo(); repo != nil && repo.Private != nil {
+		v := *repo.Private
+		out.RepoPrivate = &v
 	}
 	return out, nil
 }
