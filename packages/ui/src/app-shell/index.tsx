@@ -86,6 +86,12 @@ export type AppShellSection = {
   items: AppShellNavItem[];
 };
 
+export type AppShellMobileNav =
+  | readonly [AppShellNavItem]
+  | readonly [AppShellNavItem, AppShellNavItem]
+  | readonly [AppShellNavItem, AppShellNavItem, AppShellNavItem]
+  | readonly [AppShellNavItem, AppShellNavItem, AppShellNavItem, AppShellNavItem];
+
 export type AppShellProps = {
   workspace: {
     name: string;
@@ -97,8 +103,8 @@ export type AppShellProps = {
   primary: AppShellNavItem[];
   /** Labeled sections under the primary nav. */
   sections?: AppShellSection[];
-  /** Up to 4 quick-access destinations shown in the phone bottom nav bar. */
-  mobileNav?: AppShellNavItem[];
+  /** 1 to 4 quick-access destinations shown in the phone bottom nav bar (defaults to the first 4 primary items). */
+  mobileNav?: AppShellMobileNav;
   /** Enables the installable PWA banner/drawer card when set (e.g. "BoopPr"). */
   pwaAppName?: string;
   /** Active nav key. */
@@ -473,7 +479,8 @@ export function AppShell({
     setDrawerOpen(false);
   }, [workspace.name]);
 
-  const bottomItems = (mobileNav ?? primary).slice(0, 4);
+  const bottomItems =
+    mobileNav && mobileNav.length > 0 ? mobileNav : primary.slice(0, 4);
 
   return (
     <AppShellDrawerContext.Provider value={drawerContext}>

@@ -25,6 +25,7 @@ import {
   SettingsIcon,
   SparklesIcon,
   useCommandPaletteShortcut,
+  type AppShellMobileNav,
   type CommandItem,
 } from "@boop/ui";
 import type { MeTenantsResponse } from "@boop/api-client/tenant";
@@ -109,18 +110,26 @@ function spaNav(router: ReturnType<typeof useRouter>, href: string) {
   };
 }
 
+function mapNavLink(
+  link: NavLink,
+  base: string,
+  router: ReturnType<typeof useRouter>,
+) {
+  return {
+    key: link.key,
+    label: link.label,
+    href: `${base}${link.href}`,
+    icon: <NavIcon name={link.key} />,
+    onClick: spaNav(router, `${base}${link.href}`),
+  };
+}
+
 function mapNavLinks(
   links: NavLink[],
   base: string,
   router: ReturnType<typeof useRouter>,
 ) {
-  return links.map((p) => ({
-    key: p.key,
-    label: p.label,
-    href: `${base}${p.href}`,
-    icon: <NavIcon name={p.key} />,
-    onClick: spaNav(router, `${base}${p.href}`),
-  }));
+  return links.map((p) => mapNavLink(p, base, router));
 }
 
 const SETTINGS_QUICK_JUMPS: {
@@ -183,16 +192,12 @@ export function TenantShell({
   const base = `/t/${encodeURIComponent(slug)}`;
 
   const items = mapNavLinks(PRIMARY, base, router);
-  const mobileNav = mapNavLinks(
-    [
-      { key: "home", label: "Overview", href: "/home" },
-      { key: "prs", label: "PRs", href: "/prs" },
-      { key: "runs", label: "Runs", href: "/runs" },
-      { key: "tickets", label: "Tickets", href: "/tickets" },
-    ],
-    base,
-    router,
-  );
+  const mobileNav: AppShellMobileNav = [
+    mapNavLink({ key: "home", label: "Overview", href: "/home" }, base, router),
+    mapNavLink({ key: "prs", label: "PRs", href: "/prs" }, base, router),
+    mapNavLink({ key: "runs", label: "Runs", href: "/runs" }, base, router),
+    mapNavLink({ key: "tickets", label: "Tickets", href: "/tickets" }, base, router),
+  ];
   const workspaceItems: SectionItem[] = [
     ...(canManageWorkspace
       ? [{ key: "settings", label: "Settings", href: "/settings" }]

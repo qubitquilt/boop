@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import {
   Sheet,
@@ -50,18 +50,31 @@ export type RunsViewProps = {
   error: string | null;
 };
 
+// Matches Tailwind v4's `xl:` breakpoint (`--breakpoint-xl: 80rem` / 1280px).
+const DESKTOP_INSPECTOR_QUERY = "(min-width: 80rem)";
+
+function subscribeDesktopInspector(onChange: () => void): () => void {
+  const media = window.matchMedia(DESKTOP_INSPECTOR_QUERY);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+function getDesktopInspectorSnapshot(): boolean {
+  return window.matchMedia(DESKTOP_INSPECTOR_QUERY).matches;
+}
+
+function getDesktopInspectorServerSnapshot(): boolean {
+  return false;
+}
+
 export function RunsView({ runs, tenants, limit, filters, error }: RunsViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [isDesktop, setIsDesktop] = useState(true);
+  const isDesktop = useSyncExternalStore(
+    subscribeDesktopInspector,
+    getDesktopInspectorSnapshot,
+    getDesktopInspectorServerSnapshot,
+  );
   const selected = runs.find((r) => r.id === selectedId) ?? null;
-
-  useEffect(() => {
-    const media = window.matchMedia("(min-width: 1280px)");
-    const sync = () => setIsDesktop(media.matches);
-    sync();
-    media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
 
   return (
     <div className="flex flex-col gap-6 p-[var(--boop-gutter)]">
@@ -103,7 +116,9 @@ export function RunsView({ runs, tenants, limit, filters, error }: RunsViewProps
             onSelect={(run) => setSelectedId(run.id === selectedId ? null : run.id)}
           />
         </Surface>
-        {isDesktop ? <RunInspector run={selected} /> : null}
+        <div className="hidden xl:block">
+          <RunInspector run={isDesktop ? selected : null} />
+        </div>
       </div>
 
       {!isDesktop ? (

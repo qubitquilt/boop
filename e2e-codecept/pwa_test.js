@@ -1,4 +1,4 @@
-import { openTenant, seeElementVisible, SURFACES } from "./support.js";
+import { openTenant, seeElementVisible, SURFACES, VIEWPORTS } from "./support.js";
 
 /**
  * Installable PWA contracts for the admin and tenant consoles.
@@ -151,4 +151,31 @@ Scenario("install banner appears on beforeinstallprompt and stays dismissed afte
     }
   });
   I.seeNoConsoleErrors();
+});
+
+Scenario("drawer install card renders on Chromium even when opened after beforeinstallprompt", async ({ I }) => {
+  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+  try {
+    await openTenant(I, { path: "/home" });
+
+    await I.usePlaywrightTo("dispatch beforeinstallprompt while drawer is closed", async ({ page }) => {
+      await page.evaluate(() => {
+        const event = new Event("beforeinstallprompt", { cancelable: true });
+        event.prompt = async () => {};
+        event.userChoice = Promise.resolve({ outcome: "dismissed" });
+        window.dispatchEvent(event);
+      });
+    });
+
+    await seeElementVisible(I, '[data-testid="boop-pwa-install-banner"]');
+    I.click('[data-testid="boop-pwa-install-dismiss"]');
+    I.dontSeeElement('[data-testid="boop-pwa-install-banner"]');
+
+    I.click('[data-testid="boop-bottom-nav-menu"]');
+    await seeElementVisible(I, '[data-testid="boop-pwa-install-card"]');
+    I.see("Install", '[data-testid="boop-pwa-install-card"]');
+    I.seeNoConsoleErrors();
+  } finally {
+    I.resizeWindow(VIEWPORTS.desktop.width, VIEWPORTS.desktop.height);
+  }
 });

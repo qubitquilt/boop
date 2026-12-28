@@ -1,9 +1,28 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { DownloadIcon, ShareIcon, SmartphoneIcon, XIcon } from "lucide-react";
 
 import { Button } from "../button";
+import {
+  DEFAULT_PWA_DISMISS_KEY,
+  dismissPwaInstall,
+  getPwaClientSnapshot,
+  getPwaServerSnapshot,
+  promptPwaInstall,
+  readInstallDismissed,
+  retainPwaWindowListeners,
+  subscribePwaStore,
+} from "./store";
+
+export {
+  DEFAULT_PWA_DISMISS_KEY,
+  detectIosSafari,
+  isRunningStandalone,
+  readInstallDismissed,
+  writeInstallDismissed,
+  type BeforeInstallPromptEvent,
+} from "./store";
 
 /**
  * Shared PWA registration and install UI for the admin and tenant consoles.
@@ -11,82 +30,22 @@ import { Button } from "../button";
  * that provider and does not ship a service worker.
  */
 
-export interface BeforeInstallPromptEvent extends Event {
-  prompt(): Promise<void>;
-  readonly userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-}
-
-export const DEFAULT_PWA_DISMISS_KEY = "boop:pwa-install-dismissed";
-
-export function isRunningStandalone(): boolean {
-  if (typeof window === "undefined") return false;
-  const mediaStandalone =
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(display-mode: standalone)").matches;
-  const iosStandalone =
-    (navigator as Navigator & { standalone?: boolean }).standalone === true;
-  return Boolean(mediaStandalone || iosStandalone);
-}
-
-export function detectIosSafari(
-  ua?: string,
-  maxTouchPoints?: number,
-  platform?: string,
-): boolean {
-  const userAgent =
-    ua ?? (typeof navigator !== "undefined" ? navigator.userAgent : "");
-  const touchPoints =
-    maxTouchPoints ??
-    (typeof navigator !== "undefined" ? navigator.maxTouchPoints : 0);
-  const plat =
-    platform ?? (typeof navigator !== "undefined" ? navigator.platform : "");
-
-  const isIosDevice =
-    /iPhone|iPad|iPod/i.test(userAgent) ||
-    (plat === "MacIntel" && touchPoints > 1);
-  if (!isIosDevice) return false;
-
-  // Exclude non-Safari iOS browsers that cannot run Safari's Share -> Add to Home Screen flow.
-  const isOtherIosBrowser = /CriOS|FxiOS|EdgiOS|OPiOS/i.test(userAgent);
-  return !isOtherIosBrowser;
-}
-
-export function readInstallDismissed(
-  storageKey = DEFAULT_PWA_DISMISS_KEY,
-): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    return window.localStorage.getItem(storageKey) === "1";
-  } catch {
-    return false;
-  }
-}
-
-export function writeInstallDismissed(
-  storageKey = DEFAULT_PWA_DISMISS_KEY,
-): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(storageKey, "1");
-  } catch {
-    // Ignore storage quota or private-mode restrictions.
-  }
-}
-
 /**
- * Registers the app's service worker quietly on mount.
- * Any failure is swallowed so restricted/headless environments stay clean.
+ * Registers the app's service worker quietly on mount and captures
+ * `beforeinstallprompt` early so later-mounted install surfaces (such as the
+ * mobile drawer card) share the event.
  */
 export function PwaRegistrar({ swUrl = "/sw.js" }: { swUrl?: string }): null {
   useEffect(() => {
-    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
-      return;
+    const release = retainPwaWindowListeners();
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker
+        .register(swUrl, { scope: "/", updateViaCache: "none" })
+        .catch(() => {
+          // Ignore registration errors in restricted browsers or test sandboxes.
+        });
     }
-    navigator.serviceWorker
-      .register(swUrl, { scope: "/", updateViaCache: "none" })
-      .catch(() => {
-        // Ignore registration errors in restricted browsers or test sandboxes.
-      });
+    return release;
   }, [swUrl]);
 
   return null;
@@ -106,68 +65,29 @@ export type PwaInstallState = {
 export function usePwaInstall(
   storageKey = DEFAULT_PWA_DISMISS_KEY,
 ): PwaInstallState {
-  const [isStandalone, setIsStandalone] = useState(false);
-  const [isIosSafari, setIsIosSafari] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
-  const [installing, setInstalling] = useState(false);
-  const [deferredPrompt, setDeferredPrompt] =
-    useState<BeforeInstallPromptEvent | null>(null);
-
-  useEffect(() => {
-    setIsStandalone(isRunningStandalone());
-    setIsIosSafari(detectIosSafari());
-    setDismissed(readInstallDismissed(storageKey));
-
-    const handleBeforeInstall = (event: Event) => {
-      event.preventDefault();
-      setDeferredPrompt(event as BeforeInstallPromptEvent);
-    };
-
-    const handleAppInstalled = () => {
-      setDeferredPrompt(null);
-      setIsStandalone(true);
-    };
-
-    window.addEventListener("beforeinstallprompt", handleBeforeInstall);
-    window.addEventListener("appinstalled", handleAppInstalled);
-    return () => {
-      window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
-      window.removeEventListener("appinstalled", handleAppInstalled);
-    };
-  }, [storageKey]);
+  const snap = useSyncExternalStore(
+    subscribePwaStore,
+    getPwaClientSnapshot,
+    getPwaServerSnapshot,
+  );
+  const dismissed = snap.hydrated ? readInstallDismissed(storageKey) : false;
 
   const dismiss = useCallback(() => {
-    setDismissed(true);
-    writeInstallDismissed(storageKey);
+    dismissPwaInstall(storageKey);
   }, [storageKey]);
 
-  const promptInstall = useCallback(async () => {
-    if (!deferredPrompt) return;
-    setInstalling(true);
-    try {
-      await deferredPrompt.prompt();
-      const choice = await deferredPrompt.userChoice;
-      if (choice.outcome === "accepted") {
-        setIsStandalone(true);
-      }
-      setDeferredPrompt(null);
-    } catch {
-      setDeferredPrompt(null);
-    } finally {
-      setInstalling(false);
-    }
-  }, [deferredPrompt]);
+  const promptInstall = useCallback(() => promptPwaInstall(), []);
 
-  const canPrompt = deferredPrompt !== null;
-  const isInstallable = !isStandalone && (canPrompt || isIosSafari);
+  const canPrompt = snap.deferredPrompt !== null;
+  const isInstallable = !snap.isStandalone && (canPrompt || snap.isIosSafari);
 
   return {
-    isStandalone,
-    isIosSafari,
+    isStandalone: snap.isStandalone,
+    isIosSafari: snap.isIosSafari,
     canPrompt,
     isInstallable,
     dismissed,
-    installing,
+    installing: snap.installing,
     promptInstall,
     dismiss,
   };

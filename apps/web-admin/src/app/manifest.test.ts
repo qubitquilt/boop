@@ -1,5 +1,20 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import manifest from "./manifest";
+
+const PUBLIC_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../public",
+);
+
+const EXPECTED_ICONS = [
+  { src: "/icons/icon-192.png", sizes: "192x192", purpose: "any" },
+  { src: "/icons/icon-192-maskable.png", sizes: "192x192", purpose: "maskable" },
+  { src: "/icons/icon-512.png", sizes: "512x512", purpose: "any" },
+  { src: "/icons/icon-512-maskable.png", sizes: "512x512", purpose: "maskable" },
+] as const;
 
 describe("admin web app manifest", () => {
   test("declares standalone metadata and theme colors", () => {
@@ -14,19 +29,19 @@ describe("admin web app manifest", () => {
     expect(m.theme_color).toBe("#0B0914");
   });
 
-  test("includes 192 and 512 icons for both any and maskable purposes", () => {
+  test("includes 192 and 512 icons for both any and maskable purposes with existing files", () => {
     const icons = manifest().icons ?? [];
-    for (const sizes of ["192x192", "512x512"]) {
-      for (const purpose of ["any", "maskable"]) {
-        expect(
-          icons.some(
-            (icon) =>
-              icon.sizes === sizes &&
-              icon.purpose === purpose &&
-              icon.type === "image/png",
-          ),
-        ).toBe(true);
-      }
+    for (const expected of EXPECTED_ICONS) {
+      expect(
+        icons.some(
+          (icon) =>
+            icon.src === expected.src &&
+            icon.sizes === expected.sizes &&
+            icon.purpose === expected.purpose &&
+            icon.type === "image/png",
+        ),
+      ).toBe(true);
+      expect(existsSync(path.join(PUBLIC_DIR, expected.src.slice(1)))).toBe(true);
     }
   });
 

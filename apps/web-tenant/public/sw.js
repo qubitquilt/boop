@@ -2,48 +2,40 @@
  * BoopPr Tenant service worker.
  *
  * Security rule: NEVER cache authenticated HTML, /api/*, /auth/*, or SSE
- * responses. Only immutable static assets (/_next/static/*, /icons/*) and
- * the unauthenticated /offline fallback live in Cache Storage.
+ * responses. Only static assets (/_next/static/*, /icons/*) and the
+ * unauthenticated /offline fallback live in Cache Storage.
  */
 
 const CACHE_PREFIX = "boop-tenant-";
 const CACHE_NAME = `${CACHE_PREFIX}static-v1`;
 const PRECACHE_URLS = ["/offline", "/icons/icon-192.png", "/icons/icon-512.png"];
 
-const OFFLINE_FALLBACK_HTML = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Offline · BoopPr</title>
-    <style>
-      body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0B0914; color: #F3F0FF; display: grid; min-height: 100dvh; place-items: center; padding: 24px; }
-      main { max-width: 420px; text-align: center; }
-      h1 { font-size: 20px; margin: 0 0 8px; }
-      p { color: #9CA3AF; font-size: 14px; line-height: 1.5; margin: 0 0 16px; }
-      a { color: #A78BFA; font-size: 14px; }
-    </style>
-  </head>
-  <body>
-    <main>
-      <h1>You're offline</h1>
-      <p>BoopPr needs a network connection to load your workspace, pull requests, and reviews. Reconnect and try again.</p>
-      <a href="/">Try again</a>
-    </main>
-  </body>
-</html>`;
+// Minimal last-resort notice when /offline is not yet cached.
+// The full offline screen lives in src/app/offline/page.tsx.
+const OFFLINE_FALLBACK_HTML =
+  '<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Offline</title></head><body><h1>You\'re offline</h1><p><a href="/">Try again</a></p></body></html>';
+
+async function precacheAssets(cache, { onlyMissing = false } = {}) {
+  await Promise.all(
+    PRECACHE_URLS.map(async (url) => {
+      if (onlyMissing) {
+        const existing = await cache.match(url);
+        if (existing) return;
+      }
+      try {
+        await cache.add(new Request(url, { cache: "reload" }));
+      } catch (err) {
+        console.warn(`[sw] failed to precache ${url}:`, err);
+      }
+    }),
+  );
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then(async (cache) => {
-        await Promise.all(
-          PRECACHE_URLS.map((url) =>
-            cache.add(new Request(url, { cache: "reload" })).catch(() => undefined),
-          ),
-        );
-      })
+      .then((cache) => precacheAssets(cache))
       .then(() => self.skipWaiting()),
   );
 });
@@ -59,16 +51,10 @@ self.addEventListener("activate", (event) => {
             .map((key) => caches.delete(key)),
         ),
       )
+      .then(() => caches.open(CACHE_NAME))
+      .then((cache) => precacheAssets(cache, { onlyMissing: true }))
       .then(() => self.clients.claim()),
   );
-});
-
-self.addEventListener("message", (event) => {
-  if (event.data && event.data.type === "BOOP_CLEAR_CACHES") {
-    event.waitUntil(
-      caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key)))),
-    );
-  }
 });
 
 function isLocalHost(hostname) {
@@ -105,14 +91,35 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  const isStaticAsset =
-    url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/");
-  if (!isStaticAsset) return;
+  const isImmutableAsset = url.pathname.startsWith("/_next/static/");
+  const isIconAsset = url.pathname.startsWith("/icons/");
+  if (!isImmutableAsset && !isIconAsset) return;
 
   // Prefer the network on localhost so dev servers and e2e runs never serve stale chunks.
   if (isLocalHost(url.hostname)) {
     event.respondWith(
       fetch(request).catch(() => caches.match(request).then((hit) => hit || Response.error())),
+    );
+    return;
+  }
+
+  // Icons use stable filenames, so serve cached copy immediately and refresh in the background.
+  if (isIconAsset) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const networkUpdate = fetch(request).then((response) => {
+          if (response.ok && response.type === "basic") {
+            const copy = response.clone();
+            event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)));
+          }
+          return response;
+        });
+        if (cached) {
+          event.waitUntil(networkUpdate.catch(() => undefined));
+          return cached;
+        }
+        return networkUpdate;
+      }),
     );
     return;
   }
