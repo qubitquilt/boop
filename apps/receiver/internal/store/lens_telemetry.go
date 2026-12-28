@@ -59,6 +59,17 @@ type LensTelemetry struct {
 // the dashboard sees the old rows or the new ones, never
 // a half-applied mix.
 //
+// #1129: the INSERT upserts on the table's unique key
+// (run_id, lens, stage) — migration v45 dropped the old
+// (run_id, lens) key in favour of the stage-scoped one.
+// The runner's one-shot batch concatenates expert rows,
+// `decisions:<name>` rows (which carry no stage), and an
+// orchestrator row; two entries with the same (lens, stage)
+// previously hit SQLSTATE 23505 and turned the whole POST
+// into a 500 that the runner retried once and dropped.
+// A duplicate now updates the row in place, last write
+// wins, so the batch lands silently and idempotently.
+//
 // An empty batch is allowed and is treated as a "this run
 // had no per-lens attribution" — the table is left empty
 // for the run. The dashboard renders a "-" for the lens
@@ -83,6 +94,17 @@ func (s *Store) ReplaceLensTelemetry(ctx context.Context, runID string, rows []L
 			cache_read_tokens, cache_write_tokens,
 			cost_usd, step_count, recorded_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		ON CONFLICT (run_id, lens, stage) DO UPDATE SET
+			model = excluded.model,
+			provider = excluded.provider,
+			input_tokens = excluded.input_tokens,
+			output_tokens = excluded.output_tokens,
+			reasoning_tokens = excluded.reasoning_tokens,
+			cache_read_tokens = excluded.cache_read_tokens,
+			cache_write_tokens = excluded.cache_write_tokens,
+			cost_usd = excluded.cost_usd,
+			step_count = excluded.step_count,
+			recorded_at = excluded.recorded_at
 	`)
 	if err != nil {
 		return fmt.Errorf("store: prepare lens tel: %w", err)

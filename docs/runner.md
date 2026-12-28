@@ -711,7 +711,11 @@ Each chunk's expert pass gets:
 
 The chunks' lens telemetry is summed per lens before it is posted.
 The receiver's `lens_telemetry` table is `UNIQUE(run_id, lens,
-stage)`: two rows for one lens at one stage would break the POST.
+stage)`, and the batch INSERT upserts on that key (`ON CONFLICT ...
+DO UPDATE`, last write wins) since #1129: duplicate rows for one
+lens at one stage — e.g. two `decisions:<name>` rows without a
+stage — used to raise SQLSTATE 23505, turn the POST into a 500,
+and lose the whole per-lens batch after `POST_RETRIES=1`.
 
 The merge owns the id namespace. The expert parser mints a synthetic
 id per response (`<expert>-<index>`), so two chunks produce the same
@@ -1927,6 +1931,20 @@ status comment's hidden `<!-- boop-state: … -->` marker
 POSTs a per-stage start/end row plus the run's telemetry, lens
 rows, and findings batch at end-of-run. Artifact uploads
 (BOOP-19) ride the same token and endpoints.
+
+**Telemetry POST failure contract (#1129).** Every dashboard POST
+is best-effort: `POST_RETRIES=1` stays, and a failed write never
+fails the review. `lib/dashboard.ts` reads a bounded (2048-char)
+excerpt of a non-2xx response body and attaches it as
+`response_body` on `post rejected`, `post failed`, `post exhausted
+retries`, `auth rejected`, and the 413 cap line (in both
+`postWithRetry` and `postRunJson`). A rejected telemetry POST
+therefore names its cause in the run log — e.g. `model is
+required` on the 400 for a run whose experts all failed, or the
+store error behind a 500 — instead of carrying only `{url,
+status}`. The receiver pairs this with a `telemetry ingestion
+rejected` log on every telemetry-class 4xx/5xx carrying the run
+id, endpoint, status, reason, and payload shape.
 
 The execution event sender (`lib/run_events.ts`) records stage, expert,
 model-call, and tool-call transitions for the run views. Events carry

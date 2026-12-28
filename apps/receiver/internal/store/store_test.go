@@ -2123,6 +2123,50 @@ func TestReplaceLensTelemetry_AtomicReplace(t *testing.T) {
 	}
 }
 
+// #1129: a batch with two rows on the same (run_id, lens, stage)
+// used to hit SQLSTATE 23505 on
+// lens_telemetry_run_id_lens_stage_key and turn the POST into a
+// 500 that the runner retried once and dropped. The upsert makes
+// the last row win while keeping distinct stage rows separate
+// (BOOP-372's grain).
+func TestReplaceLensTelemetry_DuplicateKeyUpserts(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	id := "boop-a-b-1-aaaaaaa"
+	if _, err := s.UpsertRun(ctx, sampleRun(id, "a", "b", 1, "aaaaaaa", StatusSucceeded, time.Now())); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	rows := []LensTelemetry{
+		{RunID: id, Lens: "decisions:verdict", Stage: "", CostUSD: 0.01, StepCount: 1},
+		{RunID: id, Lens: "decisions:verdict", Stage: "", CostUSD: 0.02, StepCount: 2},
+		{RunID: id, Lens: "decisions:verdict", Stage: "dispatch", CostUSD: 0.03, StepCount: 3},
+	}
+	if err := s.ReplaceLensTelemetry(ctx, id, rows); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	got, err := s.ListLensTelemetry(ctx, id)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d rows, want 2; %+v", len(got), got)
+	}
+	for _, r := range got {
+		switch {
+		case r.Lens == "decisions:verdict" && r.Stage == "":
+			if r.CostUSD != 0.02 || r.StepCount != 2 {
+				t.Errorf("duplicate row = %+v, want last write ($0.02, 2 steps)", r)
+			}
+		case r.Lens == "decisions:verdict" && r.Stage == "dispatch":
+			if r.CostUSD != 0.03 {
+				t.Errorf("stage-scoped row = %+v, want $0.03", r)
+			}
+		default:
+			t.Errorf("unexpected row %+v", r)
+		}
+	}
+}
+
 // QUB-109: lens cost rollup groups by lens across the time
 // window. The dashboard's "lens is the row grain" rule.
 func TestLensCostSummary_GroupsByLens(t *testing.T) {
