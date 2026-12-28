@@ -142,4 +142,14 @@ assert_outputs "workflow_run release tag" false ""
 run_gate "unexpected event" EVENT_NAME=push
 assert_outputs "unexpected event" false ""
 
+# 5. Code-owner gate (#1618): the workflow must arm auto-merge only
+# through digest-pin-review-gate.sh, never unconditionally. The old
+# direct arm merged PR #1617 six seconds after the @qubit-quilt-agent
+# review was requested, with no review submitted.
+grep -qF 'digest-pin-review-gate.sh check' "${YAML}" \
+  || fail "sync-image-digests.yaml does not call digest-pin-review-gate.sh check (#1618 gate missing)"
+if grep -qE 'gh pr merge [^#]*--auto' "${YAML}"; then
+  fail "sync-image-digests.yaml arms auto-merge directly, bypassing the #1618 code-owner gate"
+fi
+
 echo "PASS: sync gate contract tests passed"
