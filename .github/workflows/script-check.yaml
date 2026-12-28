@@ -17,6 +17,9 @@ on:
       # sync-image-digests.yaml carries the release gate test-sync-gate.sh
       # extracts; a change to it should rerun that contract test too.
       - '.github/workflows/sync-image-digests.yaml'
+      # sync-pin-review-arm.yaml carries the #1618 review-arrival arm
+      # call; a change to it should rerun the gate contract test too.
+      - '.github/workflows/sync-pin-review-arm.yaml'
       # The six build workflows each carry a hand-copied version-stamp
       # step; test-release-stamp.sh pins the copies to each other, so a
       # change to any build workflow should rerun it.
@@ -36,6 +39,7 @@ on:
       - '.github/workflows/script-check.yaml'
       - '.github/workflows/release.yaml'
       - '.github/workflows/sync-image-digests.yaml'
+      - '.github/workflows/sync-pin-review-arm.yaml'
       - '.github/workflows/build-receiver.yaml'
       - '.github/workflows/build-runner.yaml'
       - '.github/workflows/build-cli.yaml'
@@ -103,6 +107,8 @@ jobs:
         run: bash .github/scripts/test-release-notes.sh
       - name: sync gate contract test
         run: bash .github/scripts/test-sync-gate.sh
+      - name: digest pin review gate contract test
+        run: bash .github/scripts/test-digest-pin-review-gate.sh
       - name: release stamp contract test
         run: bash .github/scripts/test-release-stamp.sh
       - name: shellcheck
@@ -119,5 +125,6 @@ jobs:
           shellcheck .github/scripts/commit-digest-sync.sh .github/scripts/test-commit-digest-sync.sh
           shellcheck .github/scripts/release-notes.sh .github/scripts/test-release-notes.sh
           shellcheck .github/scripts/test-sync-gate.sh
+          shellcheck .github/scripts/digest-pin-review-gate.sh .github/scripts/test-digest-pin-review-gate.sh
           shellcheck .github/scripts/test-release-stamp.sh
           shellcheck apps/k8s/base/rustfs/migration/copy-legacy-to-ec.sh

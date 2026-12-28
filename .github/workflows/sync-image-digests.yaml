@@ -46,6 +46,13 @@ name: sync-image-digests
 # with cancel-in-progress disabled, so a stray run cannot cancel a
 # release tail.
 #
+# Code-owner gate (#1618): auto-merge is armed only after
+# @qubit-quilt-agent has approved the pin PR's current head
+# (digest-pin-review-gate.sh). sync-pin-review-arm.yaml re-arms
+# auto-merge when that approval lands between sync runs. Before
+# this gate, PR #1617 auto-merged six seconds after the review was
+# requested, with no review submitted.
+#
 # The CLI image is excluded: it has no overlay or JOB_IMAGE consumer.
 # Its build workflow publishes the same unified `vX.Y.Z` release tags
 # (including `:stable`) as every other surface.
@@ -329,7 +336,7 @@ jobs:
               "$config"
           fi
 
-      - name: Commit and (re-)enable auto-merge
+      - name: Commit and gate auto-merge on code-owner review
         if: steps.gate.outputs.proceed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -369,34 +376,16 @@ jobs:
               echo "::error::PR was not created for branch ${BRANCH}"
               exit 1
             fi
-
-            # Try to enable auto-merge. Requires the repo to have
-            # auto-merge enabled in settings; if it isn't, the PR
-            # stays open for manual review and merge. Fail loudly so
-            # the orphan case (PR opened, auto-merge never engaged,
-            # nobody watches for stale PRs) surfaces as a red
-            # workflow run instead of a green one that quietly
-            # needs human attention. The standard recovery is to
-            # enable `enable_pull_request_auto_merge` on the main
-            # branch protection.
-            if gh_with_retry gh pr merge "${CREATED_PR}" --auto --squash; then
-              echo "Auto-merge enabled for PR #${CREATED_PR}."
-            else
-              echo "::error::Auto-merge not available for PR #${CREATED_PR}; needs a manual merge. Enable 'Allow auto-merge' on the main branch protection."
-              exit 1
-            fi
-          else
-            # The new push reset the PR's required-checks state, so
-            # we re-arm auto-merge. Same failure-mode reasoning as
-            # the create branch above: if auto-merge doesn't engage,
-            # the PR is still updated but will sit until a human
-            # merges. Fail loudly so the operator gets a clear
-            # signal instead of having to discover the stale PR by
-            # comparing the registry digest to the ConfigMap.
-            if gh_with_retry gh pr merge "${PR_NUMBER}" --auto --squash; then
-              echo "Auto-merge re-enabled for existing PR #${PR_NUMBER}."
-            else
-              echo "::error::Auto-merge not re-enabled for existing PR #${PR_NUMBER}; needs a manual merge. Enable 'Allow auto-merge' on the main branch protection."
-              exit 1
-            fi
+            PR_NUMBER="${CREATED_PR}"
           fi
+
+          # Code-owner gate (#1618): arm auto-merge only once
+          # @qubit-quilt-agent has approved the PR's current head.
+          # On create that approval cannot exist yet, and on update a
+          # new push invalidates any earlier approval, so this warns
+          # and leaves the PR open in the usual case; the approval
+          # then arms auto-merge via sync-pin-review-arm.yaml. The
+          # gate script still fails loud when an approval exists but
+          # arming auto-merge fails, and when the review state cannot
+          # be read at all.
+          .github/scripts/digest-pin-review-gate.sh check "${{ github.repository }}" "${PR_NUMBER}"

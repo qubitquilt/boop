@@ -1,0 +1,56 @@
+name: sync-pin-review-arm
+
+# Code-owner gate for digest pin PRs (#1618), review-arrival half.
+#
+# sync-image-digests.yaml opens/updates the pin PR but arms
+# auto-merge only when @qubit-quilt-agent has already approved the
+# current head (digest-pin-review-gate.sh check). Approvals usually
+# land after that run, so this workflow arms auto-merge at approval
+# time instead of leaving the approved PR for a manual merge. The
+# gate script re-checks that the approved commit is still the PR
+# head before arming, so a sync push that lands after the review
+# is never auto-merged on a stale approval.
+#
+# The reviewer is a separate account from the workflow token, so
+# this event does create a workflow run (events from GITHUB_TOKEN
+# itself would not).
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: sync-pin-review-arm-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  arm:
+    # Only a code-owner approval on a same-repo pin PR arms anything.
+    # The gate script re-verifies the approver identity and the
+    # approved commit against the live PR head before enabling
+    # auto-merge, so this condition is defense in depth, not the
+    # only guard.
+    if: >-
+      github.event.review.state == 'approved' &&
+      github.event.review.user.login == 'qubit-quilt-agent' &&
+      startsWith(github.event.pull_request.head.ref, 'chore/sync-image-digests-') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: boop-runner-set
+    steps:
+      # ref: main so the executed gate script is the trusted version
+      # from the default branch, never a script carried by the PR head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Arm auto-merge when the approval covers the current head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          APPROVED_SHA: ${{ github.event.review.commit_id }}
+          REVIEWER_LOGIN: ${{ github.event.review.user.login }}
+        run: |
+          .github/scripts/digest-pin-review-gate.sh arm "${{ github.repository }}" "${PR_NUMBER}" "${APPROVED_SHA}" "${REVIEWER_LOGIN}"
