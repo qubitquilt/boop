@@ -136,7 +136,7 @@ func seedTenant(t *testing.T, st *store.Store, slug string) {
 	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
 		ID:                       slug,
 		DisplayName:              slug,
-		Plan:                     store.PlanSolo,
+		Plan:                     store.PlanFree,
 		GitHubAppClientID:        "Iv1.test123456",
 		GitHubAppClientSecretEnc: []byte("client-secret-plaintext"),
 		StorageQuotaGB:           10,
@@ -340,7 +340,7 @@ func TestLogin_FailureModes(t *testing.T) {
 		// therefore has to be seeded without a prior
 		// credentialed upsert.
 		if _, err := f.store.UpsertTenant(context.Background(), store.Tenant{
-			ID: "legacy-lab", DisplayName: "legacy-lab", Plan: store.PlanSolo,
+			ID: "legacy-lab", DisplayName: "legacy-lab", Plan: store.PlanFree,
 		}); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
@@ -622,7 +622,7 @@ func TestCallback_FailureModes(t *testing.T) {
 	t.Run("no encrypted secret", func(t *testing.T) {
 		f := newFixture(t)
 		if _, err := f.store.UpsertTenant(context.Background(), store.Tenant{
-			ID: "qubitquilt", DisplayName: "qubitquilt", Plan: store.PlanSolo,
+			ID: "qubitquilt", DisplayName: "qubitquilt", Plan: store.PlanFree,
 			GitHubAppClientID: "Iv1.test123456",
 		}); err != nil {
 			t.Fatalf("seed: %v", err)

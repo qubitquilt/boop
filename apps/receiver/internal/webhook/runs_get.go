@@ -267,6 +267,9 @@ type StatsResponse struct {
 	Buckets []store.BucketPoint `json:"buckets"`
 	ByRepo  []store.RepoRollup  `json:"by_repo"`
 	ByModel []store.ModelRollup `json:"by_model"`
+	// ByDepth is the #466 depth-to-cost breakdown: measured
+	// average cost per run at each depth tier.
+	ByDepth []store.DepthCostPoint `json:"by_depth"`
 }
 
 // Stats handles GET /api/stats. Defaults: 30-day window ending
@@ -331,6 +334,12 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
+	byDepth, err := h.store.CostByDepth(ctx, from, to)
+	if err != nil {
+		h.logger.Warn("stats by depth", "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
 	writeJSON(w, http.StatusOK, StatsResponse{
 		From:    from,
 		To:      to,
@@ -339,5 +348,6 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 		Buckets: buckets,
 		ByRepo:  byRepo,
 		ByModel: byModel,
+		ByDepth: byDepth,
 	})
 }

@@ -853,7 +853,7 @@ func TestListRuns_FilterByTenant(t *testing.T) {
 	// referenced tenants must exist; the tenant-less row
 	// (NULL tenant_id) is legal without one.
 	for _, tid := range []string{"acme", "other"} {
-		if _, err := s.UpsertTenant(ctx, Tenant{ID: tid, DisplayName: tid, Plan: PlanSolo}); err != nil {
+		if _, err := s.UpsertTenant(ctx, Tenant{ID: tid, DisplayName: tid, Plan: PlanFree}); err != nil {
 			t.Fatalf("seed tenant %s: %v", tid, err)
 		}
 	}

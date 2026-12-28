@@ -49,7 +49,7 @@ func TestV34_NormalizesCustomSkills(t *testing.T) {
 		t.Fatalf("first open: %v", err)
 	}
 	if _, err := s1.UpsertTenant(ctx, Tenant{
-		ID: "acme", DisplayName: "acme", Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: "acme", DisplayName: "acme", Plan: PlanFree, StorageQuotaGB: 10,
 		CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
@@ -57,7 +57,7 @@ func TestV34_NormalizesCustomSkills(t *testing.T) {
 	// A second tenant with nothing to normalize, so the migration is
 	// proven to leave a clean row alone.
 	if _, err := s1.UpsertTenant(ctx, Tenant{
-		ID: "globex", DisplayName: "globex", Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: "globex", DisplayName: "globex", Plan: PlanFree, StorageQuotaGB: 10,
 		CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("seed second tenant: %v", err)
@@ -86,7 +86,7 @@ func TestV34_NormalizesCustomSkills(t *testing.T) {
 	// A row whose document is not an array must not break the
 	// UPDATE — the WHERE clause skips it and leaves it as-is.
 	if _, err := s1.UpsertTenant(ctx, Tenant{
-		ID: "inert", DisplayName: "inert", Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: "inert", DisplayName: "inert", Plan: PlanFree, StorageQuotaGB: 10,
 		CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("seed inert tenant: %v", err)

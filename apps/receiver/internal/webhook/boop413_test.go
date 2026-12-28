@@ -178,7 +178,7 @@ func newSynchronizeReviewFixture(t *testing.T, stub *autofixGHStub) *Handler {
 	if _, err := h.store.UpsertTenant(context.Background(), store.Tenant{
 		ID:                 "acme",
 		DisplayName:        "Acme",
-		Plan:               store.PlanSolo,
+		Plan:               store.PlanFree,
 		GitHubAppID:        &installID,
 		MonthlyReviewLimit: 100,
 		StorageQuotaGB:     5,

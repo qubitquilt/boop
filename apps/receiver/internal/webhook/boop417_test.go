@@ -533,7 +533,14 @@ func TestSubmitJobCoreWritesTheKeySecret(t *testing.T) {
 func TestSubmitJobCoreWithNoTenantKeyStaysOnPlatformMount(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
-	seedTenantWithNoKey(t, st, "acme")
+	// #464: a keyless tenant that may run on the platform key
+	// is a paid tenant in platform mode (Free is BYOK-only
+	// and refuses at submit), so seed Team with no key.
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID: "acme", DisplayName: "acme", Plan: store.PlanTeam, StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
 
 	kube := fake.NewSimpleClientset()
 	h := newSubmitCoreTestHandler(st, kube)
@@ -596,7 +603,7 @@ func seedTenantWithByokKey(t *testing.T, st *store.Store, tenantID, key string) 
 func seedTenantWithNoKey(t *testing.T, st *store.Store, tenantID string) {
 	t.Helper()
 	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
-		ID: tenantID, DisplayName: tenantID, Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: tenantID, DisplayName: tenantID, Plan: store.PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

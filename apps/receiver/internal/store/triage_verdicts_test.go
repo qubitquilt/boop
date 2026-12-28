@@ -12,7 +12,7 @@ func TestBOOP571_TriageVerdictRecordIdempotencyAndTransitions(t *testing.T) {
 	ctx := context.Background()
 
 	for _, id := range []string{"acme", "beta"} {
-		if _, err := s.UpsertTenant(ctx, Tenant{ID: id, DisplayName: id, Plan: PlanSolo}); err != nil {
+		if _, err := s.UpsertTenant(ctx, Tenant{ID: id, DisplayName: id, Plan: PlanFree}); err != nil {
 			t.Fatalf("seed tenant %s: %v", id, err)
 		}
 	}
@@ -155,7 +155,7 @@ func TestBOOP571_TriageVerdictConstraintsIsolationAndCascade(t *testing.T) {
 	ctx := context.Background()
 
 	for _, id := range []string{"acme", "beta"} {
-		if _, err := s.UpsertTenant(ctx, Tenant{ID: id, DisplayName: id, Plan: PlanSolo}); err != nil {
+		if _, err := s.UpsertTenant(ctx, Tenant{ID: id, DisplayName: id, Plan: PlanFree}); err != nil {
 			t.Fatalf("seed tenant %s: %v", id, err)
 		}
 	}

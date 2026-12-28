@@ -180,7 +180,7 @@ func TestHandlePullRequest_ReviewMarksInFlight(t *testing.T) {
 	// the webhook payload carries.
 	appID := int64(12345)
 	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"),
 		GitHubAppID: &appID, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant app id: %v", err)
@@ -362,7 +362,7 @@ func TestHandlePullRequest_VerifiedTenantPauseDropsDelivery(t *testing.T) {
 func upsertSeedTenantForHooks(t *testing.T, st *store.Store, id string) {
 	t.Helper()
 	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
-		ID: id, DisplayName: id, Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: id, DisplayName: id, Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"), StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -504,13 +504,13 @@ func TestSubmitJobCore_VerifiedTenantMismatchIsRefused(t *testing.T) {
 	st := openTestStore(t)
 	globexID := int64(222)
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "globex", DisplayName: "globex", Plan: store.PlanSolo,
+		ID: "globex", DisplayName: "globex", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"),
 		GitHubAppID: &globexID, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed globex: %v", err)
 	}
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"), StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed acme: %v", err)
 	}
@@ -564,7 +564,7 @@ func TestSubmitJobCore_VerifiedTenantWinsWhenInstallationUnresolved(t *testing.T
 	ctx := context.Background()
 	st := openTestStore(t)
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"),
 		PriorityClass: "boop-low", StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed acme: %v", err)
@@ -623,7 +623,7 @@ func TestHandleIssueComment_TracksPRForVerifiedTenant(t *testing.T) {
 	upsertSeedTenantForHooks(t, st, "acme")
 	appID := int64(12345)
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"),
 		GitHubAppID: &appID, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant app id: %v", err)
@@ -679,7 +679,7 @@ func TestBOOP510_IssueCommentRerunWhenPriorJobGone(t *testing.T) {
 	upsertSeedTenantForHooks(t, st, "acme")
 	appID := int64(12345)
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"),
 		GitHubAppID: &appID, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant app id: %v", err)
@@ -756,7 +756,7 @@ func TestBOOP511_WebhookAcksDuplicateAfterTTL(t *testing.T) {
 			upsertSeedTenantForHooks(t, st, "acme")
 			appID := int64(12345)
 			if _, err := st.UpsertTenant(ctx, store.Tenant{
-				ID: "acme", DisplayName: "acme", Plan: store.PlanSolo,
+				ID: "acme", DisplayName: "acme", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"),
 				GitHubAppID: &appID, StorageQuotaGB: 5,
 			}); err != nil {
 				t.Fatalf("seed tenant app id: %v", err)
@@ -837,7 +837,7 @@ func TestBOOP511_WebhookRunningRowKeepsCrashResumePath(t *testing.T) {
 			upsertSeedTenantForHooks(t, st, "acme")
 			appID := int64(12345)
 			if _, err := st.UpsertTenant(ctx, store.Tenant{
-				ID: "acme", DisplayName: "acme", Plan: store.PlanSolo,
+				ID: "acme", DisplayName: "acme", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"),
 				GitHubAppID: &appID, StorageQuotaGB: 5,
 			}); err != nil {
 				t.Fatalf("seed tenant app id: %v", err)
@@ -984,7 +984,7 @@ func TestBOOP511_SubmitJobDuplicateAckNamesTheCanonicalRun(t *testing.T) {
 	st := openTestStore(t)
 	upsertSeedTenantForHooks(t, st, "acme")
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"), StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -1142,7 +1142,7 @@ func TestBOOP511_WebhookFailedJobWithTerminalRowDoesNotDeleteJob(t *testing.T) {
 	upsertSeedTenantForHooks(t, st, "acme")
 	appID := int64(12345)
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"),
 		GitHubAppID: &appID, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant app id: %v", err)

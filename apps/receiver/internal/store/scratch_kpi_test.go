@@ -10,7 +10,7 @@ func TestScratchKpiToday(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "t1", DisplayName: "t1", Plan: PlanSolo, StorageQuotaGB: 1}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "t1", DisplayName: "t1", Plan: PlanFree, StorageQuotaGB: 1}); err != nil {
 		t.Fatal(err)
 	}
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)

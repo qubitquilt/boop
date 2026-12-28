@@ -154,7 +154,7 @@ func TestReconcileOnce_AppliesPerTenant(t *testing.T) {
 	if _, err := st.UpsertTenant(ctx, sampleTenant("acme", "Acme", store.PlanTeam)); err != nil {
 		t.Fatalf("upsert acme: %v", err)
 	}
-	if _, err := st.UpsertTenant(ctx, sampleTenant("qubitquilt", "QubitQuilt", store.PlanPowerSolo)); err != nil {
+	if _, err := st.UpsertTenant(ctx, sampleTenant("qubitquilt", "QubitQuilt", store.PlanTeam)); err != nil {
 		t.Fatalf("upsert qubitquilt: %v", err)
 	}
 

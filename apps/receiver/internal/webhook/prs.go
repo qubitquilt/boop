@@ -368,7 +368,14 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	// flags carry auto_fix=true (BOOP-565; the one receiver routing
 	// the flag performs).
 	runFlags := h.resolveFeatureFlagSetForSubmit(r.Context(), tenantID, owner, repo, userID)
-	canonicalFacet := profileForFlags(runFlags)
+	// #465: same tier gate as the webhook path.
+	autoFixEligible := h.autoFixEligibleForTenant(r.Context(), tenantID)
+	if runFlags[flagAutoFix] && !autoFixEligible {
+		h.logger.Info("auto_fix flag stripped: plan does not buy auto-fix",
+			"tenant", tenantID)
+		delete(runFlags, flagAutoFix)
+	}
+	canonicalFacet := profileForFlags(runFlags, autoFixEligible)
 	canonicalName := store.BuildJobName(facetIdentity(tenantID, owner, repo, number, headSHA, 0, canonicalFacet))
 	priorRunID := ""
 	isRerun := false
@@ -458,9 +465,16 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		triggeredByUserID: userID,
 		installationID:    *installID,
 		labels:            nil,
-		attempt:           attempt,
-		parentRunID:       priorRunID,
-		explicitRerun:     true,
+		// #462: this path fetched the pull request above, so
+		// it carries the fetch's visibility answer — and
+		// requires one: a fetch that did not carry
+		// base.repo.private fails the Free gate closed
+		// instead of reading as public.
+		repoVisibility:        repoVisibilityFromPrivatePtr(pr.RepoPrivate),
+		requireRepoVisibility: true,
+		attempt:               attempt,
+		parentRunID:           priorRunID,
+		explicitRerun:         true,
 		// The path tenant is the session-authorized identity for
 		// this POST — the same authoritative-attribution contract
 		// the webhook path gets from the HMAC-verified slug

@@ -52,7 +52,7 @@ func TestV28_PromotesTrackedPRsAndWidens(t *testing.T) {
 		t.Fatalf("first open: %v", err)
 	}
 	if _, err := s1.UpsertTenant(ctx, Tenant{
-		ID: "acme", DisplayName: "acme", Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: "acme", DisplayName: "acme", Plan: PlanFree, StorageQuotaGB: 10,
 		CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
@@ -177,7 +177,7 @@ func TestV28_IdempotentOnReopen(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	if _, err := s.UpsertTenant(ctx, Tenant{
-		ID: "acme", DisplayName: "acme", Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: "acme", DisplayName: "acme", Plan: PlanFree, StorageQuotaGB: 10,
 		CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)

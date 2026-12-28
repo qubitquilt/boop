@@ -1639,6 +1639,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		triggeredByUserID: triggeredByUserID,
 		installationID:    installationID,
 		labels:            pr.Labels,
+		repoVisibility:    repoVisibilityFromPrivate(pr.RepoPrivate),
 		verifiedTenantID:  tenantID,
 	})
 }
@@ -1870,6 +1871,7 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 		// BOOP-510: a human asked for this review on an
 		// already-reviewed SHA; it is a deliberate re-review.
 		explicitRerun:    true,
+		repoVisibility:   repoVisibilityFromPrivate(ic.RepoPrivate),
 		verifiedTenantID: tenantID,
 	})
 	if submitErr != nil || !jobCreated {
@@ -2461,6 +2463,41 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args sub
 	return false, fmt.Errorf("submitJobCore returned unknown outcome %d", res.Outcome)
 }
 
+// repoVisibility is what a submit path knows about the
+// target repository's visibility (#462). Unknown is the zero
+// value: the coalesced-follow-up path never fetches, and its
+// heads inherit the verdict of the run they follow (see the
+// gate in resolveIntentFromDelivery). Paths that do fetch
+// the pull request carry the answer tri-state, so "GitHub
+// did not say" is never read as "public".
+type repoVisibility int8
+
+const (
+	repoVisibilityUnknown repoVisibility = iota
+	repoVisibilityPublic
+	repoVisibilityPrivate
+)
+
+// repoVisibilityFromPrivate maps a payload's
+// repository.private bool. Webhook payloads always carry
+// the field, so both outcomes are known answers.
+func repoVisibilityFromPrivate(private bool) repoVisibility {
+	if private {
+		return repoVisibilityPrivate
+	}
+	return repoVisibilityPublic
+}
+
+// repoVisibilityFromPrivatePtr maps a fetched pull
+// request's tri-state visibility: nil (the fetch did not
+// carry base.repo.private) stays unknown.
+func repoVisibilityFromPrivatePtr(private *bool) repoVisibility {
+	if private == nil {
+		return repoVisibilityUnknown
+	}
+	return repoVisibilityFromPrivate(*private)
+}
+
 // submitJobArgs is the parameter bag for
 // submitJobCore. The struct lets the webhook path
 // and the on-demand POST pass the same arguments
@@ -2475,6 +2512,18 @@ type submitJobArgs struct {
 	eventType         string
 	owner             string
 	repo              string
+	// repoVisibility is what this path knows about the
+	// repository's visibility (#462): from the webhook
+	// payload, from the pull-request fetch (on-demand,
+	// queued drains), or unknown (coalesced follow-ups,
+	// which inherit their originating run's verdict).
+	repoVisibility repoVisibility
+	// requireRepoVisibility marks a path that fetched the
+	// pull request and therefore had the chance to know:
+	// with it set, a Free tenant's submit fails closed when
+	// the visibility came back unknown, instead of treating
+	// the absence of evidence as a public repo.
+	requireRepoVisibility bool
 	number            int
 	headSHA           string
 	baseRef           string
@@ -2831,6 +2880,10 @@ type prMeta struct {
 	// BOOP-162: the payload's sender login. The auto-fix carve-out
 	// reads it to recognize the fix stage's own push.
 	SenderLogin string
+	// RepoPrivate is repository.private from the payload (#462):
+	// the Free plan is public-only, and the submit gate reads
+	// this to refuse private-repo runs for Free tenants.
+	RepoPrivate bool
 }
 
 // skipReviewLabel is the GitHub label that opts a PR out of Boop
@@ -2903,6 +2956,7 @@ func parsePullRequest(body []byte) (prMeta, error) {
 	}
 	out.BaseRef = *pr.PullRequest.Base.Ref
 	out.DefaultBranch = pr.Repo.GetDefaultBranch()
+	out.RepoPrivate = pr.Repo.GetPrivate()
 	// BOOP-29: the prs projection. All optional —
 	// a payload missing them still tracks, with the column
 	// blank until the next event supplies it.
@@ -2948,6 +3002,7 @@ type issueCommentMeta struct {
 	Action              string
 	Owner               string
 	Repo                string
+	RepoPrivate         bool
 	DefaultBranch       string
 	IssueNumber         int
 	IssuePullRequestURL string // non-empty => this is a PR comment, not a plain issue
@@ -2974,6 +3029,7 @@ func parseIssueComment(body []byte) (issueCommentMeta, error) {
 	out.Owner = *ic.Repo.Owner.Login
 	out.Repo = *ic.Repo.Name
 	out.DefaultBranch = ic.Repo.GetDefaultBranch()
+	out.RepoPrivate = ic.Repo.GetPrivate()
 	out.IssueNumber = ic.Issue.GetNumber()
 	if ic.Issue.PullRequestLinks != nil {
 		out.IssuePullRequestURL = ic.Issue.PullRequestLinks.GetURL()
@@ -3165,6 +3221,8 @@ func rateLimitedDetail(reason string, resetAt time.Time) string {
 		return "rate_limited; the tenant is paused — an operator must resume it"
 	case "pause_unverified":
 		return "rate_limited; the pause check could not be verified (store unavailable)"
+	case "repo_visibility_unverified":
+		return "rate_limited; the repository visibility could not be verified"
 	}
 	if resetAt.IsZero() {
 		return "rate_limited"
@@ -3410,6 +3468,9 @@ type jobTenant struct {
 	// StorageQuotaGB is the tenant's storage quota. It sizes the
 	// private work volume in the isolated mode (BOOP-551).
 	StorageQuotaGB int
+	// Plan is the tenant's pricing plan (#461/#462): the Free
+	// eligibility gate reads it at submit time.
+	Plan store.TenantPlan
 }
 
 // resolveTenantForJob returns the tenant facts a Job needs at submit
@@ -3455,6 +3516,7 @@ func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64)
 		PriorityClass:  tenant.PriorityClass,
 		ReviewMaxDepth: reviewMaxDepthForPlan(tenant.Plan),
 		StorageQuotaGB: int(tenant.StorageQuotaGB),
+		Plan:           tenant.Plan,
 	}, nil
 }
 

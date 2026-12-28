@@ -137,7 +137,7 @@ func seedPipelineRun(t *testing.T, st *store.Store, tenantID, runID string, now 
 	t.Helper()
 	if tenantID != "" {
 		if _, err := st.UpsertTenant(context.Background(), store.Tenant{
-			ID: tenantID, DisplayName: tenantID, Plan: store.PlanSolo, StorageQuotaGB: 5,
+			ID: tenantID, DisplayName: tenantID, Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"), StorageQuotaGB: 5,
 		}); err != nil {
 			t.Fatalf("seed tenant %s: %v", tenantID, err)
 		}

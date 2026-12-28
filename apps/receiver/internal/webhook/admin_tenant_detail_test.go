@@ -46,7 +46,7 @@ func newDetailFixture(t *testing.T) *detailFixture {
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanPowerSolo, StorageQuotaGB: 10,
+		ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanTeam, StorageQuotaGB: 10,
 		WebhookSecretEnc: []byte("acme-webhook-secret"),
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)

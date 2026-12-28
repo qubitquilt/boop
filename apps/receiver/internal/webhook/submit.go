@@ -184,6 +184,103 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 		}
 		tenantID, priorityClass = t.ID, t.PriorityClass
 		reviewMaxDepth = reviewMaxDepthForPlan(t.Plan)
+		tenantFacts.Plan = t.Plan
+	}
+
+	// #462: the Free plan is public-repository only. A private
+	// repo on a Free tenant gets no run — refused here, at the
+	// one ingress every webhook delivery passes — and never a
+	// silent upgrade to a paid plan. The onboarding stamp
+	// plus this gate are the two enforcement points the
+	// decision names.
+	//
+	// Visibility arrives tri-state. The webhook paths carry
+	// the payload's answer; the on-demand POST and the queued
+	// drains fetch the pull request first and mark the args
+	// requireRepoVisibility, so for them an unknown answer
+	// fails closed (rate-limited unverified, the pause-gate
+	// shape: the next attempt re-fetches). The one path that
+	// submits with unknown visibility and no requirement is
+	// the coalesced follow-up: its pending head exists only
+	// because a delivery or a run for this repository already
+	// passed this gate, so the follow-up inherits that
+	// verdict rather than re-deriving it.
+	if tenantFacts.Plan == store.PlanFree && args.repoVisibility == repoVisibilityPrivate {
+		res.Outcome = outcomeRefused
+		res.ResetReason = "free_tier_private_repo"
+		res.Detail = fmt.Sprintf("the Free plan covers public repositories only; %s/%s is private", args.owner, args.repo)
+		h.logger.Info("free tier private repo refused",
+			"delivery", args.delivery,
+			"tenant", tenantID,
+			"repo", args.owner+"/"+args.repo)
+		return resolvedIntent{}, res, nil
+	}
+	if tenantFacts.Plan == store.PlanFree && args.requireRepoVisibility && args.repoVisibility == repoVisibilityUnknown {
+		h.logger.Error("free tier repo visibility unverified",
+			"delivery", args.delivery,
+			"tenant", tenantID,
+			"repo", args.owner+"/"+args.repo)
+		res.Outcome = outcomeRateLimited
+		res.ResetReason = "repo_visibility_unverified"
+		res.Detail = rateLimitedDetail("repo_visibility_unverified", time.Time{})
+		return resolvedIntent{}, res, nil
+	}
+
+	// #464: the billing-mode gates, beside the Free gate above.
+	// A Free tenant must carry a BYOK substrate (its plan has
+	// no platform allowance); a platform-mode tenant whose
+	// monthly allowance is spent stops hard — refused, with
+	// the "switch to BYOK or upgrade" detail, never metered
+	// overage. A store that cannot answer fails closed the
+	// way the pause gate does: the ack names the outage.
+	if h.store != nil && tenantID != "" {
+		t, terr := h.store.GetTenant(ctx, tenantID)
+		if terr != nil {
+			h.logger.Error("billing gate tenant lookup failed",
+				"delivery", args.delivery, "tenant", tenantID, "err", terr)
+			res.Outcome = outcomeRateLimited
+			res.ResetReason = "platform_budget_unverified"
+			res.Detail = rateLimitedDetail("platform_budget_unverified", time.Time{})
+			return resolvedIntent{}, res, nil
+		}
+		if t.Plan == store.PlanFree {
+			hasBYOK, herr := h.store.TenantHasBYOK(ctx, tenantID)
+			if herr != nil {
+				h.logger.Error("free tier byok lookup failed",
+					"delivery", args.delivery, "tenant", tenantID, "err", herr)
+				res.Outcome = outcomeRateLimited
+				res.ResetReason = "platform_budget_unverified"
+				res.Detail = rateLimitedDetail("platform_budget_unverified", time.Time{})
+				return resolvedIntent{}, res, nil
+			}
+			if !hasBYOK {
+				res.Outcome = outcomeRefused
+				res.ResetReason = "free_tier_byok_required"
+				res.Detail = "the Free plan runs on your own provider key (BYOK); configure a provider profile or OpenRouter key to run reviews"
+				h.logger.Info("free tier without BYOK refused",
+					"delivery", args.delivery, "tenant", tenantID)
+				return resolvedIntent{}, res, nil
+			}
+		} else {
+			budget, berr := h.store.PlatformBudgetFor(ctx, t, time.Now().UTC())
+			if berr != nil {
+				h.logger.Error("platform budget lookup failed",
+					"delivery", args.delivery, "tenant", tenantID, "err", berr)
+				res.Outcome = outcomeRateLimited
+				res.ResetReason = "platform_budget_unverified"
+				res.Detail = rateLimitedDetail("platform_budget_unverified", time.Time{})
+				return resolvedIntent{}, res, nil
+			}
+			if budget.Exhausted {
+				res.Outcome = outcomeRefused
+				res.ResetReason = "platform_budget_exhausted"
+				res.Detail = fmt.Sprintf("platform token allowance exhausted ($%.2f of $%.2f this month); switch to BYOK or upgrade", budget.SpentUSD, budget.BudgetUSD)
+				h.logger.Info("platform budget exhausted",
+					"delivery", args.delivery, "tenant", tenantID,
+					"spent_usd", budget.SpentUSD, "budget_usd", budget.BudgetUSD)
+				return resolvedIntent{}, res, nil
+			}
+		}
 	}
 
 	// BOOP-562 (#1072): consult the durable routing table for
@@ -221,9 +318,18 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// Fail-open: an unresolvable set is review behaviour, the
 	// conservative default.
 	runFlags := h.resolveFeatureFlagSetForSubmit(ctx, tenantID, args.owner, args.repo, args.triggeredByUserID)
+	// #465: the tier gate sits over the flag. An ineligible
+	// plan loses the flag entirely (logged), so neither the
+	// profile routing nor the runner's fix stage can arm.
+	autoFixEligible := store.PlanSpecFor(tenantFacts.Plan).AutoFixEligible
+	if runFlags[flagAutoFix] && !autoFixEligible {
+		h.logger.Info("auto_fix flag stripped: plan does not buy auto-fix",
+			"delivery", args.delivery, "tenant", tenantID, "plan", string(tenantFacts.Plan))
+		delete(runFlags, flagAutoFix)
+	}
 	runProfile := routedProfile
 	if runProfile == "" || runProfile == store.ProfileReview {
-		runProfile = profileForFlags(runFlags)
+		runProfile = profileForFlags(runFlags, autoFixEligible)
 	}
 
 	intent := ReviewIntent{
@@ -655,6 +761,24 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 			// delivery once the KMS issue clears; the on-demand POST
 			// answers 500 the same way.
 			return res, providerErr
+		}
+		// #464: the stored billing mode decides whose key the
+		// Job runs on. Platform mode discards the tenant
+		// substrate (the allowance gate already ran at intent
+		// resolution; the Job must not quietly spend the
+		// tenant's own key); BYOK mode keeps the resolved
+		// credentials. An unattributable tenant fails the
+		// submission closed, like a decrypt failure above.
+		if h.store != nil {
+			tenant, terr := h.store.GetTenant(ctx, intent.TenantID)
+			if terr != nil {
+				h.logger.Error("billing mode lookup failed; refusing submit", "tenant", intent.TenantID, "delivery", intent.DeliveryID, "err", terr)
+				return res, terr
+			}
+			if tenant.EffectiveBillingMode() == store.BillingModePlatform {
+				byokKey = ""
+				providerBundle = TenantProviderBundle{}
+			}
 		}
 	}
 

@@ -502,7 +502,7 @@ func TestReconcileJobsOnce_ReleasesLeaseForTerminalJob(t *testing.T) {
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             "acme",
 		DisplayName:    "Acme",
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {
@@ -598,7 +598,7 @@ func TestReconcileJobsOnce_StaleReleaseLeavesLeaseHeld(t *testing.T) {
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             "acme",
 		DisplayName:    "Acme",
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {
@@ -688,7 +688,7 @@ func TestReconcileJobsOnce_NoTenantRepoSkipsRelease(t *testing.T) {
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             "acme",
 		DisplayName:    "Acme",
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {
@@ -995,7 +995,7 @@ func TestBOOP438_SettledJobReleasesLeaseExactlyOnce(t *testing.T) {
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             "acme",
 		DisplayName:    "Acme",
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {
@@ -1114,7 +1114,7 @@ func TestBOOP438_NoOpReleaseLogsNothing(t *testing.T) {
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             "acme",
 		DisplayName:    "Acme",
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {
@@ -1689,7 +1689,7 @@ func TestBOOP438_TransientLeaseFailureKeepsTheJobUnsettledUntilRetry(t *testing.
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             "acme",
 		DisplayName:    "Acme",
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {
@@ -2069,7 +2069,7 @@ func seedProvisioningRow(t *testing.T, st *store.Store, since time.Time) {
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             "acme",
 		DisplayName:    "acme",
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &installationID,
 		StorageQuotaGB: 5,
 	}); err != nil {

@@ -45,7 +45,7 @@ func newAdminAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
 		{"acme", "Acme Corp"},
 		{"other", "Other Inc"},
 	} {
-		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: tc.id, DisplayName: tc.name, Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: tc.id, DisplayName: tc.name, Plan: store.PlanTeam, StorageQuotaGB: 10}); err != nil {
 			t.Fatalf("seed tenant %s: %v", tc.id, err)
 		}
 	}
@@ -225,7 +225,7 @@ func TestAdminAPI_KpiBlock(t *testing.T) {
 	if got.SuccessRate < wantRate-0.0001 || got.SuccessRate > wantRate+0.0001 {
 		t.Errorf("success_rate = %v, want 0.5", got.SuccessRate)
 	}
-	// Two power_solo tenants at $100 list = $200 MRR.
+	// Two team tenants at $100 list = $200 MRR.
 	if got.MRR != 200 {
 		t.Errorf("mrr = %d, want 200", got.MRR)
 	}
@@ -507,7 +507,7 @@ func TestAdminAPI_BillingAndTenantManagement(t *testing.T) {
 		t.Fatalf("billing tenants = %d, want 2", len(billing.Tenants))
 	}
 	row := billing.Tenants[0]
-	if row.Plan != string(store.PlanPowerSolo) || row.MonthlyPriceUSD != 100 {
+	if row.Plan != string(store.PlanTeam) || row.MonthlyPriceUSD != 100 {
 		t.Errorf("billing row = %+v", row)
 	}
 	if row.StripeStatus != "stubbed" {

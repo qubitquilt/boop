@@ -59,7 +59,7 @@ func seedTenant(t *testing.T, s *store.Store, id string) {
 	if _, err := s.UpsertTenant(context.Background(), store.Tenant{
 		ID:             id,
 		DisplayName:    id,
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanTeam,
 		GitHubAppID:    &installationID,
 		StorageQuotaGB: 5,
 	}); err != nil {
@@ -333,7 +333,7 @@ func TestOnboardTenantRepo_RejectsMissingInstallation(t *testing.T) {
 			if _, err := h.store.UpsertTenant(context.Background(), store.Tenant{
 				ID:             "acme",
 				DisplayName:    "acme",
-				Plan:           store.PlanSolo,
+				Plan:           store.PlanFree,
 				GitHubAppID:    tc.installationID,
 				StorageQuotaGB: 5,
 			}); err != nil {
@@ -1228,7 +1228,7 @@ func TestResolveDefaultBranch_FailureLogs(t *testing.T) {
 	t.Run("tenant has no installation", func(t *testing.T) {
 		appID := int64(0)
 		if _, err := s.UpsertTenant(ctx, store.Tenant{
-			ID: "noapp", DisplayName: "noapp", Plan: store.PlanSolo,
+			ID: "noapp", DisplayName: "noapp", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"),
 			GitHubAppID: &appID, StorageQuotaGB: 5,
 		}); err != nil {
 			t.Fatalf("seed tenant: %v", err)

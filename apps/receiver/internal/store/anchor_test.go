@@ -18,7 +18,7 @@ import (
 
 func anchorSeedTenant(t *testing.T, s *Store) {
 	t.Helper()
-	if _, err := s.UpsertTenant(context.Background(), Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanSolo}); err != nil {
+	if _, err := s.UpsertTenant(context.Background(), Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanFree}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 }

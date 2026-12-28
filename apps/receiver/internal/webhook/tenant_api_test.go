@@ -38,7 +38,7 @@ func newTenantAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
 		{"acme", "Acme Corp"},
 		{"other", "Other Inc"},
 	} {
-		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: tc.id, DisplayName: tc.name, Plan: store.PlanSolo, StorageQuotaGB: 10}); err != nil {
+		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: tc.id, DisplayName: tc.name, Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"), StorageQuotaGB: 10}); err != nil {
 			t.Fatalf("seed tenant %s: %v", tc.id, err)
 		}
 	}
@@ -343,7 +343,7 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if got.ID != "acme" || got.DisplayName != "Acme Corp" || got.Plan != "solo" {
+		if got.ID != "acme" || got.DisplayName != "Acme Corp" || got.Plan != "free" {
 			t.Errorf("summary = %+v", got)
 		}
 		if got.RepoCount != 1 {
@@ -367,14 +367,14 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 			t.Errorf("summary exposes the deprecated daily limit: %s", body)
 		}
 	})
-	t.Run("plan limits reflect the ladder on a power_solo row", func(t *testing.T) {
+	t.Run("plan limits reflect the ladder on a team row", func(t *testing.T) {
 		// The homelab seed (BOOP-26) stamps the ladder's
-		// power_solo rung onto the row; the summary must
+		// team rung onto the row; the summary must
 		// surface it verbatim. Seed the row through the
 		// same spec the seed uses and put carol (an
 		// existing user) on it so the RBAC gate passes.
 		ctx := context.Background()
-		spec := store.PlanSpecFor(store.PlanPowerSolo)
+		spec := store.PlanSpecFor(store.PlanTeam)
 		if _, err := st.UpsertTenant(ctx, store.Tenant{
 			ID: "powers", DisplayName: "Powers", Plan: spec.Plan,
 			PriorityClass: spec.PriorityClass, StorageQuotaGB: spec.StorageQuotaGB,
@@ -396,12 +396,18 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if got.Plan != string(store.PlanPowerSolo) {
-			t.Errorf("plan = %q, want power_solo", got.Plan)
+		if got.Plan != string(store.PlanTeam) {
+			t.Errorf("plan = %q, want team", got.Plan)
 		}
 		want := PlanLimits{
-			PriorityClass:  spec.PriorityClass,
-			StorageQuotaGB: spec.StorageQuotaGB,
+			PriorityClass:             spec.PriorityClass,
+			StorageQuotaGB:            spec.StorageQuotaGB,
+			MonthlyPriceUSD:           spec.MonthlyPriceUSD,
+			PlatformTokenBudgetUSD:    spec.PlatformTokenBudgetUSD,
+			BillingMode:               "platform",
+			MaxReviewDepth:            string(spec.MaxReviewDepth),
+			MaxConcurrentReviews:      spec.MaxConcurrentReviews,
+			IntelligenceRetentionDays: spec.IntelligenceRetentionDays,
 		}
 		if got.PlanLimits != want {
 			t.Errorf("plan_limits = %+v, want %+v", got.PlanLimits, want)

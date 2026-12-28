@@ -90,6 +90,18 @@ type PlanLimits struct {
 	PriorityClass      string `json:"priority_class"`
 	StorageQuotaGB     int    `json:"storage_quota_gb"`
 	MonthlyReviewLimit int    `json:"monthly_review_limit"`
+	// #461/#464 ladder fields, derived from PlanSpecFor so
+	// the billing page renders the ladder without hardcoding
+	// a tier list. MonthlyPriceUSD is the effective price
+	// (grandfather override when set).
+	MonthlyPriceUSD        int    `json:"monthly_price_usd"`
+	PlatformTokenBudgetUSD int    `json:"platform_token_budget_usd"`
+	BillingMode            string `json:"billing_mode"`
+	MaxReviewDepth         string `json:"max_review_depth"`
+	MaxConcurrentReviews   int    `json:"max_concurrent_reviews"`
+	// IntelligenceRetentionDays is the #463 window; 0 reads
+	// as per-contract on Enterprise.
+	IntelligenceRetentionDays int `json:"intelligence_retention_days"`
 }
 
 // TenantSummary handles GET /api/tenants/{id}. The RBAC
@@ -129,9 +141,15 @@ func (h *Handler) TenantSummary(w http.ResponseWriter, r *http.Request) {
 		DisplayName: t.DisplayName,
 		Plan:        string(t.Plan),
 		PlanLimits: PlanLimits{
-			PriorityClass:      t.PriorityClass,
-			StorageQuotaGB:     t.StorageQuotaGB,
-			MonthlyReviewLimit: t.MonthlyReviewLimit,
+			PriorityClass:             t.PriorityClass,
+			StorageQuotaGB:            t.StorageQuotaGB,
+			MonthlyReviewLimit:        t.MonthlyReviewLimit,
+			MonthlyPriceUSD:           t.EffectiveMonthlyPriceUSD(),
+			PlatformTokenBudgetUSD:    store.PlanSpecFor(t.Plan).PlatformTokenBudgetUSD,
+			BillingMode:               string(t.EffectiveBillingMode()),
+			MaxReviewDepth:            string(store.PlanSpecFor(t.Plan).MaxReviewDepth),
+			MaxConcurrentReviews:      store.PlanSpecFor(t.Plan).MaxConcurrentReviews,
+			IntelligenceRetentionDays: store.PlanSpecFor(t.Plan).IntelligenceRetentionDays,
 		},
 		OverrideBounds: TenantOverrideBounds{
 			Threshold: store.TenantThresholdBounds(),

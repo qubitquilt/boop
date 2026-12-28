@@ -157,7 +157,7 @@ func seedLearningContextStore(t *testing.T) (*store.Store, store.Theme, store.Ti
 	t.Helper()
 	st := storetest.Open(t)
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme", Plan: store.PlanSolo}); err != nil {
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme", Plan: store.PlanFree}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	theme, err := st.CreateTheme(ctx, store.Theme{

@@ -233,7 +233,7 @@ func TestBOOP522_TheCoordinateCountIgnoresOtherRuns(t *testing.T) {
 	now := time.Now().UTC()
 
 	for _, tenant := range []string{"acme", "globex"} {
-		if _, err := s.UpsertTenant(ctx, Tenant{ID: tenant, DisplayName: tenant, Plan: PlanSolo}); err != nil {
+		if _, err := s.UpsertTenant(ctx, Tenant{ID: tenant, DisplayName: tenant, Plan: PlanFree}); err != nil {
 			t.Fatalf("seed tenant %s: %v", tenant, err)
 		}
 	}

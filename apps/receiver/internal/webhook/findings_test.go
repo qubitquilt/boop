@@ -140,7 +140,7 @@ func seedThreadMapFixtures(t *testing.T, st *store.Store, runID string) {
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             "acme",
 		DisplayName:    "Acme",
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {

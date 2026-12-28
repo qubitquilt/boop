@@ -150,12 +150,13 @@ func seedCoalesceTenant(t *testing.T, h *Handler) {
 	t.Helper()
 	installID := int64(12345)
 	if _, err := h.store.UpsertTenant(context.Background(), store.Tenant{
-		ID:                 "acme",
-		DisplayName:        "Acme",
-		Plan:               store.PlanSolo,
-		GitHubAppID:        &installID,
-		MonthlyReviewLimit: 100,
-		StorageQuotaGB:     5,
+		ID:                  "acme",
+		DisplayName:         "Acme",
+		Plan:                store.PlanFree,
+		OpenRouterAPIKeyEnc: []byte("test-byok-key"),
+		GitHubAppID:         &installID,
+		MonthlyReviewLimit:  100,
+		StorageQuotaGB:      5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

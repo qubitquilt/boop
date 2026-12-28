@@ -58,7 +58,7 @@ export default function SkillsSettingsPage(props: {
   // capped, with the ceiling surfaced in the header.
   const [resolved, setResolved] = useState<Skill[]>([]);
   const [eligible, setEligible] = useState(0);
-  const [plan, setPlan] = useState("solo");
+  const [plan, setPlan] = useState("free");
   const [quota, setQuota] = useState(0);
   const [allowList, setAllowList] = useState<string[] | null>(null);
   const [customs, setCustoms] = useState<CustomLensDoc>([]);
@@ -117,7 +117,7 @@ export default function SkillsSettingsPage(props: {
         if (!alive) return;
         setResolved(list.skills ?? []);
         setEligible(list.eligible_count ?? 0);
-        setPlan(list.plan ?? "solo");
+        setPlan(list.plan ?? "free");
         setQuota(list.quota ?? 0);
         setAllowList(config.default_skill_set ?? null);
         // A present-but-not-an-array `custom_skills` breaks the shape
@@ -421,7 +421,7 @@ export default function SkillsSettingsPage(props: {
                       >
                         <span>
                           <strong>{s.display_name}</strong>{" "}
-                          {s.tier_min !== "solo" ? (
+                          {s.tier_min !== "free" ? (
                             <span className="rounded-sm border border-border px-1.5 py-0.5 text-xs text-muted-foreground">
                               {s.tier_min}+
                             </span>

@@ -2459,7 +2459,7 @@ test("selectSkills takes fewer than the ceiling when the ranked list is short", 
 
 test("configureResolvedSkills: the tier ceiling caps the dispatch panel", () => {
   const raw = JSON.stringify({
-    plan: "power_solo",
+    plan: "team",
     quota: 5,
     skills: SKILL_NAMES.map((n) => ({ name: n })),
   });
@@ -2510,7 +2510,7 @@ test("configureResolvedSkills: BOOP_SKILL_QUOTA is the fallback when the doc omi
   // The second env is a cross-check: a malformed or absent quota in
   // BOOP_SKILLS_JSON must not silently flatten the ceiling to 3.
   const bound = configureResolvedSkills(
-    JSON.stringify({ plan: "power_solo", skills: [{ name: "api-surface" }] }),
+    JSON.stringify({ plan: "team", skills: [{ name: "api-surface" }] }),
     "5",
   );
   assert.ok(bound, "bind failed");
@@ -2531,7 +2531,7 @@ test("resolvedMenu: the bound order is preserved, the full catalog when unbound"
   assert.deepEqual(resolvedMenu(), [...SKILL_NAMES]);
   const menu = ["naming-clarity", "api-surface", "composition-tests"];
   configureResolvedSkills(JSON.stringify({
-    plan: "power_solo",
+    plan: "team",
     quota: 3,
     skills: menu.map((name) => ({ name })),
   }));
@@ -2540,7 +2540,7 @@ test("resolvedMenu: the bound order is preserved, the full catalog when unbound"
 });
 
 test("pickExperts: a resolved menu disjoint from the per-type pool still dispatches (BOOP-343)", () => {
-  // The live incident: a power_solo tenant's resolved menu was
+  // The live incident: a team tenant's resolved menu was
   // the alphabetically-first five skills, and every per-type
   // pool referenced other names. The pre-fix fallback filtered
   // the pool against the menu, got nothing, and the review
@@ -2554,7 +2554,7 @@ test("pickExperts: a resolved menu disjoint from the per-type pool still dispatc
     "composition-tests",
   ];
   configureResolvedSkills(JSON.stringify({
-    plan: "power_solo",
+    plan: "team",
     quota: 5,
     skills: menu.map((name) => ({ name })),
   }));
@@ -2601,7 +2601,7 @@ test("pickExperts: a short ranked list is backfilled from the menu to the ceilin
   // leave the panel below the ceiling.
   const menu = ["api-surface", "assertion-intent", "clarity-patterns", "composition-tests"];
   configureResolvedSkills(JSON.stringify({
-    plan: "power_solo",
+    plan: "team",
     quota: 4,
     skills: menu.map((name) => ({ name })),
   }));

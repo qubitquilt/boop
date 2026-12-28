@@ -1,7 +1,7 @@
 package store
 
 // BOOP-49 tests (translated): dispatch counts per tier
-// (solo→3, power_solo→5, team→8, enterprise→12), disable-one-
+// (free→3, team→5, business→8, enterprise→12), disable-one-
 // removes-it, and the ceiling over the tenant allow-list.
 
 import (
@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// seedSkillCatalog plants `n` enabled solo-tier skills. Each
+// seedSkillCatalog plants `n` enabled free-tier skills. Each
 // test adds its own tier-gated / disabled extras.
 func seedSkillCatalog(t *testing.T, s *Store, ctx context.Context, n int) {
 	t.Helper()
@@ -26,7 +26,7 @@ func seedSkillCatalog(t *testing.T, s *Store, ctx context.Context, n int) {
 				OutputSchema any      `json:"output_schema"`
 				Examples     []string `json:"examples"`
 			}{Name: name, Role: "r", SystemPrompt: "sp"},
-			TierMin: "solo", MaxConcurrency: 4,
+			TierMin: "free", MaxConcurrency: 4,
 		})
 	}
 	if err := s.SeedSkills(ctx, fixtures); err != nil {
@@ -35,7 +35,7 @@ func seedSkillCatalog(t *testing.T, s *Store, ctx context.Context, n int) {
 }
 
 // The quota ladder surfaces the per-tier dispatch ceiling:
-// solo→3, power_solo→5, team→8, enterprise→12. The receiver
+// free→3, team→5, business→8, enterprise→12. The receiver
 // returns the full 30-skill eligible menu; the runner's
 // selectSkills applies the ceiling (pinned in the runner suite).
 func TestResolveSkills_TierLadderCounts(t *testing.T) {
@@ -47,9 +47,9 @@ func TestResolveSkills_TierLadderCounts(t *testing.T) {
 		tier  TenantPlan
 		count int
 	}{
-		{PlanSolo, 3},
-		{PlanPowerSolo, 5},
-		{PlanTeam, 8},
+		{PlanFree, 3},
+		{PlanTeam, 5},
+		{PlanBusiness, 8},
 		{PlanEnterprise, 12},
 	}
 	for _, tc := range cases {
@@ -105,7 +105,7 @@ func TestResolveSkills_AllowListAndCeiling(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedSkillCatalog(t, s, ctx, 10)
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "acme", Plan: PlanSolo, StorageQuotaGB: 1}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "acme", Plan: PlanFree, StorageQuotaGB: 1}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := DefaultTenantConfig("acme")
@@ -122,7 +122,7 @@ func TestResolveSkills_AllowListAndCeiling(t *testing.T) {
 		t.Errorf("menu = %d, want 6 (the allow-list; the quota caps dispatch, not the menu)", len(res.Skills))
 	}
 	if res.Quota != 3 {
-		t.Errorf("quota = %d, want 3 (the solo ceiling)", res.Quota)
+		t.Errorf("quota = %d, want 3 (the free ceiling)", res.Quota)
 	}
 	// And the allow-list EXCLUDES a skill outside it regardless
 	// of how much ceiling room a higher tier has.
@@ -143,7 +143,7 @@ func TestResolveSkills_AllowListAndCeiling(t *testing.T) {
 	}
 }
 
-// Tier gating: a team-tier skill is invisible to a solo
+// Tier gating: a team-tier skill is invisible to a free
 // tenant's resolution and present for a team tenant.
 func TestResolveSkills_TierGatedSkill(t *testing.T) {
 	s := newTestStore(t)
@@ -166,7 +166,7 @@ func TestResolveSkills_TierGatedSkill(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "solo-tenant", DisplayName: "s", Plan: PlanSolo, StorageQuotaGB: 1}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "solo-tenant", DisplayName: "s", Plan: PlanFree, StorageQuotaGB: 1}); err != nil {
 		t.Fatal(err)
 	}
 	resSolo, err := s.ResolveSkills(ctx, "solo-tenant")

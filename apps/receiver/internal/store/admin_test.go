@@ -37,9 +37,20 @@ func seedAdminStore(t *testing.T, s *Store, ctx context.Context) {
 	anchor := time.Now().UTC()
 	for i := 0; i < 5; i++ {
 		id := fmt.Sprintf("acme%d", i)
-		if _, err := s.UpsertTenant(ctx, Tenant{
-			ID: id, DisplayName: fmt.Sprintf("Acme %d", i), Plan: PlanSolo, StorageQuotaGB: 1,
-		}); err != nil {
+		tenant := Tenant{
+			ID: id, DisplayName: fmt.Sprintf("Acme %d", i), Plan: PlanTeam, StorageQuotaGB: 1,
+		}
+		if i == 0 {
+			// #461: acme0 is the grandfathered tenant — the
+			// solo->team migration lock at $15. The KPI and
+			// billing tests pin EffectiveMonthlyPriceUSD
+			// through it: with no override row anywhere,
+			// ladder price and effective price coincide and
+			// reverting the admin wiring would stay green.
+			override := 15
+			tenant.PriceOverrideUSD = &override
+		}
+		if _, err := s.UpsertTenant(ctx, tenant); err != nil {
 			t.Fatalf("seed tenant %s: %v", id, err)
 		}
 		if _, err := s.UpsertTenantRepo(ctx, TenantRepo{
@@ -274,9 +285,12 @@ func TestPlatformKPIs_NumbersSumFromSeed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("kpis: %v", err)
 	}
-	// 5 active solo tenants at $15 list = $75.
-	if kpis.ActiveTenants != 5 || kpis.MRR != 75 {
-		t.Errorf("kpis = %+v, want 5 active / 75 mrr", kpis)
+	// 5 active team tenants: 4 at the $100 ladder price plus
+	// acme0 grandfathered at $15 (#461) = $415. The 15 is the
+	// pin: MRR must come from EffectiveMonthlyPriceUSD, not
+	// the ladder price alone.
+	if kpis.ActiveTenants != 5 || kpis.MRR != 415 {
+		t.Errorf("kpis = %+v, want 5 active / 415 mrr", kpis)
 	}
 	if kpis.RunsToday == 0 {
 		t.Errorf("runs_today = 0, want the seeded runs (started within the last hour = today)")
@@ -302,8 +316,17 @@ func TestPlatformBilling_SpendAndLadder(t *testing.T) {
 		t.Fatalf("rows = %d, want 5", len(rows))
 	}
 	for _, row := range rows {
-		if row.Plan != string(PlanSolo) || row.MonthlyPriceUSD != 15 || row.PlanDisplayName != "Solo" {
-			t.Errorf("row = %+v, want the solo ladder price", row)
+		// acme0 carries the #461 $15 grandfather lock; every
+		// other row reads the $100 Team ladder price. If the
+		// row price ever stops coming from
+		// EffectiveMonthlyPriceUSD, acme0's row goes back to
+		// 100 and this fails.
+		wantPrice := 100
+		if row.TenantID == "acme0" {
+			wantPrice = 15
+		}
+		if row.Plan != string(PlanTeam) || row.MonthlyPriceUSD != wantPrice || row.PlanDisplayName != "Team" {
+			t.Errorf("row = %+v, want team at $%d", row, wantPrice)
 		}
 		if row.StripeStatus != "stubbed" {
 			t.Errorf("stripe status = %q, want the stub marker", row.StripeStatus)
@@ -314,7 +337,7 @@ func TestPlatformBilling_SpendAndLadder(t *testing.T) {
 func TestPatchTenantConfigFieldOverride_AuditedDistinctAction(t *testing.T) {
 	s := newAdminStore(t)
 	ctx := context.Background()
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanSolo, StorageQuotaGB: 1}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanFree, StorageQuotaGB: 1}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 	if _, err := s.UpsertTenantConfig(ctx, DefaultTenantConfig("acme")); err != nil {

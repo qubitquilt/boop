@@ -151,7 +151,10 @@ func (s *Store) tenantSummarySince(ctx context.Context, tenantID string, from, t
 // The BOOP-30 monthly-budget gate (webhook submit path) and
 // the KPI strip's cost_this_month share this aggregation, so
 // "spent / cap" on the dashboard and the pre-submit gate can
-// never disagree.
+// never disagree. This is total spend across both payers:
+// the tenant's own budget cap meters what the tenant pays
+// either way, so BYOK rows count here. The platform
+// allowance gate reads TenantPlatformSpendSince instead.
 func (s *Store) TenantSpendSince(ctx context.Context, tenantID string, from, to time.Time) (float64, error) {
 	var cost float64
 	err := s.db.QueryRowContext(ctx, `
@@ -163,6 +166,30 @@ func (s *Store) TenantSpendSince(ctx context.Context, tenantID string, from, to 
 	`, tenantID, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&cost)
 	if err != nil {
 		return 0, fmt.Errorf("store: tenant spend since: %w", err)
+	}
+	return cost, nil
+}
+
+// TenantPlatformSpendSince is TenantSpendSince restricted to
+// platform-token runs (telemetry.is_byok = 0), the same
+// filter MeasuredPerReviewCost applies to its platform
+// figures. BYOK spend never drew on the platform allowance,
+// so the #464 gate and the admin billing spend read this:
+// a tenant that ran BYOK mid-month and then switched to
+// platform is not refused for spend that never touched the
+// allowance.
+func (s *Store) TenantPlatformSpendSince(ctx context.Context, tenantID string, from, to time.Time) (float64, error) {
+	var cost float64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(t.cost_usd), 0)
+		FROM telemetry t
+		JOIN runs r ON r.id = t.run_id
+		WHERE r.tenant_id = $1
+		  AND r.started_at >= $2 AND r.started_at <= $3
+		  AND t.is_byok = 0
+	`, tenantID, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&cost)
+	if err != nil {
+		return 0, fmt.Errorf("store: tenant platform spend since: %w", err)
 	}
 	return cost, nil
 }

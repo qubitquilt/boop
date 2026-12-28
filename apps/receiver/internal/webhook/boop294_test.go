@@ -314,7 +314,7 @@ func seedBOOP294Unattributed(t *testing.T, h *Handler, seed boop294UnattributedS
 	if seed.stampAppID {
 		instID := int64(12345)
 		if _, err := h.store.UpsertTenant(ctx, store.Tenant{
-			ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5, GitHubAppID: &instID,
+			ID: "acme", DisplayName: "acme", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"), StorageQuotaGB: 5, GitHubAppID: &instID,
 		}); err != nil {
 			t.Fatalf("stamp github app id: %v", err)
 		}

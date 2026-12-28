@@ -16,7 +16,7 @@ func TestBOOP481_PRFindingsFilteredListCountAgree(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
 	if _, err := st.UpsertTenant(ctx, Tenant{
-		ID: "acme", DisplayName: "Acme Corp", Plan: PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "Acme Corp", Plan: PlanFree, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

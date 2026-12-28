@@ -1647,13 +1647,14 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 		return fmt.Errorf("encrypt webhook secret: %w", err)
 	}
 	displayName := getenv("BOOP_HOMELAB_DISPLAY_NAME", tenantID)
-	// BOOP-26: the homelab tenant seeds on the Power Solo
-	// rung of the plan ladder (internal/store/pricing.go):
-	// boop-medium priority and a 30 GB quota.
+	// #461: the homelab tenant seeds on the Team rung of
+	// the plan ladder (internal/store/pricing.go), the
+	// ex-Power Solo $100 anchor: boop-medium priority and a
+	// 30 GB quota.
 	// BOOP_HOMELAB_PLAN and BOOP_HOMELAB_PRIORITY_CLASS
 	// still override for dev clusters; the values ride on
 	// the resolved spec so the row matches docs/pricing.md.
-	plan := store.TenantPlan(getenv("BOOP_HOMELAB_PLAN", string(store.PlanPowerSolo)))
+	plan := store.TenantPlan(getenv("BOOP_HOMELAB_PLAN", string(store.PlanTeam)))
 	spec := store.PlanSpecFor(plan)
 	tenant := store.Tenant{
 		ID:                 tenantID,
@@ -1849,7 +1850,7 @@ func smokeStore(ctx context.Context, st *store.Store, logger *slog.Logger) error
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:                  tenantID,
 		DisplayName:         "smoke",
-		Plan:                store.PlanSolo,
+		Plan:                store.PlanFree,
 		StorageQuotaGB:      1,
 		AllowedCLIClientIDs: []string{store.WellKnownCLIClientID},
 	}); err != nil {

@@ -87,7 +87,7 @@ export default function PersonaSettingsPage(props: {
   const slug = decodeUrlSegment(params.slug);
   const [picker, setPicker] = useState<PickerState>({
     personas: [],
-    plan: "solo",
+    plan: "free",
   });
   const [personaId, setPersonaId] = useState<string>("");
   const [addendum, setAddendum] = useState<PersonaAddendumDoc>({});
@@ -113,7 +113,7 @@ export default function PersonaSettingsPage(props: {
         if (!alive) return;
         setPicker({
           personas: pickerData.personas ?? [],
-          plan: pickerData.plan ?? "solo",
+          plan: pickerData.plan ?? "free",
         });
         setPersonaId((config as { persona_id?: string }).persona_id ?? "");
         const raw = (config as { persona_addendum?: unknown }).persona_addendum;

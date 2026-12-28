@@ -12,7 +12,7 @@ import (
 func TestProviderProfilesCRUD(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanFree, StorageQuotaGB: 10}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -120,7 +120,7 @@ func TestProviderProfilesRejectEmptyTenant(t *testing.T) {
 func TestProviderProfileEncsCompareAndSet(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanFree, StorageQuotaGB: 10}); err != nil {
 		t.Fatal(err)
 	}
 	oldKey, err := kms.SealTenant(ctx, kms.NewNoop(), []byte("old"))

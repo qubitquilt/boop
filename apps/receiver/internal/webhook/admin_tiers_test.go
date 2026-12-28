@@ -19,9 +19,9 @@ import (
 
 func TestAdminPatchTier_ResponseIsTheGeneratedSchema(t *testing.T) {
 	h := newTestHandlerWithStore(t)
-	req := httptest.NewRequest(http.MethodPatch, "/api/admin/tiers/solo",
+	req := httptest.NewRequest(http.MethodPatch, "/api/admin/tiers/free",
 		strings.NewReader(`{"max_packets_per_review": 4}`))
-	req.SetPathValue("tier", "solo")
+	req.SetPathValue("tier", "free")
 	rec := httptest.NewRecorder()
 
 	h.AdminPatchTier(rec, req)
@@ -33,8 +33,8 @@ func TestAdminPatchTier_ResponseIsTheGeneratedSchema(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("the body does not decode as TierPacketQuota: %v", err)
 	}
-	if got.Tier != openapi.TierPacketQuotaTierSolo {
-		t.Errorf("tier = %q, want %q", got.Tier, openapi.TierPacketQuotaTierSolo)
+	if got.Tier != openapi.TierPacketQuotaTierFree {
+		t.Errorf("tier = %q, want %q", got.Tier, openapi.TierPacketQuotaTierFree)
 	}
 	if got.MaxPacketsPerReview != 4 {
 		t.Errorf("max_packets_per_review = %d, want 4", got.MaxPacketsPerReview)

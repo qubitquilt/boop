@@ -120,7 +120,7 @@ func TestBOOP575_RecordKnowledgeEntryRefusals(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedThemeTenant(t, s)
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "globex", DisplayName: "Globex", Plan: PlanSolo}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "globex", DisplayName: "Globex", Plan: PlanFree}); err != nil {
 		t.Fatalf("seed second tenant: %v", err)
 	}
 	confirmed, err := s.CreateTheme(ctx, Theme{TenantID: "acme", Title: "Authentication"})

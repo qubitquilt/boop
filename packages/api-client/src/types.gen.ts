@@ -2859,7 +2859,7 @@ export interface components {
             model_default?: string;
             temperature_default: number;
             /** @enum {string} */
-            tier_min: "solo" | "power_solo" | "team" | "enterprise";
+            tier_min: "free" | "team" | "business" | "enterprise";
             max_concurrency: number;
             enabled: boolean;
             /** Format: date-time */
@@ -2869,7 +2869,7 @@ export interface components {
         };
         TierPacketQuota: {
             /** @enum {string} */
-            tier: "solo" | "power_solo" | "team" | "enterprise";
+            tier: "free" | "team" | "business" | "enterprise";
             max_packets_per_review: number;
             description: string;
         };
@@ -2885,7 +2885,7 @@ export interface components {
             description: string;
             body: Record<string, never>;
             /** @enum {string} */
-            tier_min: "solo" | "power_solo" | "team" | "enterprise";
+            tier_min: "free" | "team" | "business" | "enterprise";
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -2922,6 +2922,14 @@ export interface components {
             priority_class: string;
             storage_quota_gb: number;
             monthly_review_limit: number;
+            monthly_price_usd?: number;
+            platform_token_budget_usd?: number;
+            /** @enum {string} */
+            billing_mode?: "platform" | "byok";
+            /** @enum {string} */
+            max_review_depth?: "base" | "plus" | "apex";
+            max_concurrent_reviews?: number;
+            intelligence_retention_days?: number;
         };
         TenantConfig: {
             tenant_id?: string;
@@ -8893,7 +8901,7 @@ export interface operations {
                     "application/json": {
                         personas: components["schemas"]["Persona"][];
                         /** @enum {string} */
-                        plan: "solo" | "power_solo" | "team" | "enterprise";
+                        plan: "free" | "team" | "business" | "enterprise";
                     };
                 };
             };
@@ -9897,7 +9905,7 @@ export interface operations {
                     description?: string;
                     body?: Record<string, never>;
                     /** @enum {string} */
-                    tier_min?: "solo" | "power_solo" | "team" | "enterprise";
+                    tier_min?: "free" | "team" | "business" | "enterprise";
                 };
             };
         };
@@ -9961,7 +9969,7 @@ export interface operations {
     listAdminSkills: {
         parameters: {
             query?: {
-                tier_min?: "solo" | "power_solo" | "team" | "enterprise";
+                tier_min?: "free" | "team" | "business" | "enterprise";
                 enabled?: "true" | "false";
             };
             header?: never;
@@ -10024,7 +10032,7 @@ export interface operations {
                     model_default?: string;
                     temperature_default?: number;
                     /** @enum {string} */
-                    tier_min?: "solo" | "power_solo" | "team" | "enterprise";
+                    tier_min?: "free" | "team" | "business" | "enterprise";
                     enabled?: boolean;
                     max_concurrency?: number;
                 };
@@ -10048,7 +10056,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                tier: "solo" | "power_solo" | "team" | "enterprise";
+                tier: "free" | "team" | "business" | "enterprise";
             };
             cookie?: never;
         };
@@ -10153,7 +10161,7 @@ export interface operations {
                     "application/json": {
                         skills: components["schemas"]["SkillRecord"][];
                         /** @enum {string} */
-                        plan: "solo" | "power_solo" | "team" | "enterprise";
+                        plan: "free" | "team" | "business" | "enterprise";
                         quota: number;
                         eligible_count: number;
                     };

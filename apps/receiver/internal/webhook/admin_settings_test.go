@@ -30,7 +30,7 @@ func newSettingsFixture(t *testing.T) (*httptest.Server, *store.Store, *auth.Ses
 	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme", Plan: store.PlanTeam, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	wh := &Handler{
@@ -303,7 +303,7 @@ func TestUpsertFeatureFlag_RejectsSlashFreeRepo(t *testing.T) {
 func TestListRepoFeatureFlagOverrides_TenantFilter(t *testing.T) {
 	_, st, _ := newSettingsFixture(t)
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "globex", DisplayName: "Globex", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "globex", DisplayName: "Globex", Plan: store.PlanTeam, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	for _, f := range []store.FeatureFlag{
@@ -747,7 +747,7 @@ func TestFeatureFlagResolution_RepoOverrideBranches(t *testing.T) {
 func TestFeatureFlagResolution_NoCrossTenantOverrideLeak(t *testing.T) {
 	_, st, _ := newSettingsFixture(t)
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "globex", DisplayName: "Globex", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "globex", DisplayName: "Globex", Plan: store.PlanTeam, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	// Same owner/name under both tenants: acme's override is OFF,

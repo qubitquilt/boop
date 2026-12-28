@@ -52,7 +52,7 @@ func newBOOP377FixtureWithRun(t *testing.T, jobStatus string, runStatus store.Ru
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"number": 7, "title": "Add the thing", "state": "open",
 			"head": map[string]any{"sha": "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-			"base": map[string]any{"ref": "main", "sha": "bbbbbbb1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			"base": map[string]any{"ref": "main", "sha": "bbbbbbb1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "repo": map[string]any{"private": false, "default_branch": "main"}},
 		})
 	})
 	mux.HandleFunc("GET /repos/acme/boop/issues/7/comments", func(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +74,7 @@ func newBOOP377FixtureWithRun(t *testing.T, jobStatus string, runStatus store.Ru
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+		ID: "acme", DisplayName: "acme", Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"), StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
