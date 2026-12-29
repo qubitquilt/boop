@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { Atkinson_Hyperlegible_Next, Source_Code_Pro } from "next/font/google";
 import { AppProviders, HydrationSignal, PwaRegistrar } from "@boop/ui";
+import { SwPrecacheWarning } from "./sw-precache-warning";
 import "./globals.css";
 
 import { AdminChrome } from "./_components/admin-chrome";
@@ -104,6 +105,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <AppProviders>
           <HydrationSignal />
           <PwaRegistrar />
+          <SwPrecacheWarning />
           <AdminChrome>{children}</AdminChrome>
         </AppProviders>
       </body>
