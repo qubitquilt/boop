@@ -46,7 +46,11 @@ both props now render both icons, so allow space for the added spinner.
 Loading is not disabled (#843): the control keeps its full strength,
 announces `aria-busy`, suppresses repeat activations, absorbs the click
 (`preventDefault` and `stopPropagation`) so ancestors do not fire, and
-swaps `children` for a non-empty `loadingLabel` (`ReactNode`). The explicit
+swaps `children` for a non-empty `loadingLabel` (`ReactNode`), falling back
+to `children` when the label is contentless (undefined, null, booleans,
+whitespace-only strings, empty arrays, empty fragments, or elements with
+no text under `props.children`; custom elements that render their own text
+without a `children` prop are also treated as contentless). The explicit
 `disabled` prop is unaffected.
 
 ## The theme layer

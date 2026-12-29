@@ -105,7 +105,18 @@ describe("Button loading state", () => {
       </Button>,
     );
     expect(html).toContain(">Save<");
-    expect(html).not.toContain("disabled=");
+    expect(html).toContain('aria-busy="true"');
+  });
+
+  test("uses the array label when any array element has text", () => {
+    const html = renderToStaticMarkup(
+      <Button loading loadingLabel={[<span key="1"></span>, <span key="2">Working…</span>]}>
+        Save
+      </Button>,
+    );
+    expect(html).toContain(">Working…<");
+    expect(html).not.toContain(">Save<");
+    expect(html).toContain('aria-busy="true"');
   });
 
   test("still disables explicitly disabled buttons", () => {

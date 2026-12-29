@@ -65,9 +65,11 @@ const VARIANT: Record<NonNullable<ButtonProps["variant"]>, string> = {
 };
 
 /**
- * An empty `loadingLabel` (undefined, null, false, or whitespace only)
- * would leave the button without an accessible name, so fall back to
- * `children` in that case.
+ * A contentless `loadingLabel` (undefined, null, booleans, whitespace-only
+ * strings, empty arrays, fragments, or elements whose `children` carry no
+ * text) would leave the button without an accessible name, so fall back to
+ * `children` in that case. Emptiness is structural: a custom element whose
+ * own render supplies text without a `children` prop is treated as empty too.
  */
 function isNonEmpty(node: ReactNode): boolean {
   if (node === undefined || node === null || typeof node === "boolean")
