@@ -967,6 +967,39 @@ func (s *Store) MarkOnboardingFailedIfProvisioning(ctx context.Context, tenantID
 	return n > 0, nil
 }
 
+// MarkOnboardingFailedIfUnchanged marks a tenant_repo "failed" only
+// while it still holds the exact onboarding_state and provisioning_since
+// the caller just read. The admin resume pass needs this wider guard
+// than MarkOnboardingFailedIfProvisioning: a failure before the row
+// upsert (PVC, Lease, token, tenant load) leaves the row "pending"
+// with no attempt clock, while a failure after it leaves the row
+// "provisioning" with a fresh clock. Compare-and-set on both columns
+// means a completion callback flipping the row "ready" or a newer
+// attempt restamping the clock is never overwritten.
+func (s *Store) MarkOnboardingFailedIfUnchanged(ctx context.Context, tenantID, owner, name string, expected OnboardingState, since *time.Time) (bool, error) {
+	if tenantID == "" || owner == "" || name == "" || expected == "" {
+		return false, errors.New("store: MarkOnboardingFailedIfUnchanged: empty key or state")
+	}
+	if expected == OnboardingReady {
+		return false, nil
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE tenant_repos
+		SET onboarding_state = $1, provisioning_since = NULL
+		WHERE tenant_id = $2 AND owner = $3 AND name = $4
+			AND onboarding_state = $5
+			AND provisioning_since IS NOT DISTINCT FROM $6
+	`, string(OnboardingFailed), tenantID, owner, name, string(expected), nullTimePtr(since))
+	if err != nil {
+		return false, fmt.Errorf("store: mark onboarding failed if unchanged: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: mark onboarding failed if unchanged: rows affected: %w", err)
+	}
+	return n > 0, nil
+}
+
 // CountTenantReviewsToday returns the number of run
 // rows for a tenant created since the given UTC
 // midnight. The query joins on `runs.tenant_id`

@@ -18,6 +18,19 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
+// provisionStepError carries the onboarding step that failed alongside
+// the underlying error. The admin resume pass uses the step to name its
+// audit action, so a rewording of an error message can never silently
+// degrade the action to the generic one. Error() stays the wrapped
+// error's text verbatim so existing message assertions keep working.
+type provisionStepError struct {
+	step string
+	err  error
+}
+
+func (e *provisionStepError) Error() string { return e.err.Error() }
+func (e *provisionStepError) Unwrap() error { return e.err }
+
 // tenantRepoResourceNames centralises the K8s object
 // naming convention for per-tenant-repo resources. The
 // pattern is
@@ -652,10 +665,10 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	}
 	tenant, err := h.store.GetTenant(ctx, tenantID)
 	if err != nil {
-		return store.TenantRepo{}, fmt.Errorf("onboarding: load tenant: %w", err)
+		return store.TenantRepo{}, &provisionStepError{step: "tenant", err: fmt.Errorf("onboarding: load tenant: %w", err)}
 	}
 	if tenant.GitHubAppID == nil || *tenant.GitHubAppID <= 0 {
-		return store.TenantRepo{}, errors.New("onboarding: tenant has no GitHub installation")
+		return store.TenantRepo{}, &provisionStepError{step: "tenant", err: errors.New("onboarding: tenant has no GitHub installation")}
 	}
 
 	// BOOP-564: the init run's narrowed installation token. Minted
@@ -666,7 +679,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	// create (the ownerReference needs the UID).
 	initInstallationToken, initMintErr := h.mintJobInstallationToken(ctx, *tenant.GitHubAppID, initTokenPermissions(), name)
 	if initMintErr != nil {
-		return store.TenantRepo{}, fmt.Errorf("onboarding: mint installation token: %w", initMintErr)
+		return store.TenantRepo{}, &provisionStepError{step: "token", err: fmt.Errorf("onboarding: mint installation token: %w", initMintErr)}
 	}
 
 	names, err := newTenantRepoResourceNames(tenantID, owner, name)
@@ -684,10 +697,10 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	// AcquireLease/ReleaseLease (handler.go, k8s_reconcile.go)
 	// target is the same object createLeaseForTenantRepo made.
 	if err := createPVCForTenantRepo(ctx, h.kube, h.cfg.TargetNamespace, names, identity.TenantLabel, tenant.StorageQuotaGB, h.cfg.TenantPVCStorageClass); err != nil {
-		return store.TenantRepo{}, err
+		return store.TenantRepo{}, &provisionStepError{step: "pvc", err: err}
 	}
 	if err := createLeaseForTenantRepo(ctx, h.kube, h.cfg.TargetNamespace, names, identity.TenantLabel); err != nil {
-		return store.TenantRepo{}, err
+		return store.TenantRepo{}, &provisionStepError{step: "lease", err: err}
 	}
 
 	// Build the dashboard token using the same
@@ -698,7 +711,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	// jobTokenGrace constant in dashboard.go).
 	initToken, err := mintJobToken(h.cfg.JobTokenSecret, names.InitJob, jobTokenDeadline(time.Now(), 30*time.Minute))
 	if err != nil {
-		return store.TenantRepo{}, fmt.Errorf("onboarding: mint init job token: %w", err)
+		return store.TenantRepo{}, &provisionStepError{step: "token", err: fmt.Errorf("onboarding: mint init job token: %w", err)}
 	}
 	dashboard := initJobDashboard{
 		URL:   h.receiverServiceURL(),
@@ -737,7 +750,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	}
 	out, err := h.store.UpsertTenantRepo(ctx, row)
 	if err != nil {
-		return store.TenantRepo{}, fmt.Errorf("onboarding: upsert tenant_repo: %w", err)
+		return store.TenantRepo{}, &provisionStepError{step: "repo", err: fmt.Errorf("onboarding: upsert tenant_repo: %w", err)}
 	}
 
 	installationID := fmt.Sprintf("%d", *tenant.GitHubAppID)
@@ -748,7 +761,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 			return h.writeGitHubTokenSecretOrRollback(ctx, job, initInstallationToken)
 		},
 	); err != nil {
-		return store.TenantRepo{}, err
+		return store.TenantRepo{}, &provisionStepError{step: "init_job", err: err}
 	}
 	return out, nil
 }

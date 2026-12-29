@@ -2799,6 +2799,9 @@ type SystemHealthFleetRow struct {
 
 // SystemHealthNow defines model for SystemHealthNow.
 type SystemHealthNow struct {
+	// FailedProvisioningTenants Distinct tenants with at least one tenant_repos row in onboarding_state='failed' (a provisioning failure is not a run).
+	FailedProvisioningTenants int `json:"failed_provisioning_tenants"`
+
 	// OldestPendingAgeSeconds Absent when nothing is pending.
 	OldestPendingAgeSeconds *int `json:"oldest_pending_age_seconds,omitempty"`
 	PendingRuns             int  `json:"pending_runs"`
