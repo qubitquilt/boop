@@ -40,7 +40,7 @@ required read is done.
 | --------------------- | ----------------------------------------------------------------- | --------------- |
 | `apps/receiver`       | Webhooks, tenant onboarding, session auth, `/api/*`, Job creation | Go              |
 | `apps/runner`         | The per-PR review pipeline, inside the Job                        | TypeScript      |
-| `apps/cli`            | The `boop` CLI binary                                             | Go, stdlib only |
+| `apps/runner/src/cli` | The unified `boop` CLI binary (local reviews + receiver API)      | TypeScript, bun |
 | `apps/web-admin`      | Platform admin console (`admin.booppr.com`)                       | Next.js         |
 | `apps/web-tenant`     | Tenant console (`app.booppr.com`)                                 | Next.js         |
 | `apps/web-site`       | Marketing site (`booppr.com`)                                     | Next.js         |
@@ -131,7 +131,7 @@ pnpm format:docs:check               # markdown formatting (CI: docs-format.yaml
 make -C apps/receiver test            # Go receiver
 make -C apps/receiver vet
 make -C apps/receiver api-drift       # CI's generated-type drift check
-make -C apps/cli test                 # Go CLI
+make -C apps/runner build-cli         # unified Bun boop CLI
 ```
 
 There is no pre-commit gate and no repo-level commitlint config. CI
@@ -185,4 +185,4 @@ the conversation.
 - [GitHub board](https://github.com/orgs/qubitquilt/projects/3) — planned and landed work (issues in `qubitquilt/boop`)
 - [docs/secrets.md](./docs/secrets.md) — credential inventory
 - [docs/operations.md](./docs/operations.md) — operator runbooks
-- [apps/cli/AGENTS.md](./apps/cli/AGENTS.md) — CLI-specific guide
+- [docs/cli.md](./docs/cli.md) — unified `boop` CLI reference

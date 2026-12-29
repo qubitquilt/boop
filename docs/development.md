@@ -534,7 +534,7 @@ per image plus guards:
 
 - `build-receiver.yaml`
 - `build-runner.yaml`
-- `build-cli.yaml` (`apps/cli` → `ghcr.io/qubitquilt/boop-cli`)
+- `build-cli.yaml` (unified Bun `boop` CLI from `apps/runner/src/cli/`)
 - `sync-image-digests.yaml` (digest-pinning PR after a release build)
 - `pinact.yaml` (fails PRs with unpinned `uses:` SHAs)
 - `secret-scan.yaml` (fails PRs that introduce a credential)
@@ -612,7 +612,6 @@ exactly those files:
 | Report                                        | Produced by                                                       |
 | --------------------------------------------- | ----------------------------------------------------------------- |
 | `apps/receiver/coverage/coverage.out`         | `CGO_ENABLED=0 go test -coverpkg=./... -coverprofile` (pg runner) |
-| `apps/cli/coverage/coverage.out`              | same, no database                                                 |
 | `apps/runner/coverage/lcov.info`              | `npm run test:coverage` (node --test lcov reporter)               |
 | `apps/web-{admin,tenant}/coverage/lcov.info`  | `npm run test:coverage` (bun lcov reporter)                       |
 | `packages/{ui,api-client}/coverage/lcov.info` | `npm run test:coverage` (bun lcov reporter)                       |
@@ -714,12 +713,13 @@ Offline personal-review tooling in `apps/runner/scripts/` (no K8s;
 runs a review from your workstation against `$BOOP_HOME`, default
 `~/.boop`):
 
-- `boop-local review <owner/repo#N>` — the installable local review command.
-  Build it with `make -C apps/runner build-local-cli`; install it with
-  `make -C apps/runner install-local-cli` (default
-  `~/.local/bin/boop-local`, plus the `boop-review` compatibility alias). The binary bundles Bun, OpenTUI, and the
-  skill catalog, so it runs outside this checkout. Building it requires
-  Bun 1.4 or newer. `boop-local doctor`
+- `boop review [<owner/repo#N>]` — the unified installable CLI command
+  (local PR review, local git-diff review with `--base`, remote context
+  sync, `--offline`, `--remote`, and full tenant/admin API parity). Build
+  it with `make -C apps/runner build-cli`; install it with
+  `make -C apps/runner install-cli` (default `~/.local/bin/boop`). The
+  binary bundles Bun, OpenTUI, and the skill catalog, so it runs outside
+  this checkout. Building it requires Bun 1.4 or newer. `boop doctor`
   checks the runtime prerequisites. Ctrl+K (Cmd+K where the terminal
   delivers the meta modifier) opens the terminal's
   command palette for model, clone-mode, and rerun commands;

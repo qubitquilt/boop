@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 export const KNOWN_DEBT: Record<string, string> = {
   "scripts/artifact-octokit.ts": "test double typed with unknown args; imported by review.ts",
   "scripts/artifact-writer.ts": "never-narrowing and spread typing in the writer",
-  "scripts/build-local-cli.ts": "uses Bun globals; @types/bun is not installed",
+  "scripts/build-cli.ts": "uses Bun globals; @types/bun is not installed",
   "scripts/gen-skill-index.ts": "noUncheckedIndexedAccess strictness",
   "scripts/retro-offline.ts": "optional env values passed as string",
   "scripts/review-all.ts": "noUncheckedIndexedAccess strictness",

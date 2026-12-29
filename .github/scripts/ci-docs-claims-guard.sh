@@ -464,7 +464,7 @@ scan_env_vars() {
     return 2
   fi
   local search_dirs="" d
-  for d in "${root}/apps/receiver" "${root}/apps/cli" "${root}/apps/runner/src" \
+  for d in "${root}/apps/receiver" "${root}/apps/runner/src" \
            "${root}/apps/web-admin" "${root}/apps/web-tenant" "${root}/apps/web-site"; do
     [ -d "${d}" ] && search_dirs="${search_dirs} ${d}"
   done

@@ -3218,6 +3218,26 @@ type TenantReposResponse struct {
 	Repos []TenantRepo `json:"repos"`
 }
 
+// TenantReviewContextResponse defines model for TenantReviewContextResponse.
+type TenantReviewContextResponse struct {
+	ApprovedMinedRules  []MinedRule   `json:"approved_mined_rules"`
+	CustomSkillsJson    *string       `json:"custom_skills_json,omitempty"`
+	DefaultSkillSetJson *string       `json:"default_skill_set_json,omitempty"`
+	FeatureFlagsJson    *string       `json:"feature_flags_json,omitempty"`
+	ModelRoutingJson    *string       `json:"model_routing_json,omitempty"`
+	ModelsJson          *string       `json:"models_json,omitempty"`
+	PacketSetJson       *string       `json:"packet_set_json,omitempty"`
+	PersonaAddendumJson *string       `json:"persona_addendum_json,omitempty"`
+	PersonaJson         *string       `json:"persona_json,omitempty"`
+	PersonaSlug         *string       `json:"persona_slug,omitempty"`
+	PrTypeExpertsJson   *string       `json:"pr_type_experts_json,omitempty"`
+	RepoLearnings       *RepoLearning `json:"repo_learnings,omitempty"`
+	SkillQuota          *string       `json:"skill_quota,omitempty"`
+	SkillsJson          *string       `json:"skills_json,omitempty"`
+	SkillsTierMin       *string       `json:"skills_tier_min,omitempty"`
+	TenantId            string        `json:"tenant_id"`
+}
+
 // TenantRiskAreasResponse defines model for TenantRiskAreasResponse.
 type TenantRiskAreasResponse struct {
 	RiskAreas []RiskArea `json:"risk_areas"`
@@ -4091,6 +4111,15 @@ type GetTenantReportParams struct {
 
 // GetTenantReportParamsDimension defines parameters for GetTenantReport.
 type GetTenantReportParamsDimension string
+
+// GetTenantReviewContextParams defines parameters for GetTenantReviewContext.
+type GetTenantReviewContextParams struct {
+	// Owner Optional repository owner to include repo-scoped learnings.
+	Owner *string `form:"owner,omitempty" json:"owner,omitempty"`
+
+	// Repo Optional repository name to include repo-scoped learnings.
+	Repo *string `form:"repo,omitempty" json:"repo,omitempty"`
+}
 
 // ListTenantRunsParams defines parameters for ListTenantRuns.
 type ListTenantRunsParams struct {

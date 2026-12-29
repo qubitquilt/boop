@@ -114,24 +114,31 @@ for byte. The sample, its evidence, and the recording shape are in
 is a benchmark/dev surface only: no Job mode, runner env flag, or
 product default was added.
 
-## Local review CLI
+## Unified `boop` CLI
 
-`boop-local` is the standalone, unmetered local reviewer. It runs the
-same review pipeline as `bun run review`, writes artifacts under
-`$BOOP_HOME` (default `~/.boop`), and never posts to GitHub.
+`boop` is the unified standalone CLI built from `apps/runner/src/cli/`.
+It runs the same review pipeline locally (against a GitHub PR or your
+local git branch/working tree), pulls non-secret tenant rules/config
+from `GET /api/tenants/{id}/review-context` unless `--offline` is set,
+and covers both `app.booppr.com` and `admin.booppr.com`.
 
 ```sh
-make build-local-cli       # -> bin/boop-local
-make install-local-cli     # -> ~/.local/bin/boop-local (+ boop-review alias)
-boop-local doctor          # check gh auth, git, key, skill, and OpenTUI
-boop-local review 'higharc/product#28565'
-boop-local prompt 'higharc/product#28565' > fix-prompt.md
+make build-cli       # -> bin/boop
+make install-cli     # -> ~/.local/bin/boop
+boop doctor          # check gh auth, git, key, skill, OpenTUI, and session
+boop review 'owner/repo#123'
+boop review --base main
+boop review 'owner/repo#123' --offline
+boop review 'owner/repo#123' --remote
+boop prompt 'owner/repo#123' > fix-prompt.md
 ```
 
-The compiled command bundles Bun, OpenTUI's native renderer, and the
-skill catalog, so it runs outside this checkout. Building it requires
-Bun 1.4 or newer. Runtime prerequisites are `gh`, `git`, and
-`OPENROUTER_API_KEY`.
+The compiled command bundles Bun, OpenTUI's native renderer, the
+OpenCode PTY binary, and the skill catalog, so it runs outside this
+checkout. Building it requires Bun 1.4 or newer. Local PR reviews need
+`gh`, `git`, and `OPENROUTER_API_KEY`; local git-diff reviews need only
+`git` and `OPENROUTER_API_KEY`. See [../../docs/cli.md](../../docs/cli.md)
+for the full command reference.
 
 A terminal gets the full-screen OpenTUI stage view. A pipe or a CI job
 gets concise plain-text stage transitions; the terminal mode needs a

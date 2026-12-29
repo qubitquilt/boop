@@ -857,6 +857,8 @@ func main() {
 	mux.HandleFunc("POST /api/tenants/{id}/plans/{planId}/approve", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantPlanApprove))))
 	// Unified Knowledge Hub APIs (repo learnings, mined rules, risk areas).
+	mux.HandleFunc("GET /api/tenants/{id}/review-context", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReviewContext))))
 	mux.HandleFunc("GET /api/tenants/{id}/knowledge/learnings", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantLearningsList))))
 	mux.HandleFunc("PUT /api/tenants/{id}/knowledge/learnings/{owner}/{repo}", enforceJSONAccept(

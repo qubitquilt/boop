@@ -23,7 +23,7 @@ const [stdout, stderr] = await Promise.all([
 const output = `${stdout}${stderr}`;
 const ownedDiagnostic = output
   .split("\n")
-  .some((line) => /^(scripts\/review\.ts|src\/local-cli\/)/.test(line));
+  .some((line) => /^(scripts\/review\.ts|src\/local-cli\/|src\/cli\/)/.test(line));
 
 const globalDiagnostic = output
   .split("\n")

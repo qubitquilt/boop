@@ -292,6 +292,13 @@ export async function fetchRepoLearnings(
   ctx: Ctx,
   deps: Deps,
 ): Promise<RepoLearningsDoc | null> {
+  if (ctx.preloadedLearnings !== undefined) {
+    if (ctx.preloadedLearnings === null) return null;
+    return {
+      body: truncateAtLineBoundary(ctx.preloadedLearnings.body, LEARNINGS_MAX_LINES),
+      revision: ctx.preloadedLearnings.revision,
+    };
+  }
   if (!ctx.dashboardUrl || !ctx.dashboardToken) return null;
   // Routed through the shared receiver-GET client so this read
   // addresses the same run row every POST in the run does (the
