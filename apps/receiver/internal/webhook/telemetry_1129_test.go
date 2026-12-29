@@ -166,8 +166,8 @@ func TestTelemetryRejectionsLogReasonAndShape(t *testing.T) {
 			status: 400,
 			reason: "status must be unknown, running, passed, failed, or retrying",
 			wantPayload: map[string]any{
-				"decoded": true,
-				"stage":   "review",
+				"decoded":     true,
+				"stage_empty": false,
 			},
 		},
 		{
@@ -288,5 +288,55 @@ func TestRecordLensTelemetry_DuplicatePostUpserts(t *testing.T) {
 	if len(lenses) != 1 || math.Abs(lenses[0].CostUSD-0.11) > 1e-9 ||
 		lenses[0].StepCount != 3 || lenses[0].InputTokens != 30 || lenses[0].Model != "typesafe/jev-1.14" {
 		t.Fatalf("after replay: got %+v, want one decisions:verdict row at $0.11, 3 steps, 30 input tokens", lenses)
+	}
+}
+
+// #1677: an oversize telemetry body (>64 KiB) must be rejected as 413
+// with a reason that names the size, not 400 "bad json". The payload
+// shape must not carry the raw stage string.
+func TestTelemetryOversizeBodyRejectedAs413(t *testing.T) {
+	h := newTestHandlerWithStore(t)
+	var logs bytes.Buffer
+	h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	ctx := context.Background()
+	const runID = "boop-qubitquilt-boop-1677-OversizeBody"
+	if _, err := h.store.UpsertRun(ctx, store.Run{
+		ID: runID, Owner: "qubitquilt", Repo: "boop", PRNumber: 1677,
+		CommitSHA: "oversizetest", Status: store.StatusRunning, StartedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	// Generate a single JSON object larger than 64 KiB (1<<16 = 65536 bytes).
+	// The error_body field carries upstream response text; filling it with
+	// ~70 KiB of 'x' creates a body too large to decode without hitting
+	// MaxBytesReader's limit mid-parse.
+	largeBody := `{"model":"test","input_tokens":1,"output_tokens":1,"total_tokens":1,"reasoning_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"cost_usd":0.01,"cost_prompt_usd":0.005,"cost_completion_usd":0.005,"cost_upstream_usd":0,"is_byok":false,"server_tool_calls_executed":0,"server_tool_calls_requested":0,"step_count":1,"error":"` + strings.Repeat("x", 70000) + `"}`
+	if len(largeBody) <= 1<<16 {
+		t.Fatalf("test body size %d must exceed 64 KiB", len(largeBody))
+	}
+	rr := doRunnerRequest(t, h, "POST", "/api/runs/"+runID+"/telemetry", largeBody, runID)
+	if rr.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413; body = %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "too large") {
+		t.Fatalf("body = %q, want reason naming the size", rr.Body.String())
+	}
+	rec := findTelemetryRejection(t, &logs, http.StatusRequestEntityTooLarge, "telemetry payload too large (max 64 KiB)")
+	if rec["run"] != runID {
+		t.Errorf("run = %v, want %q", rec["run"], runID)
+	}
+	payload, ok := rec["payload"].(map[string]any)
+	if !ok {
+		t.Fatalf("payload = %T, want a shape object; logs: %s", rec["payload"], logs.String())
+	}
+	if payload["decoded"] != false {
+		t.Errorf("decoded = %v, want false", payload["decoded"])
+	}
+	// The payload shape must not contain stage (it's a flag now)
+	if _, hasStage := payload["stage"]; hasStage {
+		t.Error("payload must not contain raw stage string")
+	}
+	if _, hasStageEmpty := payload["stage_empty"]; hasStageEmpty {
+		t.Error("payload must not contain stage_empty when decoded=false")
 	}
 }

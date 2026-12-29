@@ -56,7 +56,7 @@ type telemetryPayloadShape struct {
 	LensRows    int
 	EmptyLenses int
 	EmptyModels int
-	Stage       string
+	StageEmpty  bool
 }
 
 func (s telemetryPayloadShape) LogValue() slog.Value {
@@ -70,7 +70,7 @@ func (s telemetryPayloadShape) LogValue() slog.Value {
 		slog.Int("lens_rows", s.LensRows),
 		slog.Int("empty_lenses", s.EmptyLenses),
 		slog.Int("empty_models", s.EmptyModels),
-		slog.String("stage", s.Stage),
+		slog.Bool("stage_empty", s.StageEmpty),
 	)
 }
 
@@ -167,6 +167,14 @@ func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 	}
 	var body telemetryRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		// An oversize body is not malformed JSON; "bad json" sends
+		// the caller looking at the wrong thing. The ceiling is
+		// 64 KiB — say so, and say how to fix it.
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			h.telemetryReject(w, r, http.StatusRequestEntityTooLarge, "telemetry payload too large (max 64 KiB)", telemetryPayloadShape{}, err)
+			return
+		}
 		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", telemetryPayloadShape{}, err)
 		return
 	}
@@ -268,13 +276,20 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	var body statusRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		// An oversize body is not malformed JSON; "bad json" sends
+		// the caller looking at the wrong thing.
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			h.telemetryReject(w, r, http.StatusRequestEntityTooLarge, "status payload too large (max 64 KiB)", telemetryPayloadShape{}, err)
+			return
+		}
 		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", telemetryPayloadShape{}, err)
 		return
 	}
 	shape := telemetryPayloadShape{
-		Decoded:  true,
-		HasError: body.Error != "",
-		Stage:    body.Stage,
+		Decoded:    true,
+		HasError:   body.Error != "",
+		StageEmpty: body.Stage == "",
 	}
 	st, ok := parseRunStage(body.Stage)
 	if !ok {
@@ -448,10 +463,17 @@ func (h *Handler) RecordStage(w http.ResponseWriter, r *http.Request) {
 	}
 	var body stageRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		// An oversize body is not malformed JSON; "bad json" sends
+		// the caller looking at the wrong thing.
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			h.telemetryReject(w, r, http.StatusRequestEntityTooLarge, "stage payload too large (max 64 KiB)", shape, err)
+			return
+		}
 		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", shape, err)
 		return
 	}
-	shape = telemetryPayloadShape{Decoded: true, Stage: body.Stage}
+	shape = telemetryPayloadShape{Decoded: true, StageEmpty: body.Stage == ""}
 	if body.Stage == "" {
 		h.telemetryReject(w, r, http.StatusBadRequest, "stage is required", shape, nil)
 		return
@@ -618,6 +640,13 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 	}
 	var body lensTelemetryBatchRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		// An oversize body is not malformed JSON; "bad json" sends
+		// the caller looking at the wrong thing.
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			h.telemetryReject(w, r, http.StatusRequestEntityTooLarge, "lens telemetry payload too large (max 64 KiB)", shape, err)
+			return
+		}
 		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", shape, err)
 		return
 	}
@@ -760,6 +789,13 @@ func (h *Handler) RecordRunStats(w http.ResponseWriter, r *http.Request) {
 	dec.DisallowUnknownFields()
 	var body runStatsRequest
 	if err := dec.Decode(&body); err != nil {
+		// An oversize body is not malformed JSON; "bad json" sends
+		// the caller looking at the wrong thing.
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			h.telemetryReject(w, r, http.StatusRequestEntityTooLarge, "stats payload too large (max 64 KiB)", shape, err)
+			return
+		}
 		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", shape, err)
 		return
 	}
