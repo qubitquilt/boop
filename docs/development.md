@@ -912,9 +912,10 @@ and `JSON.parse(...) as { ... }`.
 Each suite then asserts its own side's behavior against the shared
 values: the Go suite renders the Job and checks its env and mounts, while
 the TS suite feeds the names and paths through `loadConfig` or `run`, or
-compares wrapped bytes. A one-sided rename or framing change fails the
-other suite's test against the unchanged fixture; editing the fixture
-alone cannot make either implementation pass.
+compares wrapped bytes. Because each suite reads its expected values
+from the fixture, a one-sided rename or framing change fails that
+drifted side's own test against the unchanged fixture; editing the
+fixture alone cannot make either implementation pass.
 
 ### Existing exemplars
 
