@@ -29,9 +29,7 @@ on:
   pull_request:
     paths:
       - 'packages/ui/**'
-      - 'apps/web-admin/**'
-      - 'apps/web-tenant/**'
-      - 'apps/web-site/**'
+      - 'apps/web-*/**'
       - 'docs/design/styleguide.md'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -41,9 +39,7 @@ on:
     branches: [main]
     paths:
       - 'packages/ui/**'
-      - 'apps/web-admin/**'
-      - 'apps/web-tenant/**'
-      - 'apps/web-site/**'
+      - 'apps/web-*/**'
       - 'docs/design/styleguide.md'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'

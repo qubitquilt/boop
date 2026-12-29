@@ -58,8 +58,10 @@ export type SourceScan =
 export type BaselineReconciliation = {
   /** Findings beyond the baseline's count for their key, with real line numbers. */
   newFindings: Finding[];
-  /** Baseline keys with more occurrences than the scan found. */
-  resolved: string[];
+  /** Baseline keys whose count exceeds the scan's count (key exists in both). */
+  stale: string[];
+  /** Baseline keys with zero scan occurrences — malformed entries. */
+  malformed: string[];
   exitCode: 0 | 1;
 };
 
@@ -174,6 +176,25 @@ export function scanSourceLint(repoRoot: string): SourceScan {
       missingRoots.push(`${app.dir}/src`);
     }
   }
+
+  // Detect web-* directories that exist on disk but are not in the inventory.
+  const trackedDirs = new Set<string>(APPS.map((a) => a.dir as string));
+  const appsDir = join(repoRoot, "apps");
+  let appsDirEntries: string[] = [];
+  try {
+    appsDirEntries = readdirSync(appsDir);
+  } catch {
+    // apps/ does not exist — not our problem; the repo structure is not this lint's concern.
+  }
+  for (const entry of appsDirEntries) {
+    if (entry.startsWith("web-") && !trackedDirs.has(`apps/${entry}`)) {
+      const srcPath = `apps/${entry}/src`;
+      if (existsSync(join(repoRoot, srcPath))) {
+        missingRoots.push(`${srcPath} (untracked app — add to inventory.ts)`);
+      }
+    }
+  }
+
   if (missingRoots.length > 0) return { complete: false, missingRoots };
 
   const findings: Finding[] = [];
@@ -217,15 +238,23 @@ export function reconcileBaseline(
     seen.set(key, occurrence);
     if (occurrence > (baselineCounts.get(key) ?? 0)) newFindings.push(finding);
   }
-  const resolved: string[] = [];
+  const stale: string[] = [];
+  const malformed: string[] = [];
   for (const [key, count] of baselineCounts) {
-    const excess = Math.max(0, count - (scanCounts.get(key) ?? 0));
-    for (let i = 0; i < excess; i += 1) resolved.push(key);
+    const scanCount = scanCounts.get(key) ?? 0;
+    if (scanCount === 0) {
+      // Key is in the baseline but never appeared in the scan — malformed entry.
+      malformed.push(key);
+    } else {
+      const excess = Math.max(0, count - scanCount);
+      for (let i = 0; i < excess; i += 1) stale.push(key);
+    }
   }
   return {
     newFindings,
-    resolved,
-    exitCode: newFindings.length > 0 || resolved.length > 0 ? 1 : 0,
+    stale,
+    malformed,
+    exitCode: newFindings.length > 0 || stale.length > 0 || malformed.length > 0 ? 1 : 0,
   };
 }
 
@@ -233,21 +262,28 @@ if (import.meta.main) {
   const scan = scanSourceLint(repoRoot);
   if (!scan.complete) {
     for (const missing of scan.missingRoots) {
-      console.error(`FAIL  ${missing} is missing — the source lint did not read it`);
+      if (missing.includes("untracked")) {
+        console.error(`FAIL  ${missing}`);
+      } else {
+        console.error(`FAIL  ${missing} is missing — the source lint did not read it`);
+      }
     }
     process.exit(2);
   }
 
-  const { newFindings, resolved, exitCode } = reconcileBaseline(scan.findings, SOURCE_LINT_BASELINE);
+  const { newFindings, stale, malformed, exitCode } = reconcileBaseline(scan.findings, SOURCE_LINT_BASELINE);
   for (const { file, line, rule, text } of newFindings) {
     console.error(`FAIL  ${file}:${line}: ${rule} — ${text.slice(0, 160)}`);
   }
-  for (const key of resolved) {
+  for (const key of stale) {
     console.error(`FAIL  baseline is stale — remove or update its entry: ${key.slice(0, 160)}`);
+  }
+  for (const key of malformed) {
+    console.error(`FAIL  baseline is malformed — key has no matching scan finding: ${key.slice(0, 160)}`);
   }
   if (exitCode !== 0) {
     console.error(
-      `\n${newFindings.length} new source lint violation(s), ${resolved.length} stale baseline entry(ies). ` +
+      `\n${newFindings.length} new source lint violation(s), ${stale.length} stale baseline entry(ies), ${malformed.length} malformed baseline entry(ies). ` +
         `Fix them, or add \`// boop-allow-source-lint: <rule>\` on the offending line with a reason.`,
     );
     process.exit(1);

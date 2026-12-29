@@ -151,25 +151,36 @@ describe("reconcileBaseline", () => {
     const result = reconcileBaseline([findingAt(380), findingAt(532)], [key]);
     expect(result.exitCode).toBe(1);
     expect(result.newFindings).toEqual([findingAt(532)]);
-    expect(result.resolved).toEqual([]);
+    expect(result.stale).toEqual([]);
+    expect(result.malformed).toEqual([]);
   });
 
   test("two baseline occurrences cover two scan occurrences", () => {
     const result = reconcileBaseline([findingAt(380), findingAt(532)], [key, key]);
     expect(result.exitCode).toBe(0);
     expect(result.newFindings).toEqual([]);
-    expect(result.resolved).toEqual([]);
+    expect(result.stale).toEqual([]);
+    expect(result.malformed).toEqual([]);
   });
 
   test("a fixed occurrence leaves a stale baseline entry", () => {
     const result = reconcileBaseline([findingAt(380)], [key, key]);
     expect(result.exitCode).toBe(1);
     expect(result.newFindings).toEqual([]);
-    expect(result.resolved).toEqual([key]);
+    expect(result.stale).toEqual([key]);
+    expect(result.malformed).toEqual([]);
+  });
+
+  test("a baseline key with zero scan occurrences is malformed", () => {
+    const result = reconcileBaseline([], [key]);
+    expect(result.exitCode).toBe(1);
+    expect(result.newFindings).toEqual([]);
+    expect(result.stale).toEqual([]);
+    expect(result.malformed).toEqual([key]);
   });
 
   test("a clean reconciliation exits 0", () => {
     const result = reconcileBaseline([findingAt(9)], [key]);
-    expect(result).toEqual({ newFindings: [], resolved: [], exitCode: 0 });
+    expect(result).toEqual({ newFindings: [], stale: [], malformed: [], exitCode: 0 });
   });
 });
