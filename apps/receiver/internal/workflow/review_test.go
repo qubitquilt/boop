@@ -139,7 +139,7 @@ func (s *recordingStore) DeletePendingReview(_ context.Context, owner, repo stri
 func startReviewOrchestrator(t *testing.T, dsn string, submit SubmitEdge, s ReviewStore) *Orchestrator {
 	t.Helper()
 	orchestrator, err := New(context.Background(), FromEnv(dsn, "boop-receiver-test", DefaultApplicationVersion), quietLogger(),
-		ReviewOptions(submit, s)...)
+		ReviewOptions(submit, s, webhook.RepoModeShared)...)
 	if err != nil {
 		t.Fatalf("create the review orchestrator: %v", err)
 	}
@@ -154,7 +154,7 @@ func enqueueReview(t *testing.T, orchestrator *Orchestrator, workflowID string, 
 	handle, err := dbos.Enqueue[TerminalOutcome, webhook.ReviewIntent](orchestrator.DBOS(),
 		ReviewQueue, ReviewWorkflowName, intent,
 		dbos.WithEnqueueWorkflowID(workflowID),
-		dbos.WithEnqueueQueuePartitionKey(intent.TenantID+"/"+intent.Repo),
+		dbos.WithEnqueueQueuePartitionKey(ReviewPartitionKey(intent)),
 	)
 	if err != nil {
 		t.Fatalf("enqueue the review workflow: %v", err)
@@ -348,6 +348,60 @@ func TestBOOP525_AFailedSubmitLeavesThePendingRow(t *testing.T) {
 	if reconcile.attempt != "" || reconcile.cleared != ([3]string{}) {
 		t.Errorf("the reconcile step ran after a failed submit: order=%v attempt=%q cleared=%v",
 			reconcile.order, reconcile.attempt, reconcile.cleared)
+	}
+}
+
+// TestAParkedSubmissionIsNonTerminalAndLeavesThePendingRow pins the
+// outcomeQueued contract: a held Lease, tenant budget, or same-stack
+// denial parks the review with ErrSubmissionParked. There is no Job to
+// wait on and no submit failure to project, so the workflow ends
+// cleanly and pr_pending_reviews stays intact for the queue drain.
+func TestAParkedSubmissionIsNonTerminalAndLeavesThePendingRow(t *testing.T) {
+	ctx := context.Background()
+	dsn, st := receiverDatabase(t)
+	intent := reviewIntentForTest()
+	pending := store.PendingReview{
+		TenantID:       intent.TenantID,
+		Owner:          intent.Owner,
+		Repo:           intent.Repo,
+		PRNumber:       intent.PRNumber,
+		HeadSHA:        intent.HeadSHA,
+		BaseRef:        intent.BaseRef,
+		InstallationID: intent.InstallationID,
+	}
+	if err := st.UpsertPendingReview(ctx, pending); err != nil {
+		t.Fatalf("seed the pending review: %v", err)
+	}
+	submit := newFakeSubmitEdge(1800)
+	submit.err = fmt.Errorf("submit intent: the review is parked (lease): %w", webhook.ErrSubmissionParked)
+	reconcile := newRecordingStore()
+	orchestrator := startReviewOrchestrator(t, dsn, submit, reconcile)
+	defer func() { _ = orchestrator.Shutdown(ctx, 10*time.Second) }()
+
+	handle := enqueueReview(t, orchestrator, "review-parked-submission", intent)
+	outcome, err := handle.GetResult(dbos.WithHandleTimeout(30 * time.Second))
+	if err != nil {
+		t.Fatalf("a parked submission must end the workflow cleanly: %v", err)
+	}
+	if outcome != (TerminalOutcome{}) {
+		t.Errorf("outcome = %+v, want the zero outcome", outcome)
+	}
+	waitForSubmit(t, submit, 1)
+	submit.mu.Lock()
+	calls, creates := submit.calls, submit.creates
+	submit.mu.Unlock()
+	if calls != 1 || creates != 0 {
+		t.Errorf("submit calls = %d, creates = %d, want 1/0", calls, creates)
+	}
+
+	if _, err := st.GetPendingReview(ctx, intent.Owner, intent.Repo, intent.PRNumber); err != nil {
+		t.Errorf("the pending row was lost after a parked submission: %v", err)
+	}
+	reconcile.mu.Lock()
+	defer reconcile.mu.Unlock()
+	if len(reconcile.order) != 0 {
+		t.Errorf("store writes after a parked submission: order=%v status=%q cleared=%v",
+			reconcile.order, reconcile.status, reconcile.cleared)
 	}
 }
 

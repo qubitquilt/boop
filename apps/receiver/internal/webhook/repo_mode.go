@@ -39,8 +39,10 @@ package webhook
 //
 // The default is the shared mode. A receiver that has never heard
 // of this flag keeps the behaviour every existing review was
-// written against, and an operator who wants the isolated mode
-// flips one env var.
+// written against; the deployed boop-config selects the isolated
+// mode so up to ten reviews of one repository can run at once
+// (workflow.ReviewPartitionConcurrency), bounded by the tenant's
+// concurrency budget.
 const (
 	// RepoModeShared checks out into the tenant PVC's shared
 	// directory and takes the per-repo Lease.

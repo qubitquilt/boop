@@ -47,5 +47,8 @@ data:
   BOOP_RUNNER_NODE_SELECTOR: "boop.qubitquilt.dev/gvisor=true"
   # BOOP-551: how a review obtains its working tree. See
   # apps/receiver/internal/webhook/repo_mode.go for the two modes.
+  # Isolated gives every review its own emptyDir and removes the
+  # per-repo Lease, so up to ReviewPartitionConcurrency reviews of one
+  # repo can run at once (bounded per tenant by max_concurrent_reviews).
   # An unknown value falls back to "shared".
-  BOOP_REPO_MODE: "shared"
+  BOOP_REPO_MODE: "isolated"
