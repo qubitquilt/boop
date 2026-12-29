@@ -404,6 +404,8 @@ export type PostReviewOptions = {
   // BOOP-1128: why this run did not complete, when it did not. Stamps
   // `<!-- boop-review-degraded: <reason> -->` beside boop-head-sha so
   // the receiver never uses an incomplete summary as a delta anchor.
+  // Only null/undefined omit the marker; an empty reason gets the
+  // renderer's `incomplete` fallback.
   degradedReason?: string | null;
 };
 
@@ -489,9 +491,13 @@ export async function postReview(
     ...(verdict ? [verdictBadge(verdict)] : []),
   ].join(" ");
   const headMarker = renderHeadShaMarker(ctx.prHeadSha);
-  const degradedMarker = options?.degradedReason
-    ? `\n${renderDegradedMarker(options.degradedReason)}`
-    : "";
+  // Gate on null/undefined only: an empty-string reason still means
+  // "not complete" and must emit a marker (with the renderer's
+  // `incomplete` fallback), never read as a complete summary.
+  const degradedMarker =
+    options?.degradedReason !== null && options?.degradedReason !== undefined
+      ? `\n${renderDegradedMarker(options.degradedReason)}`
+      : "";
   const reviewIdMarker = ctx.reviewId
     ? `\n${renderReviewIdMarker(ctx.reviewId)}`
     : "";

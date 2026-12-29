@@ -123,18 +123,21 @@ forces a full review; it is the kill switch for a bad gate.
 
 **Delta anchor safety (#1128).** `PR_PREVIOUS_HEAD_SHA` comes from
 the receiver's `CountPriorReviews`, which applies two skip rules:
-the anchor is left empty when the newest summary's `boop-head-sha`
-equals the incoming head SHA, and a degraded summary cannot anchor
-at all (or fall back to an older anchor). A summary is degraded
-when the runner stamped `<!-- boop-review-degraded: <reason> -->`
-beside `boop-head-sha` at post time — for any non-complete derived
-review coverage — or, on summaries already on disk without the
-marker, when its body carries the legacy "could not run to
-completion" placeholder text. Degraded summaries still increment
-the `#N` review count. As defense in depth, `reviewRange` in
-`lib/security.ts` falls back to `baseRef...prHeadSha` whenever
-`previousHeadSha === prHeadSha`, so no runner caller can reproduce
-the empty-diff false all-clear.
+the anchor is left empty when the MOST RECENT prior summary's
+`boop-head-sha` equals the incoming head SHA, and a degraded summary
+cannot anchor at all (or fall back to an older anchor). The same-SHA
+guard compares only that newest marked summary, so a PR reviewed at
+A -> B -> A still anchors on B on the second review of A; callers
+with no incoming head SHA opt out with the named `NoHeadSHAFilter`
+sentinel. A summary is degraded when the runner stamped
+`<!-- boop-review-degraded: <reason> -->` beside `boop-head-sha` at
+post time — for any non-complete derived review coverage — or, on
+summaries already on disk without the marker, when its body carries
+the legacy "could not run to completion" placeholder text. Degraded
+summaries still increment the `#N` review count. As defense in depth,
+`reviewRange` in `lib/security.ts` falls back to
+`baseRef...prHeadSha` whenever `previousHeadSha === prHeadSha`, so
+no runner caller can reproduce the empty-diff false all-clear.
 
 When the gate permits narrowing, the delta the experts and narrator
 see is a **range-diff over synthetic squash commits** (BOOP-302).

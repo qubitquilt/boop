@@ -329,6 +329,8 @@ type ghClientAPI interface {
 // ordering and the "no orphan status comment" invariant.
 type ghIssueClientAPI interface {
 	FetchPullRequest(ctx context.Context, owner, repo string, number int) (*boopgithub.PullRequest, error)
+	// headSHA opts out of the same-SHA anchor skip with
+	// boopgithub.NoHeadSHAFilter (used when only the count is needed).
 	CountPriorReviews(ctx context.Context, owner, repo string, issueNumber int, headSHA string) (int, string, error)
 	AddCommentReaction(ctx context.Context, owner, repo string, commentID int64, content string) error
 	PostIssueComment(ctx context.Context, owner, repo string, issueNumber int, body string) (int64, error)
@@ -2053,13 +2055,16 @@ func isTriageableIssueAction(action string) bool {
 	}
 }
 
-// computeReviewNumber returns the 1-based index of the review this
-// run will produce, plus the head SHA of the most recent complete
-// prior Boop summary that may anchor this run's delta (empty when
-// none qualifies). The next run labels itself #N and — when
+// computeReviewNumber returns the count + 1 of prior Boop summary
+// comments, plus the head SHA of the most recent complete prior
+// summary that may anchor this run's delta (empty when none
+// qualifies). The next run labels itself #N and — when
 // previousHeadSHA is set — diffs only the delta from that commit
-// instead of the full base...head range. Falls back to (1, "", nil)
-// on error so a transient GitHub hiccup never blocks a review.
+// instead of the full base...head range. On a GitHub error it
+// returns (0, "", err); both call sites discard the count and clear
+// the anchor themselves so a transient hiccup never blocks a review.
+// The count return is legacy: BOOP-524 resolves #N from the runs
+// table, so only previousHeadSHA is used.
 func (h *Handler) computeReviewNumber(ctx context.Context, client ghIssueClientAPI, owner, repo string, number int, headSHA string) (int, string, error) {
 	n, lastSHA, err := client.CountPriorReviews(ctx, owner, repo, number, headSHA)
 	if err != nil {

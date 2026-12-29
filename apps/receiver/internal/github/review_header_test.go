@@ -187,6 +187,22 @@ func TestCountPriorReviewsAnchorRules(t *testing.T) {
 			wantCount: 2,
 			wantSHA:   shaB,
 		},
+		{
+			name:      "NoHeadSHAFilter opt-out leaves the anchor untouched",
+			comments:  []string{complete(shaA)},
+			headSHA:   NoHeadSHAFilter,
+			wantCount: 1,
+			wantSHA:   shaA,
+		},
+		{
+			// Known limitation of the newest-only guard: a PR reviewed
+			// at A -> B -> A still anchors on B on the second A.
+			name:      "known limitation: A -> B -> A returns B",
+			comments:  []string{complete(shaA), complete(shaB)},
+			headSHA:   shaA,
+			wantCount: 2,
+			wantSHA:   shaB,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

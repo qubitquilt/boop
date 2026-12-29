@@ -452,6 +452,12 @@ func (c *Client) FetchRepoDefaultBranch(ctx context.Context, owner, repo string)
 	return branch, nil
 }
 
+// NoHeadSHAFilter opts out of the same-SHA anchor skip when a caller
+// has no incoming head SHA to compare (or only needs the prior count).
+// Pass this named sentinel rather than a bare "" so the opt-out is
+// visible at the call site; the degraded-summary skip still applies.
+const NoHeadSHAFilter = ""
+
 // CountPriorReviews returns the number of Boop summary comments
 // already on the issue/PR, plus the head SHA of the most recent
 // complete one that may anchor the next review's delta (empty when
@@ -461,9 +467,12 @@ func (c *Client) FetchRepoDefaultBranch(ctx context.Context, owner, repo string)
 // the full base...head range.
 //
 // Two skip rules keep the anchor safe (BOOP-1128):
-//   - a summary whose head SHA equals the incoming headSHA leaves the
-//     anchor empty, so a same-SHA re-review walks the full range
-//     instead of an empty previous...head diff;
+//   - when headSHA is not NoHeadSHAFilter, the anchor is left empty if
+//     the MOST RECENT prior summary's boop-head-sha marker equals
+//     headSHA, so a same-SHA re-review walks the full range instead
+//     of an empty previous...head diff. Known limitation: only that
+//     newest marked summary is compared, so a PR reviewed at
+//     A -> B -> A returns B as the anchor on the second review of A;
 //   - a degraded summary (boop-review-degraded marker, or the legacy
 //     "could not run to completion" template) cannot anchor at all,
 //     and clears any older anchor so a push after a degraded review
@@ -483,6 +492,8 @@ func (c *Client) CountPriorReviews(ctx context.Context, owner, repo string, issu
 	}
 	count := 0
 	lastSHA := ""
+	// Newest boop-head-sha across all summaries, including degraded
+	// ones: the same-SHA guard compares only this newest marker.
 	newestMarkedSHA := ""
 	for {
 		comments, resp, err := client.Issues.ListComments(ctx, owner, repo, issueNumber, opts)
@@ -514,7 +525,7 @@ func (c *Client) CountPriorReviews(ctx context.Context, owner, repo string, issu
 		}
 		opts.Page = resp.NextPage
 	}
-	if headSHA != "" && strings.EqualFold(newestMarkedSHA, headSHA) {
+	if headSHA != NoHeadSHAFilter && strings.EqualFold(newestMarkedSHA, headSHA) {
 		lastSHA = ""
 	}
 	return count, lastSHA, nil
