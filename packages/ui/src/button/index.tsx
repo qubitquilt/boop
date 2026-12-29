@@ -23,10 +23,13 @@ import { buttonVariants } from "../components/ui/button";
  * submit-adjacent button that must not submit. `aria-label` and
  * `title` pass through for icon-only / tooltip use.
  *
- * `loading` is the async state (BOOP-495). It disables the button and
- * sets `aria-busy`, preventing repeat clicks. The caller's icon and
- * label stay beside an added spinner, so the action remains named.
- * The spinner stops under `prefers-reduced-motion`.
+ * `loading` is the async state (BOOP-495 / #843). Loading is not
+ * disabled: the control keeps its full strength, announces `aria-busy`,
+ * suppresses repeat activations, and absorbs the click (preventDefault +
+ * stopPropagation) so an ancestor such as a clickable table row does not
+ * fire. It swaps its label for `loadingLabel` when the caller provides a
+ * non-empty one. The caller's icon stays beside an added spinner, so the
+ * action remains named. The spinner stops under `prefers-reduced-motion`.
  *
  * There is no "use client" here, so the button renders inside a Server
  * Component. A caller that needs `onClick` lives in a client component
@@ -40,8 +43,10 @@ export type ButtonProps = {
   children: ReactNode;
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
-  /** The async state: disables the button and announces the wait. */
+  /** The async state: full-strength control with a spinner and `aria-busy`. */
   loading?: boolean;
+  /** Label that replaces `children` while `loading` is true. */
+  loadingLabel?: ReactNode;
   type?: "button" | "submit" | "reset";
   fullWidth?: boolean;
   title?: string;
@@ -59,6 +64,17 @@ const VARIANT: Record<NonNullable<ButtonProps["variant"]>, string> = {
   ghost: "ghost",
 };
 
+/**
+ * An empty `loadingLabel` (undefined, null, false, or whitespace only)
+ * would leave the button without an accessible name, so fall back to
+ * `children` in that case.
+ */
+function hasContent(node: ReactNode): boolean {
+  if (node === undefined || node === null || typeof node === "boolean") return false;
+  if (typeof node === "string") return node.trim() !== "";
+  return true;
+}
+
 export function Button({
   variant = "secondary",
   size = "md",
@@ -67,6 +83,7 @@ export function Button({
   onClick,
   disabled = false,
   loading = false,
+  loadingLabel,
   type = "button",
   fullWidth = false,
   title,
@@ -77,8 +94,15 @@ export function Button({
   return (
     <button
       type={type}
-      onClick={onClick}
-      disabled={disabled || loading}
+      onClick={
+        loading
+          ? (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          : onClick
+      }
+      disabled={disabled}
       aria-busy={loading || undefined}
       data-testid={testId ?? `boop-button-${variant}`}
       title={title}
@@ -100,7 +124,7 @@ export function Button({
           className="size-4 animate-spin motion-reduce:animate-none"
         />
       ) : null}
-      {children}
+      {loading && hasContent(loadingLabel) ? loadingLabel : children}
     </button>
   );
 }

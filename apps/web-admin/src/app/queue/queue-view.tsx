@@ -89,6 +89,7 @@ export function QueueView({ queued, parked, running }: QueueViewProps) {
           variant="secondary"
           size="sm"
           loading={refreshing}
+          loadingLabel="Refreshing…"
           onClick={() => startRefresh(() => router.refresh())}
         >
           Refresh

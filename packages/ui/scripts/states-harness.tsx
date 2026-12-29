@@ -221,7 +221,7 @@ function StatesPage() {
           </Button>
         </Demo>
         <Demo label="loading">
-          <Button variant="primary" loading onClick={() => {}}>
+          <Button variant="primary" loading loadingLabel="Saving…" onClick={() => {}}>
             Saving
           </Button>
         </Demo>
@@ -393,6 +393,24 @@ function StatesPage() {
             rows={[]}
             rowKey={(r) => r.name}
             emptyLabel="No runs match these filters."
+          />
+          </Surface>
+        </div>
+      </Section>
+
+      <Section title="DataTable loading" note="skeleton rows inside the table frame while rows fetch.">
+        <div className="w-full min-w-0">
+          <Surface>
+          <DataTable<Row>
+            columns={[
+              { key: "name", header: "Run" },
+              { key: "status", header: "Status" },
+              { key: "owner", header: "Owner" },
+              { key: "reviews", header: "Reviews", align: "right" },
+            ]}
+            rows={[]}
+            rowKey={(r) => r.name}
+            loading
           />
           </Surface>
         </div>
