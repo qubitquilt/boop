@@ -214,7 +214,8 @@ check_worktrees() {
 }
 
 render_report() {
-  local owner_repo="$1" out_file="$2" base="https://github.com/${owner_repo}" key path branch id issue number url ref
+  local owner_repo="$1" out_file="$2"
+  local base="https://github.com/${owner_repo}" key path branch id issue number url ref
   {
     echo "# Board/repo drift report"
     echo

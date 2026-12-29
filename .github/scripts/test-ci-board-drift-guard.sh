@@ -167,11 +167,11 @@ grep -q 'uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.
   || fail "workflow does not pin actions/checkout to the repo SHA"
 ! grep -q '^  pull_request:' "${WORKFLOW}" \
   || fail "workflow must not run untrusted PR code with issues: write"
-grep -q '^          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}$' "${WORKFLOW}" \
+grep -q "^          GH_TOKEN: \\\${{ secrets.GITHUB_TOKEN }}\$" "${WORKFLOW}" \
   || fail "workflow does not pass GH_TOKEN"
-grep -q '^          GH_REPO: \${{ github.repository }}$' "${WORKFLOW}" \
+grep -q "^          GH_REPO: \\\${{ github.repository }}\$" "${WORKFLOW}" \
   || fail "workflow does not pass GH_REPO"
-grep -Fq 'bash .github/scripts/ci-board-drift-guard.sh "${GH_REPO}"' "${WORKFLOW}" \
+grep -Fq "bash .github/scripts/ci-board-drift-guard.sh \"\${GH_REPO}\"" "${WORKFLOW}" \
   || fail "workflow does not invoke the guard with GH_REPO"
 grep -Fq 'bash .github/scripts/test-ci-board-drift-guard.sh' "${SCRIPT_CHECK}" \
   || fail "script-check does not run the contract test"
