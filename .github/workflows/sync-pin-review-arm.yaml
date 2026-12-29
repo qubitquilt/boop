@@ -3,7 +3,8 @@ name: sync-pin-review-arm
 # Code-owner gate for digest pin PRs (#1618), review-arrival half.
 #
 # sync-image-digests.yaml opens/updates the pin PR but arms
-# auto-merge only when @qubit-quilt-agent has already approved the
+# auto-merge only when a qualifying approver (@qubit-quilt-agent or
+# the repository owner @michaelruelas) has already approved the
 # current head (digest-pin-review-gate.sh check). Approvals usually
 # land after that run, so this workflow arms auto-merge at approval
 # time instead of leaving the approved PR for a manual merge. The
@@ -28,14 +29,18 @@ concurrency:
 
 jobs:
   arm:
-    # Only a code-owner approval on a same-repo pin PR arms anything.
+    # Only a qualifying-approver approval on a same-repo pin PR arms
+    # anything: the @qubit-quilt-agent CODEOWNERS bot or the
+    # repository owner @michaelruelas (the maintainer who actually
+    # reviews pin PRs; the bot never reviews, proven live on #1629).
     # The gate script re-verifies the approver identity and the
     # approved commit against the live PR head before enabling
     # auto-merge, so this condition is defense in depth, not the
     # only guard.
     if: >-
       github.event.review.state == 'approved' &&
-      github.event.review.user.login == 'qubit-quilt-agent' &&
+      (github.event.review.user.login == 'qubit-quilt-agent' ||
+       github.event.review.user.login == 'michaelruelas') &&
       startsWith(github.event.pull_request.head.ref, 'chore/sync-image-digests-') &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: boop-runner-set
