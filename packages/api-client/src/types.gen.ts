@@ -5326,6 +5326,7 @@ export interface components {
             question: string;
             threshold: components["schemas"]["CriterionThreshold"];
             answer: string;
+            /** Format: double */
             confidence?: number;
             met: boolean;
             evidence: string[];
