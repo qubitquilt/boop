@@ -160,6 +160,7 @@ export default function ThemeDetailPage(props: {
         }
       }
       if (goalIds.size > PLAN_GOAL_LIMIT) notices.push(planTruncatedNotice());
+      if (ticketsSection.data.truncated) notices.push(ticketTruncatedNotice());
       setPlanResult({
         items,
         notice: notices.length > 0 ? notices.join(" ") : null,
@@ -464,6 +465,10 @@ function resolveTheme(
 
 function planTruncatedNotice(): string {
   return `Only the first ${PLAN_GOAL_LIMIT} goal plans were checked, so pull requests from other goals may be missing.`;
+}
+
+function ticketTruncatedNotice(): string {
+  return `Only the first ${PLAN_GOAL_LIMIT} pages of tickets were checked, so some goals may be missing and their pull requests may not appear.`;
 }
 
 /** Tickets with this theme, following the cursor while there are more pages. */
