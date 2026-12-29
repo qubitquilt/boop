@@ -6,6 +6,9 @@ on:
       - 'apps/k8s/base/rustfs/bootstrap-bucket-job.yaml'
       - 'apps/k8s/base/rustfs/migration/**'
       - 'apps/k8s/base/rustfs/tests/**'
+      # #1607: install.sh is shellchecked and covered by the stub-curl
+      # contract test below; a change to it must rerun this workflow.
+      - 'apps/web-site/public/install.sh'
       # BOOP-378: watch this workflow itself. Without it, a change to
       # this file (a runner move, a shellcheck version bump) never ran
       # the job it edits — every other workflow here watches its own
@@ -36,6 +39,7 @@ on:
       - 'apps/k8s/base/rustfs/bootstrap-bucket-job.yaml'
       - 'apps/k8s/base/rustfs/migration/**'
       - 'apps/k8s/base/rustfs/tests/**'
+      - 'apps/web-site/public/install.sh'
       - '.github/workflows/script-check.yaml'
       - '.github/workflows/release.yaml'
       - '.github/workflows/sync-image-digests.yaml'
@@ -111,6 +115,8 @@ jobs:
         run: bash .github/scripts/test-digest-pin-review-gate.sh
       - name: release stamp contract test
         run: bash .github/scripts/test-release-stamp.sh
+      - name: install.sh contract test
+        run: bash .github/scripts/test-install-sh.sh
       - name: shellcheck
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
@@ -127,4 +133,5 @@ jobs:
           shellcheck .github/scripts/test-sync-gate.sh
           shellcheck .github/scripts/digest-pin-review-gate.sh .github/scripts/test-digest-pin-review-gate.sh
           shellcheck .github/scripts/test-release-stamp.sh
+          shellcheck .github/scripts/test-install-sh.sh apps/web-site/public/install.sh
           shellcheck apps/k8s/base/rustfs/migration/copy-legacy-to-ec.sh
