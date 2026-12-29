@@ -15,17 +15,25 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-// provisionSystemActor attributes reconciler-observed provisioning
-// failures (a terminal or vanished init Job) to the background loop
-// rather than to a human admin. RecordAuditEvent rejects an empty
-// actor, so the background path needs a stable name of its own.
-const provisionSystemActor = "system:onboarding-reconciler"
+// Admin resume audit actions live under their own prefix so they never
+// collide with the reconciler's verdict action
+// (reconcilerInitJobFailedAction in k8s_reconcile.go): the two producers
+// describe different events — a failed submission vs. a terminal or
+// vanished Job — and must be distinguishable in the audit feed.
+const (
+	resumeProvisionAuditPrefix = "provision.resume."
+	resumeReposFailedAction    = resumeProvisionAuditPrefix + "repos.failed"
+	resumeRepoOKAction         = resumeProvisionAuditPrefix + "repo.ok"
+)
+
+func resumeStepFailedAction(step string) string {
+	return resumeProvisionAuditPrefix + step + ".failed"
+}
 
 // activationTimeout bounds one resume's provisioning pass
 // (BOOP-114): ListTenantRepos + an OnboardTenantRepo call —
@@ -138,7 +146,7 @@ func (h *Handler) pauseTenant(w http.ResponseWriter, r *http.Request, paused boo
 		repos, err := h.store.ListTenantRepos(provisionCtx, tenantID)
 		if err != nil {
 			h.logger.Warn("admin tenant resume repos", "tenant", tenantID, "err", err)
-			h.recordProvisionAudit(r, "provision.repos.failed", tenantID, map[string]any{
+			h.recordProvisionAudit(r, resumeReposFailedAction, tenantID, map[string]any{
 				"error": err.Error(),
 			})
 			http.Error(w, "store error", http.StatusInternalServerError)
@@ -150,9 +158,9 @@ func (h *Handler) pauseTenant(w http.ResponseWriter, r *http.Request, paused boo
 			}
 			row, err := h.OnboardTenantRepo(provisionCtx, tenantID, repo.Owner, repo.Name, repo.DefaultBranch)
 			if err != nil {
-				step := provisionStepFromError(err)
+				step := provisionStepOf(err)
 				h.logger.Warn("admin tenant resume provision", "tenant", tenantID, "owner", repo.Owner, "name", repo.Name, "step", step, "err", err)
-				h.recordProvisionAudit(r, "provision."+step+".failed", tenantID, map[string]any{
+				h.recordProvisionAudit(r, resumeStepFailedAction(step), tenantID, map[string]any{
 					"owner": repo.Owner,
 					"name":  repo.Name,
 					"step":  step,
@@ -169,7 +177,7 @@ func (h *Handler) pauseTenant(w http.ResponseWriter, r *http.Request, paused boo
 			// This acknowledges the provisioning submission, NOT the
 			// init Job's clone result — that lands later through the
 			// completion callback or the reconciler's failed mark.
-			h.recordProvisionAudit(r, "provision.repo.ok", tenantID, map[string]any{
+			h.recordProvisionAudit(r, resumeRepoOKAction, tenantID, map[string]any{
 				"owner":      repo.Owner,
 				"name":       repo.Name,
 				"pvc_name":   row.PVCName,
@@ -202,70 +210,73 @@ func (h *Handler) pauseTenant(w http.ResponseWriter, r *http.Request, paused boo
 	writeJSON(w, http.StatusOK, AdminTenantPauseAction{TenantID: tenantID, Paused: paused})
 }
 
-// recordProvisionAudit appends one provision.* audit row targeted at
-// the tenant so it appears in the admin tenant detail audit tab and
-// the platform audit trail without needing kubectl. The write uses a
-// bounded context detached from request cancellation: once an init
-// Job failure is known, its audit row must land even if the caller
-// timed out. Failures are logged, never allowed to alter the resume
-// response (matching the pause/resume audit convention above).
-func (h *Handler) recordProvisionAudit(r *http.Request, action, tenantID string, details map[string]any) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeQueryTimeout)
+// recordProvisionAuditEvent is the one emit path for provision.* audit
+// rows, shared by the admin resume handler (request flavour) and the
+// onboarding reconciler (no request). The write uses a bounded context
+// detached from cancellation: once a failure is known, its audit row
+// must land even if the caller timed out. Failures are logged, never
+// allowed to alter the surrounding response.
+func (h *Handler) recordProvisionAuditEvent(ctx context.Context, r *http.Request, actor, action, tenantID string, details map[string]any) {
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeQueryTimeout)
 	defer cancel()
-	details["ip"] = clientIP(r)
-	if _, err := h.store.RecordAuditEvent(ctx, store.AuditEvent{
+	if r != nil {
+		details["ip"] = clientIP(r)
+	}
+	if _, err := h.store.RecordAuditEvent(auditCtx, store.AuditEvent{
 		Action:   action,
-		Actor:    sessionActor(r),
+		Actor:    actor,
 		TargetID: tenantID,
 		Details:  store.MarshalDetails(details),
 	}); err != nil {
-		h.logger.Warn("admin tenant provision audit", "tenant", tenantID, "action", action, "err", err)
+		h.logger.Warn("provision audit", "tenant", tenantID, "action", action, "err", err)
 	}
+}
+
+func (h *Handler) recordProvisionAudit(r *http.Request, action, tenantID string, details map[string]any) {
+	h.recordProvisionAuditEvent(r.Context(), r, sessionActor(r), action, tenantID, details)
 }
 
 // markRepoProvisioningFailed flags a resumed repo whose provisioning
 // call failed so the admin tenant detail repos tab shows
 // onboarding_state="failed" immediately, without waiting for the
-// reconciler's orphan grace. A row already in "provisioning" gets the
-// reconciler's compare-and-set so a concurrent completion callback
-// that actually succeeded is never overwritten.
+// reconciler's orphan grace.
+//
+// The row is re-read immediately before the compare-and-set: the
+// pre-pass snapshot is stale by the time OnboardTenantRepo has
+// upserted the row with a fresh provisioning_since, and a CAS against
+// the old clock would miss and leave the repo looking forever
+// "provisioning". CAS on the current (state, clock) covers both a
+// failure before the upsert ("pending", no clock) and one after it
+// ("provisioning", fresh clock), and never overwrites a completion
+// callback that moved the row to "ready" mid-pass.
 func (h *Handler) markRepoProvisioningFailed(r *http.Request, repo store.TenantRepo) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeQueryTimeout)
 	defer cancel()
-	var err error
-	if repo.ProvisioningSince != nil {
-		var marked bool
-		marked, err = h.store.MarkOnboardingFailedIfProvisioning(ctx, repo.TenantID, repo.Owner, repo.Name, *repo.ProvisioningSince)
-		if err == nil && !marked {
-			return // the row moved on; its newer state is truer
-		}
-	} else {
-		err = h.store.MarkOnboardingState(ctx, repo.TenantID, repo.Owner, repo.Name, store.OnboardingFailed)
+	current, err := h.store.GetTenantRepo(ctx, repo.TenantID, repo.Owner, repo.Name)
+	if errors.Is(err, store.ErrUnknownTenantRepo) {
+		return
 	}
 	if err != nil {
 		h.logger.Warn("admin tenant resume mark failed", "tenant", repo.TenantID, "owner", repo.Owner, "name", repo.Name, "err", err)
+		return
 	}
+	marked, err := h.store.MarkOnboardingFailedIfUnchanged(ctx, repo.TenantID, repo.Owner, repo.Name, current.OnboardingState, current.ProvisioningSince)
+	if err != nil {
+		h.logger.Warn("admin tenant resume mark failed", "tenant", repo.TenantID, "owner", repo.Owner, "name", repo.Name, "err", err)
+		return
+	}
+	_ = marked // false means the row moved on; its newer state is truer
 }
 
-// provisionStepFromError names the step that failed inside
-// OnboardTenantRepo so the audit action reads provision.<step>.failed
-// and the operator can tell a PVC failure from an init Job failure.
-// The prefixes are the ones OnboardTenantRepo and its helpers return;
-// anything unrecognised lands on the generic "repo" step.
-func provisionStepFromError(err error) string {
-	msg := err.Error()
-	switch {
-	case strings.Contains(msg, "mint installation token"), strings.Contains(msg, "mint init job token"):
-		return "token"
-	case strings.Contains(msg, "create pvc"):
-		return "pvc"
-	case strings.Contains(msg, "create lease"):
-		return "lease"
-	case strings.Contains(msg, "init job"):
-		return "init_job"
-	case strings.Contains(msg, "load tenant"):
-		return "tenant"
-	default:
-		return "repo"
+// provisionStepOf names the step that failed inside OnboardTenantRepo
+// so the audit action reads provision.resume.<step>.failed and the
+// operator can tell a PVC failure from an init Job failure. The step
+// rides a typed error rather than error-message substrings, so
+// rewording a message cannot degrade the action to "repo".
+func provisionStepOf(err error) string {
+	var stepErr *provisionStepError
+	if errors.As(err, &stepErr) && stepErr.step != "" {
+		return stepErr.step
 	}
+	return "repo"
 }

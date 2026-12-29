@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -82,6 +83,15 @@ func boop1140FindAction(t *testing.T, events []store.AuditEvent, action string) 
 	return store.AuditEvent{}
 }
 
+func boop1140HasAction(events []store.AuditEvent, action string) bool {
+	for _, ev := range events {
+		if ev.Action == action {
+			return true
+		}
+	}
+	return false
+}
+
 func boop1140Details(t *testing.T, ev store.AuditEvent) map[string]any {
 	t.Helper()
 	var details map[string]any
@@ -105,9 +115,9 @@ func boop1140HealthTenants(t *testing.T, srv *httptest.Server, tok string) int {
 }
 
 // A forced PVC failure during resume keeps the existing 500 response
-// and paused tenant, writes provision.pvc.failed with the repo and
-// error, marks the repo failed so the admin tenant detail shows it,
-// and increments the system-health failed-provisioning count.
+// and paused tenant, writes provision.resume.pvc.failed with the repo
+// and error, marks the repo failed so the admin tenant detail shows
+// it, and increments the system-health failed-provisioning count.
 func TestBOOP1140_ResumeFailedPVCVisible(t *testing.T) {
 	h, srv, tok, kube := boop1140Fixture(t)
 	kube.PrependReactor("create", "persistentvolumeclaims",
@@ -128,7 +138,7 @@ func TestBOOP1140_ResumeFailedPVCVisible(t *testing.T) {
 	}
 
 	events := boop1140AuditEvents(t, h, "acme")
-	ev := boop1140FindAction(t, events, "provision.pvc.failed")
+	ev := boop1140FindAction(t, events, "provision.resume.pvc.failed")
 	// The fixture's platform-admin session travels in the tenant
 	// cookie, so sessionActor stamps "github:9090" (the admin-cookie
 	// path would stamp "admin:9090").
@@ -162,8 +172,8 @@ func TestBOOP1140_ResumeFailedPVCVisible(t *testing.T) {
 	}
 
 	code, body = tenantAPIGet(t, srv, tok, "/api/admin/tenants/acme/audit")
-	if code != http.StatusOK || !strings.Contains(body, "provision.pvc.failed") {
-		t.Errorf("admin tenant audit = %d %s, want provision.pvc.failed", code, body)
+	if code != http.StatusOK || !strings.Contains(body, "provision.resume.pvc.failed") {
+		t.Errorf("admin tenant audit = %d %s, want provision.resume.pvc.failed", code, body)
 	}
 	if got := boop1140HealthTenants(t, srv, tok); got != 1 {
 		t.Errorf("failed_provisioning_tenants = %d, want 1", got)
@@ -178,10 +188,10 @@ func TestBOOP1140_ResumeFailedPVCVisible(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("retry resume status = %d, want 200; body=%s", code, body)
 	}
-	okEv := boop1140FindAction(t, boop1140AuditEvents(t, h, "acme"), "provision.repo.ok")
+	okEv := boop1140FindAction(t, boop1140AuditEvents(t, h, "acme"), "provision.resume.repo.ok")
 	okDetails := boop1140Details(t, okEv)
 	if okDetails["owner"] != "acme" || okDetails["name"] != "boop" || okDetails["init_job"] == "" {
-		t.Errorf("provision.repo.ok details = %+v", okDetails)
+		t.Errorf("provision.resume.repo.ok details = %+v", okDetails)
 	}
 	if got := boop1140HealthTenants(t, srv, tok); got != 0 {
 		t.Errorf("failed_provisioning_tenants after recovery = %d, want 0", got)
@@ -280,5 +290,146 @@ func TestBOOP1140_HealthCountsDistinctFailedTenants(t *testing.T) {
 	}
 	if got := boop1140HealthTenants(t, srv, tok); got != 2 {
 		t.Errorf("failed_provisioning_tenants = %d, want 2 distinct tenants", got)
+	}
+}
+
+// B1 + F4 + TRAP-1: OnboardTenantRepo restamps provisioning_since
+// before the init Job create fails, so a CAS against the pre-pass
+// clock misses and leaves the repo looking forever "provisioning".
+// The step must come from the typed error even when the message is
+// reworded, and the action must not collide with the reconciler's
+// provision.init_job.failed verdict row.
+func TestBOOP1140_ResumeFailedInitJobWithRestampedClockVisible(t *testing.T) {
+	h, srv, tok, kube := boop1140Fixture(t)
+	ctx := context.Background()
+	staleSince := time.Now().UTC().Add(-time.Hour)
+	if _, err := h.store.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:          "acme",
+		Owner:             "acme",
+		Name:              "boop",
+		OnboardingState:   store.OnboardingProvisioning,
+		ProvisioningSince: &staleSince,
+	}); err != nil {
+		t.Fatalf("seed stale provisioning row: %v", err)
+	}
+	before, err := h.store.GetTenantRepo(ctx, "acme", "acme", "boop")
+	if err != nil {
+		t.Fatalf("get seeded row: %v", err)
+	}
+	if before.ProvisioningSince == nil || before.ProvisioningSince.After(time.Now().UTC().Add(-30*time.Minute)) {
+		t.Fatalf("seeded provisioning_since = %v, want a stale clock", before.ProvisioningSince)
+	}
+
+	kube.PrependReactor("create", "jobs",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("totally reworded init failure")
+		})
+
+	code, body := adminAPIPost(t, srv, tok, "/api/admin/tenants/acme/resume", `{}`)
+	if code != http.StatusInternalServerError {
+		t.Fatalf("resume status = %d, want 500; body=%s", code, body)
+	}
+	got, err := h.store.GetTenantRepo(ctx, "acme", "acme", "boop")
+	if err != nil {
+		t.Fatalf("get row after resume: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingFailed {
+		t.Errorf("state = %q, want failed (stale-clock CAS missed)", got.OnboardingState)
+	}
+	if got.ProvisioningSince != nil {
+		t.Errorf("provisioning_since = %v after failed, want nil", got.ProvisioningSince)
+	}
+
+	events := boop1140AuditEvents(t, h, "acme")
+	if boop1140HasAction(events, reconcilerInitJobFailedAction) {
+		t.Errorf("admin resume emitted the reconciler-reserved action %q", reconcilerInitJobFailedAction)
+	}
+	ev := boop1140FindAction(t, events, "provision.resume.init_job.failed")
+	if ev.Actor != "github:9090" || ev.TargetID != "acme" {
+		t.Errorf("audit actor/target = %q/%q, want github:9090/acme", ev.Actor, ev.TargetID)
+	}
+	details := boop1140Details(t, ev)
+	if details["owner"] != "acme" || details["name"] != "boop" || details["step"] != "init_job" {
+		t.Errorf("audit repo/step = %+v, want step=init_job", details)
+	}
+	if errMsg, _ := details["error"].(string); !strings.Contains(errMsg, "totally reworded init failure") {
+		t.Errorf("audit error = %q, want the init Job failure", errMsg)
+	}
+	if got := boop1140HealthTenants(t, srv, tok); got != 1 {
+		t.Errorf("failed_provisioning_tenants = %d, want 1", got)
+	}
+}
+
+// F2: a completion callback landing during the pass moves the row to
+// ready before markRepoProvisioningFailed runs. The pre-pass snapshot
+// has a nil provisioning_since; the unconditional failed mark used to
+// overwrite the successful callback.
+func TestBOOP1140_ResumeCompletionCallbackNotOverwritten(t *testing.T) {
+	h, srv, tok, kube := boop1140Fixture(t)
+	ctx := context.Background()
+	before, err := h.store.GetTenantRepo(ctx, "acme", "acme", "boop")
+	if err != nil {
+		t.Fatalf("get row before resume: %v", err)
+	}
+	if before.ProvisioningSince != nil {
+		t.Fatalf("provisioning_since = %v, want nil to exercise the nil-since arm", before.ProvisioningSince)
+	}
+
+	kube.PrependReactor("create", "jobs",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			if err := h.CompleteTenantRepoOnboarding(ctx, "acme", "acme", "boop", ""); err != nil {
+				return true, nil, fmt.Errorf("completion callback: %w", err)
+			}
+			return true, nil, errors.New("submission lost the race")
+		})
+
+	code, body := adminAPIPost(t, srv, tok, "/api/admin/tenants/acme/resume", `{}`)
+	if code != http.StatusInternalServerError {
+		t.Fatalf("resume status = %d, want 500; body=%s", code, body)
+	}
+	got, err := h.store.GetTenantRepo(ctx, "acme", "acme", "boop")
+	if err != nil {
+		t.Fatalf("get row after resume: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingReady {
+		t.Errorf("state = %q, want ready (completion callback won)", got.OnboardingState)
+	}
+	if got.ProvisioningSince != nil {
+		t.Errorf("provisioning_since = %v after ready, want nil", got.ProvisioningSince)
+	}
+	if got := boop1140HealthTenants(t, srv, tok); got != 0 {
+		t.Errorf("failed_provisioning_tenants = %d, want 0", got)
+	}
+}
+
+// TRAP-1 + F4: pin the disjoint audit action vocabularies and the
+// typed step extraction so message wording cannot degrade an action
+// or make a resume row impersonate a reconciler verdict.
+func TestBOOP1140_AuditActionVocabularies(t *testing.T) {
+	steps := []string{"pvc", "lease", "init_job", "token", "tenant", "repo"}
+	resumeActions := []string{resumeReposFailedAction, resumeRepoOKAction}
+	for _, step := range steps {
+		action := resumeStepFailedAction(step)
+		resumeActions = append(resumeActions, action)
+		if !strings.HasPrefix(action, resumeProvisionAuditPrefix) {
+			t.Errorf("resume step action %q lacks prefix %q", action, resumeProvisionAuditPrefix)
+		}
+		if action == reconcilerInitJobFailedAction {
+			t.Errorf("resume step action %q collides with the reconciler verdict", action)
+		}
+		err := &provisionStepError{step: step, err: errors.New("arbitrary wording")}
+		if got := provisionStepOf(fmt.Errorf("wrapped: %w", err)); got != step {
+			t.Errorf("provisionStepOf(%q) = %q, want %q", step, got, step)
+		}
+	}
+	for _, action := range resumeActions {
+		if action == reconcilerInitJobFailedAction {
+			t.Errorf("resume action %q collides with the reconciler verdict", action)
+		}
+	}
+	// A bare error with init-Job wording gets the generic step: the
+	// step no longer comes from substring matching.
+	if got := provisionStepOf(errors.New("create init job failed")); got != "repo" {
+		t.Errorf("provisionStepOf(bare init job error) = %q, want repo", got)
 	}
 }

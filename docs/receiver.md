@@ -1922,14 +1922,16 @@ finishes.
 
 Operator visibility without `kubectl`:
 
-- Every repo's submission writes a `provision.repo.ok` audit row
+- Every repo's submission writes a `provision.resume.repo.ok` audit row
   (actor = the admin session, `target_id` = tenant id, details =
   owner, name, PVC, Lease, init Job name); a failed submission writes
-  `provision.<step>.failed` (step ∈ `pvc`, `lease`, `init_job`,
+  `provision.resume.<step>.failed` (step ∈ `pvc`, `lease`, `init_job`,
   `token`, `tenant`, `repo`) with the owner, name, and error, and
   marks that `tenant_repos` row `onboarding_state='failed'` so the
   admin tenant detail repos tab shows the problem immediately. A
-  repo-listing failure writes `provision.repos.failed`.
+  repo-listing failure writes `provision.resume.repos.failed`. The
+  `provision.resume.*` prefix is deliberately disjoint from the
+  reconciler's `provision.init_job.failed` verdict action.
 - When the reconciler later finds a terminal or vanished init Job,
   it marks the row `failed` and writes `provision.init_job.failed`
   with actor `system:onboarding-reconciler` and the failure reason in
