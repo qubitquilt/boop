@@ -1988,8 +1988,9 @@ Operator visibility without `kubectl`:
 - Every repo's submission writes a `provision.resume.repo.ok` audit row
   (actor = the admin session, `target_id` = tenant id, details =
   owner, name, PVC, Lease, init Job name); a failed submission writes
-  `provision.resume.<step>.failed` (step ∈ `pvc`, `lease`, `init_job`,
-  `token`, `tenant`, `repo`) with the owner, name, and error, and
+  `provision.resume.<step>.failed` (step ∈ `data`, `kube`, `namespace`,
+  `names`, `pvc`, `lease`, `init_job`, `token`, `tenant`, `repo`) with
+  the owner, name, and error, and
   marks that `tenant_repos` row `onboarding_state='failed'` so the
   admin tenant detail repos tab shows the problem immediately. A
   repo-listing failure writes `provision.resume.repos.failed`. The

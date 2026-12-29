@@ -4955,7 +4955,7 @@ components:
         Details: { type: string }
     AuditTargetType:
       type: string
-      enum: [config, feedback, rerun, install, tenant, platform]
+      enum: [config, feedback, rerun, install, tenant, platform, provision]
       description: The action namespace — the action's first dotted segment.
     KpiBlock:
       type: object

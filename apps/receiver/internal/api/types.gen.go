@@ -69,12 +69,13 @@ const (
 
 // Defines values for AuditTargetType.
 const (
-	AuditTargetTypeConfig   AuditTargetType = "config"
-	AuditTargetTypeFeedback AuditTargetType = "feedback"
-	AuditTargetTypeInstall  AuditTargetType = "install"
-	AuditTargetTypePlatform AuditTargetType = "platform"
-	AuditTargetTypeRerun    AuditTargetType = "rerun"
-	AuditTargetTypeTenant   AuditTargetType = "tenant"
+	AuditTargetTypeConfig    AuditTargetType = "config"
+	AuditTargetTypeFeedback  AuditTargetType = "feedback"
+	AuditTargetTypeInstall   AuditTargetType = "install"
+	AuditTargetTypePlatform  AuditTargetType = "platform"
+	AuditTargetTypeProvision AuditTargetType = "provision"
+	AuditTargetTypeRerun     AuditTargetType = "rerun"
+	AuditTargetTypeTenant    AuditTargetType = "tenant"
 )
 
 // Defines values for Bucket.
