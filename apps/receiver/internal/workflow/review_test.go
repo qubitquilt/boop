@@ -154,7 +154,7 @@ func enqueueReview(t *testing.T, orchestrator *Orchestrator, workflowID string, 
 	handle, err := dbos.Enqueue[TerminalOutcome, webhook.ReviewIntent](orchestrator.DBOS(),
 		ReviewQueue, ReviewWorkflowName, intent,
 		dbos.WithEnqueueWorkflowID(workflowID),
-		dbos.WithEnqueueQueuePartitionKey(intent.TenantID+"/"+intent.Repo),
+		dbos.WithEnqueueQueuePartitionKey(ReviewPartitionKey(intent)),
 	)
 	if err != nil {
 		t.Fatalf("enqueue the review workflow: %v", err)

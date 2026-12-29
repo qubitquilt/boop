@@ -32,8 +32,16 @@ import (
 const (
 	// ReviewQueue is the partitioned queue review workflows run on.
 	// Its partition key is the tenant/repo pair; partition concurrency
-	// 1 keeps two reviews of one repository in order (ADR-WORKFLOW-B-02).
+	// ReviewPartitionConcurrency allows up to ten reviews of one
+	// repository in flight at once (ADR-WORKFLOW-B-02).
 	ReviewQueue = "review"
+	// ReviewPartitionConcurrency is the maximum number of review
+	// workflows per {tenant_id}/{owner}/{repo} partition in flight at
+	// once. It is safe only with isolated working trees
+	// (BOOP_REPO_MODE=isolated), where reviews share no checkout and
+	// take no per-repo Lease; the tenant's concurrency budget still
+	// bounds each tenant's total in-flight reviews.
+	ReviewPartitionConcurrency = 10
 	// ReviewWorkflowName is the name the workflow is registered under.
 	// The queue runner looks a workflow up by this name, so it is the
 	// one value the enqueue side and the registration side share.
@@ -313,15 +321,15 @@ func ReviewOptions(submit SubmitEdge, s ReviewStore) []Option {
 
 func reviewOptionsWithRunner(runner *Runner) []Option {
 	return []Option{
-		WithQueue(ReviewQueue, dbos.WithPartitionConcurrency(1)),
+		WithQueue(ReviewQueue, dbos.WithPartitionConcurrency(ReviewPartitionConcurrency)),
 		WithWorkflow(runner.Workflow(), dbos.WithWorkflowName(ReviewWorkflowName)),
 	}
 }
 
 // ReviewPartitionKey returns the DBOS queue partition key for a review
 // intent: {tenant_id}/{owner}/{repo} with lowercased repository
-// coordinates (BOOP-526). Partition concurrency 1 on ReviewQueue keeps
-// reviews of the same repository serialized per tenant.
+// coordinates (BOOP-526). Partition concurrency on ReviewQueue bounds
+// how many reviews of the same repository run at once per tenant.
 func ReviewPartitionKey(intent webhook.ReviewIntent) string {
 	return fmt.Sprintf("%s/%s/%s",
 		intent.TenantID,
@@ -358,9 +366,9 @@ func (o *Orchestrator) EnqueueReview(_ context.Context, workflowID string, inten
 // CancelReview cancels a run's durable review workflow (#1602).
 //
 // A canceled run's workflow is still parked on its terminal receive, and
-// ReviewQueue runs one workflow per tenant/repo partition: until the
-// workflow is canceled, the next queued review for the repository can
-// never take the slot, whatever the run row or the Lease says.
+// ReviewQueue runs up to ReviewPartitionConcurrency workflows per
+// tenant/repo partition: until the workflow is canceled, it occupies
+// one of those slots, whatever the run row or the Lease says.
 //
 // DBOS cancels a running or enqueued workflow by setting its status to
 // CANCELLED and keeps its queue and partition key. A workflow that

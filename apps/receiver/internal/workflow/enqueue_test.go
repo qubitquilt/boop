@@ -145,3 +145,76 @@ func TestBOOP1602_CancelReviewNotFoundIsSentinel(t *testing.T) {
 		t.Errorf("CancelReview error = %v, want ErrReviewWorkflowNotFound", err)
 	}
 }
+
+// TestReviewPartitionConcurrency_AllowsTenReviewsPerRepo pins the
+// per-repo concurrency cap against a real DBOS instance: ten workflows
+// on one {tenant}/{owner}/{repo} partition submit concurrently while
+// the eleventh stays ENQUEUED, and starts once one of the ten finishes.
+func TestReviewPartitionConcurrency_AllowsTenReviewsPerRepo(t *testing.T) {
+	dsn := pgtest.Fresh(t, func(ctx context.Context, dsn string) error { return nil })
+	submit := newFakeSubmitEdge(1800)
+	rec := newRecordingStore()
+	runner := NewRunner(submit, rec)
+	// Register the same queue as ReviewOptions with a shorter polling
+	// interval so eleven workflows drain within seconds, not minutes.
+	orchestrator, err := New(context.Background(),
+		FromEnv(dsn, "boop-receiver-test", DefaultApplicationVersion), quietLogger(),
+		WithQueue(ReviewQueue,
+			dbos.WithPartitionConcurrency(ReviewPartitionConcurrency),
+			dbos.WithQueueBasePollingInterval(50*time.Millisecond)),
+		WithWorkflow(runner.Workflow(), dbos.WithWorkflowName(ReviewWorkflowName)),
+	)
+	if err != nil {
+		t.Fatalf("create the review orchestrator: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = orchestrator.Shutdown(ctx, 5*time.Second)
+	})
+
+	intents := make([]webhook.ReviewIntent, ReviewPartitionConcurrency+1)
+	for i := range intents {
+		intent := reviewIntentForTest()
+		intent.PRNumber = 100 + i
+		intents[i] = intent
+		enqueueReview(t, orchestrator, intent.WorkflowID(), intent)
+	}
+
+	waitForSubmit(t, submit, ReviewPartitionConcurrency)
+	submit.mu.Lock()
+	running := submit.calls
+	submit.mu.Unlock()
+	if running != ReviewPartitionConcurrency {
+		t.Fatalf("submit calls = %d, want %d", running, ReviewPartitionConcurrency)
+	}
+	eleventh := intents[ReviewPartitionConcurrency].WorkflowID()
+	handle, err := dbos.RetrieveWorkflow[TerminalOutcome](orchestrator.DBOS(), eleventh)
+	if err != nil {
+		t.Fatalf("RetrieveWorkflow(%s): %v", eleventh, err)
+	}
+	status, err := handle.GetStatus()
+	if err != nil {
+		t.Fatalf("GetStatus(%s): %v", eleventh, err)
+	}
+	if status.Status != dbos.WorkflowStatusEnqueued {
+		t.Errorf("eleventh workflow status = %q, want %q", status.Status, dbos.WorkflowStatusEnqueued)
+	}
+
+	for _, intent := range intents[:ReviewPartitionConcurrency] {
+		if err := dbos.Send(orchestrator.DBOS(), intent.WorkflowID(), string(store.StatusSucceeded), TerminalTopic(intent.JobName())); err != nil {
+			t.Fatalf("dbos.Send terminal for %s: %v", intent.JobName(), err)
+		}
+	}
+	waitForSubmit(t, submit, len(intents))
+	if err := dbos.Send(orchestrator.DBOS(), eleventh, string(store.StatusSucceeded), TerminalTopic(intents[ReviewPartitionConcurrency].JobName())); err != nil {
+		t.Fatalf("dbos.Send terminal for eleventh: %v", err)
+	}
+	outcome, err := handle.GetResult()
+	if err != nil {
+		t.Fatalf("eleventh workflow result: %v", err)
+	}
+	if outcome.RunID != intents[ReviewPartitionConcurrency].JobName() || outcome.Status != string(store.StatusSucceeded) {
+		t.Errorf("eleventh outcome = %+v, want {RunID:%s Status:succeeded}", outcome, intents[ReviewPartitionConcurrency].JobName())
+	}
+}
