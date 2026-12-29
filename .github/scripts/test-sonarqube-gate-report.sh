@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Contract test for sonarqube-gate-report.sh (#1666).
 #
-# Pins the auth header (Bearer token), non-2xx handling, and
-# projectKey parse with a stub curl that can simulate 4xx/5xx
-# failures and valid JSON responses without touching the network.
+# Uses a stub curl on PATH and a temp working directory containing a copy
+# of sonar-project.properties — the tracked file is never mutated.
+# The stub emulates curl -f's exit 22 on HTTP >= 400 and real curl's exit 0
+# (with body) when -f is absent, so dropping -f from sonar_get fails the test.
+# Scenarios (CONTRACT_SCENARIO) are split from HTTP status
+# (CONTRACT_HTTP_STATUS) and curl transport exit (CONTRACT_CURL_EXIT).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,42 +21,40 @@ fail() {
 
 [ -f "${SCRIPT}" ] || fail "sonarqube-gate-report.sh not found at ${SCRIPT}"
 [ -f "${PROPS}" ] || fail "sonar-project.properties not found at ${PROPS}"
-
 command -v jq >/dev/null 2>&1 || fail "jq is required to run this test"
 
-work="$(mktemp -d)"
-trap 'cp "${work}/orig-props" "${PROPS}" 2>/dev/null || true; rm -rf "${work}"' EXIT
-mkdir -p "${work}/bin" "${work}/home"
+EXPECTED_KEY="$(grep -E '^sonar\.projectKey=' "${PROPS}" | head -n1 | cut -d= -f2)"
+[ -n "${EXPECTED_KEY}" ] || fail "could not parse sonar.projectKey from ${PROPS}"
 
-# --- Stub curl -----------------------------------------------------------
-# Simulates curl -fsS --max-time 30 -H "Authorization: Bearer ..."
-# Exits 22 on HTTP 4xx/5xx (curl -f convention), 0 on 2xx with body.
-CALL_LOG="${work}/curlcalls"
-AUTH_LOG="${work}/auth"
-: > "${CALL_LOG}"
-: > "${AUTH_LOG}"
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+
+# Two temp working directories: one with the real properties copy, one with
+# no projectKey. Running the script inside them avoids touching the repo file.
+good_dir="${work}/good"
+nokey_dir="${work}/nokey"
+mkdir -p "${good_dir}" "${work}/bin"
+cp "${PROPS}" "${good_dir}/sonar-project.properties"
+mkdir -p "${nokey_dir}"
+grep -v '^sonar\.projectKey=' "${PROPS}" > "${nokey_dir}/sonar-project.properties"
 
 cat > "${work}/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 
 has_fail=0
-has_show_error=0
-max_time=""
-auth_header=""
+header=""
 url=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    -f | --fail)          has_fail=1;    shift ;;
-    -s)                   shift ;;
-    -S)                   has_show_error=1; shift ;;
-    --max-time)           max_time="${2:-}"; shift 2 ;;
+    -f | --fail) has_fail=1; shift ;;
+    -s | -S)     shift ;;
     -H | --header)
-      auth_header="${2:-}"
+      header="${2:-}"
       shift 2
       ;;
-    -o | --output | -w | --write-out | --max-time)
+    --max-time | -o | --output | -w | --write-out)
       shift 2
       ;;
     -[A-Za-z]*)
@@ -61,9 +62,8 @@ while [ "$#" -gt 0 ]; do
       while [ -n "${rest}" ]; do
         case "${rest}" in
           f*)  has_fail=1; rest="${rest#f}" ;;
-          s*)  rest="${rest#s}" ;;
-          S*)  has_show_error=1; rest="${rest#S}" ;;
-          *)   break ;;
+          s* | S*) rest="${rest#?}" ;;
+          *) echo "stub-curl: unexpected flag -${rest}" >&2; exit 2 ;;
         esac
       done
       shift
@@ -75,139 +75,161 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-printf '%s\n' "${auth_header}" >> "${CONTRACT_AUTH_LOG:-/dev/stderr}"
+printf '%s\n' "${header}" >> "${CONTRACT_HEADER_LOG}"
+printf '%s\n' "${url}" >> "${CONTRACT_URL_LOG}"
 
-case "${CONTRACT_MODE:-ok}" in
-  ok)
-    # Valid 200 response with minimal project_status JSON.
-    if [ "${url}" = *"qualitygates"* ]; then
-      printf '%s\n' '{"projectStatus":{"status":"OK","conditions":[]}}'
-    else
-      printf '%s\n' '{"total":0,"issues":[]}'
-    fi
-    exit 0
+# Transport failure (DNS refusal, connection reset) is independent of -f.
+if [ "${CONTRACT_SCENARIO:-ok}" = "network-error" ]; then
+  exit "${CONTRACT_CURL_EXIT:-7}"
+fi
+
+status=200
+case "${CONTRACT_SCENARIO:-ok}" in
+  ok) ;;
+  gate-fail)
+    case "${url}" in
+      *"/api/qualitygates/project_status?"*) status="${CONTRACT_HTTP_STATUS:-401}" ;;
+    esac
     ;;
-  401 | 403 | 500)
-    # Simulate curl -f on a non-2xx: exit 22, no body needed.
+  issues-retry)
+    # First issues call (inNewCodePeriod=true) is rejected; the fallback
+    # call without inNewCodePeriod returns 200.
+    case "${url}" in
+      *"/api/issues/search?"*"inNewCodePeriod=true"*) status="${CONTRACT_HTTP_STATUS:-400}" ;;
+    esac
+    ;;
+  issues-fail)
+    case "${url}" in
+      *"/api/issues/search?"*) status="${CONTRACT_HTTP_STATUS:-401}" ;;
+    esac
+    ;;
+  *) echo "stub-curl: unknown scenario '${CONTRACT_SCENARIO}'" >&2; exit 2 ;;
+esac
+
+if [ "${status}" -ge 400 ]; then
+  # curl -f turns a 4xx/5xx into exit 22 with no body; without -f, curl
+  # exits 0 and prints the error body. That difference is what pins -f.
+  if [ "${has_fail}" -eq 1 ]; then
     exit 22
+  fi
+  printf '{"error":"HTTP %s"}\n' "${status}"
+  exit 0
+fi
+
+case "${url}" in
+  *"/api/qualitygates/project_status?"*)
+    printf '%s\n' '{"projectStatus":{"status":"OK","conditions":[]}}'
     ;;
-  network-error)
-    # Simulate curl failure before receiving any response (e.g., DNS,
-    # connection refused). curl exits 2 on a bad hostname, 7 on ECONNREFUSED.
-    exit "${CONTRACT_EXIT_CODE:-2}"
+  *"/api/issues/search?"*)
+    printf '%s\n' '{"total":1,"issues":[{"key":"ISSUE-1","rule":"ts:S1234","severity":"MAJOR","type":"BUG","status":"OPEN","component":"boop:src/a.ts","line":10,"message":"example","effort":"5min","debt":"5min","tags":[]}]}'
     ;;
+  *) echo "stub-curl: unexpected URL '${url}'" >&2; exit 2 ;;
 esac
 STUB
 chmod +x "${work}/bin/curl"
 
-# --- Expected projectKey from the repo's sonar-project.properties -----
-EXPECTED_KEY="$(grep -E '^sonar\.projectKey=' "${PROPS}" | head -n1 | cut -d= -f2)"
-[ -n "${EXPECTED_KEY}" ] || fail "could not parse sonar.projectKey from ${PROPS}"
+# run_report <label> <cwd> <scenario> [http-status] [curl-exit]
+# Captures stderr and stdout separately; echoes the exit status.
+run_report() {
+  local label="$1" cwd="$2" scenario="$3"
+  local status="${4:-401}" curl_exit="${5:-7}"
+  local header_log="${work}/${label}.headers"
+  local url_log="${work}/${label}.urls"
+  : > "${header_log}"
+  : > "${url_log}"
 
-# === Test 1: Auth header carries Bearer token =============================
-auth_log="${work}/auth-header-check"
-true > "${auth_log}"
-CONTRACT_MODE=ok \
-CONTRACT_AUTH_LOG="${auth_log}" \
-SONAR_TOKEN="test-token-abc123" \
-SONAR_HOST_URL="https://sonar.example.com" \
-GITHUB_STEP_SUMMARY="${work}/summary-auth" \
-PATH="${work}/bin:${PATH}" \
-  bash "${SCRIPT}" > /dev/null 2>&1 || true
-
-grep -qF 'Authorization: Bearer test-token-abc123' "${auth_log}" \
-  || fail "auth header does not contain Bearer token; got: $(<"${auth_log}")"
-echo "ok: auth header carries Bearer token"
-
-# === Test 2: projectKey parse is pinned to sonar-project.properties =======
-# The script must read the real properties file; substituting it with a
-# different value would change the reported projectKey.
-CONTRACT_MODE=ok \
-SONAR_TOKEN="test-token" \
-SONAR_HOST_URL="https://sonar.example.com" \
-GITHUB_STEP_SUMMARY="${work}/summary-key" \
-PATH="${work}/bin:${PATH}" \
-  bash "${SCRIPT}" > /dev/null 2>&1 || true
-
-summary_text="$(< "${work}/summary-key")"
-echo "${summary_text}" | grep -qF "${EXPECTED_KEY}" \
-  || fail "summary does not contain expected projectKey '${EXPECTED_KEY}': ${summary_text}"
-echo "ok: projectKey parsed from sonar-project.properties"
-
-# === Test 3: Non-2xx API response fails the step ========================
-# A 401/403/500 from the quality-gates endpoint must exit 1, not 0.
-rc=0
-CONTRACT_MODE=401 \
-  SONAR_TOKEN="bad-token" \
-  SONAR_HOST_URL="https://sonar.example.com" \
-  GITHUB_STEP_SUMMARY="${work}/summary-401" \
-  PATH="${work}/bin:${PATH}" \
-    bash "${SCRIPT}" > /dev/null 2>&1 || rc=$?
-
-[ "${rc}" -ne 0 ] || fail "401 response should have exited non-zero, got ${rc}"
-echo "ok: 401 from API fails the step (exit ${rc})"
-
-# === Test 4: Non-2xx writes ::error:: to job summary =====================
-CONTRACT_MODE=401 \
-  SONAR_TOKEN="bad-token" \
-  SONAR_HOST_URL="https://sonar.example.com" \
-  GITHUB_STEP_SUMMARY="${work}/summary-401" \
-  PATH="${work}/bin:${PATH}" \
-    bash "${SCRIPT}" 2>&1 || true
-
-grep -q '::error::' "${work}/summary-401" \
-  || fail "401 failure did not write ::error:: annotation to summary:
-$(<"${work}/summary-401")"
-echo "ok: 401 failure writes ::error:: annotation"
-
-# === Test 5: 500 response also fails the step =============================
-rc=0
-CONTRACT_MODE=500 \
-  SONAR_TOKEN="valid-but-server-errs" \
-  SONAR_HOST_URL="https://sonar.example.com" \
-  GITHUB_STEP_SUMMARY="${work}/summary-500" \
-  PATH="${work}/bin:${PATH}" \
-    bash "${SCRIPT}" > /dev/null 2>&1 || rc=$?
-
-[ "${rc}" -ne 0 ] || fail "500 response should have exited non-zero, got ${rc}"
-echo "ok: 500 from API fails the step (exit ${rc})"
-
-# === Test 6: Network error fails the step ================================
-rc=0
-CONTRACT_MODE=network-error \
-  CONTRACT_EXIT_CODE=7 \
-  SONAR_TOKEN="valid-token" \
-  SONAR_HOST_URL="https://sonar.example.com" \
-  GITHUB_STEP_SUMMARY="${work}/summary-net" \
-  PATH="${work}/bin:${PATH}" \
-    bash "${SCRIPT}" > /dev/null 2>&1 || rc=$?
-
-[ "${rc}" -ne 0 ] || fail "network error should have exited non-zero, got ${rc}"
-echo "ok: network error fails the step (exit ${rc})"
-
-# === Test 7: Missing projectKey fails with ::error:: ======================
-# Copy the real properties, replace with one missing projectKey, then
-# restore synchronously (no trap needed).
-cp "${PROPS}" "${work}/orig-props"
-grep -v '^sonar\.projectKey=' "${PROPS}" > "${work}/no-key-props"
-mv "${work}/no-key-props" "${PROPS}"  # swap into place before running
-
-run_without_key() {
-  # No `set -e` here: we need `|| echo` to fire after a non-zero exit.
   local rc
-  CONTRACT_MODE=ok \
-    SONAR_TOKEN="test-token" \
-    SONAR_HOST_URL="https://sonar.example.com" \
-    GITHUB_STEP_SUMMARY="${work}/summary-nokey" \
+  ( cd "${cwd}" && \
+    CONTRACT_SCENARIO="${scenario}" \
+    CONTRACT_HTTP_STATUS="${status}" \
+    CONTRACT_CURL_EXIT="${curl_exit}" \
+    CONTRACT_HEADER_LOG="${header_log}" \
+    CONTRACT_URL_LOG="${url_log}" \
+    SONAR_TOKEN="${CONTRACT_TOKEN:-test-token}" \
+    SONAR_HOST_URL="${CONTRACT_HOST_URL:-https://sonar.example.com}" \
+    GITHUB_STEP_SUMMARY="${work}/${label}.summary" \
     PATH="${work}/bin:${PATH}" \
-    bash "${SCRIPT}" > /dev/null 2>&1 && rc=0 || rc=$?
-  # Restore original properties file before reporting the result.
-  cp "${work}/orig-props" "${PROPS}"
+    bash "${SCRIPT}" ) \
+      > "${work}/${label}.stdout" 2> "${work}/${label}.stderr" && rc=0 || rc=$?
   printf '%s' "${rc}"
 }
 
-out="$(run_without_key)"
-[ "${out}" != "0" ] || fail "missing projectKey should have exited non-zero, got 0"
-echo "ok: missing projectKey fails with exit 1"
+assert_line() {
+  local label="$1" file="$2" want="$3"
+  grep -qF "${want}" "${file}" \
+    || fail "${label}: expected '${want}' in ${file}:\n$(cat "${file}")"
+}
 
-echo "PASS: sonarqube-gate-report.sh contract verified (auth header, projectKey parse, non-2xx handling, network error)"
+assert_absent() {
+  local label="$1" file="$2" unwanted="$3"
+  if grep -qF "${unwanted}" "${file}"; then
+    fail "${label}: unexpected '${unwanted}' in ${file}:\n$(cat "${file}")"
+  fi
+}
+
+# === Test 1: happy path exits 0 and sends the Bearer token ================
+rc="$(CONTRACT_TOKEN="test-token-abc123" run_report happy "${good_dir}" ok)"
+[ "${rc}" = "0" ] || fail "happy path should exit 0, got ${rc}:\n$(cat "${work}/happy.stderr")"
+assert_line "happy" "${work}/happy.headers" "Authorization: Bearer test-token-abc123"
+echo "ok: happy path exits 0 and sends the Bearer token"
+
+# === Test 2: projectKey parse is pinned to sonar-project.properties =======
+assert_line "happy" "${work}/happy.summary" "Project: \`${EXPECTED_KEY}\`"
+assert_line "happy" "${work}/happy.urls" "/api/qualitygates/project_status?projectKey=${EXPECTED_KEY}"
+echo "ok: projectKey parsed from sonar-project.properties"
+
+# === Test 3: 401 from the quality-gates endpoint fails the step ===========
+rc="$(run_report gate-401 "${good_dir}" gate-fail 401)"
+[ "${rc}" = "1" ] || fail "401 quality-gates response should exit 1, got ${rc}"
+assert_line "gate-401" "${work}/gate-401.stderr" "::error::Could not read quality gate status from SonarQube"
+echo "ok: 401 quality-gates response fails the step with ::error::"
+
+# === Test 4: failure reason (not workflow-command syntax) in summary ======
+assert_line "gate-401" "${work}/gate-401.summary" "Could not read quality gate status from SonarQube"
+assert_absent "gate-401" "${work}/gate-401.summary" "::error::"
+echo "ok: failure reason written to job summary without ::error:: prefix"
+
+# === Test 5: 500 from the quality-gates endpoint fails the step ============
+rc="$(run_report gate-500 "${good_dir}" gate-fail 500)"
+[ "${rc}" = "1" ] || fail "500 quality-gates response should exit 1, got ${rc}"
+echo "ok: 500 quality-gates response fails the step"
+
+# === Test 6: network error (curl transport failure) fails the step ========
+rc="$(run_report net-error "${good_dir}" network-error 401 7)"
+[ "${rc}" = "1" ] || fail "network error should exit 1, got ${rc}"
+assert_line "net-error" "${work}/net-error.stderr" "::error::Could not read quality gate status from SonarQube"
+echo "ok: network error fails the step with ::error::"
+
+# === Test 7: inNewCodePeriod retry and open-issues branch ================
+rc="$(run_report issues-retry "${good_dir}" issues-retry 400)"
+[ "${rc}" = "0" ] || fail "issues fallback should exit 0, got ${rc}:\n$(cat "${work}/issues-retry.stderr")"
+assert_line "issues-retry" "${work}/issues-retry.summary" "#### Open issues (new code where available)"
+assert_line "issues-retry" "${work}/issues-retry.summary" "ISSUE-1"
+first_issues="$(grep '/api/issues/search?' "${work}/issues-retry.urls" | head -n1)"
+second_issues="$(grep '/api/issues/search?' "${work}/issues-retry.urls" | sed -n '2p')"
+case "${first_issues}" in
+  *"inNewCodePeriod=true"*) ;;
+  *) fail "first issues call should try inNewCodePeriod=true: ${first_issues}" ;;
+esac
+case "${second_issues}" in
+  *"inNewCodePeriod="*) fail "fallback issues call should drop inNewCodePeriod: ${second_issues}" ;;
+esac
+echo "ok: inNewCodePeriod fallback and open-issues branch verified"
+
+# === Test 8: hard failure on both issues calls ===============
+rc="$(run_report issues-fail "${good_dir}" issues-fail 401)"
+[ "${rc}" = "1" ] || fail "issues API failure should exit 1, got ${rc}"
+assert_line "issues-fail" "${work}/issues-fail.stderr" "::error::Could not read open issues from SonarQube"
+assert_line "issues-fail" "${work}/issues-fail.summary" "Could not read open issues from SonarQube"
+assert_absent "issues-fail" "${work}/issues-fail.summary" "::error::"
+echo "ok: open-issues failure fails the step with ::error:: and plain summary reason"
+
+# === Test 9: missing projectKey fails with ::error:: ======================
+rc="$(run_report no-key "${nokey_dir}" ok)"
+[ "${rc}" = "1" ] || fail "missing projectKey should exit 1, got ${rc}"
+assert_line "no-key" "${work}/no-key.stderr" "::error::sonar.projectKey missing from sonar-project.properties"
+assert_line "no-key" "${work}/no-key.summary" "sonar.projectKey missing from sonar-project.properties"
+assert_absent "no-key" "${work}/no-key.summary" "::error::"
+echo "ok: missing projectKey fails with ::error:: (tracked properties file untouched)"
+
+echo "PASS: sonarqube-gate-report.sh contract verified (auth header, projectKey parse, non-2xx handling, issues fallback, network error)"
