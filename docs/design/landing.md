@@ -30,10 +30,9 @@ see [README.md design principle 5](./README.md#design-principles).)
 │   on every pull request.               (accent line)     │
 │   subline                    [Get Boop] [sample review]  │
 ├──────────────────────────────────────────────────────────┤
-│ 02 · INSIDE A REVIEW   (#artifact)                      │
-│   [PR summary card]        [Workspace & Factory card]      │
-├──────────────────────────────────────────────────────────┤
 │ 01 HOW IT WORKS       Install · Open a PR · Read         │
+│ 02 · Inside a review  (#artifact)                       │
+│   [PR summary card]        [Knowledge, Tickets & Plans]   │
 │ 03 THE HONEST LIST     what Boop will not do             │
 │ 04 BEYOND REVIEW    memory: ledger · summaries · learnings│
 │ 05 PRICING            Free · Team · Business · Enterprise  │
@@ -102,21 +101,21 @@ sitting on the right at ≥1024px, wash behind everything.
 
 ## Section 3 — Artifact grid (the proof)
 
-A static two-card grid in a bordered card (10px radius, one
-elevation) that fills the width below the hero. Section eyebrow
-`02 · INSIDE A REVIEW`, heading "What Boop actually leaves behind.",
-lead "Severity tiers, line-pinned rationale, and suggested fixes — plus a
-workspace where your repo conventions compound across reviews."
+A two-column grid of `.artifact-card` cards (4px radius,
+`--boop-radius-lg`) that fills the width below the hero. Section
+eyebrow `02 · Inside a review`, heading "What Boop actually leaves
+behind.", lead "Severity tiers, line-pinned rationale, and suggested
+fixes — plus a workspace where your repo conventions compound across
+reviews."
 
-- **Left card:** a real `## 🐾 BoopPr Review Summary` on a PR (#142
-  `feat(auth): rotate session signing key`) — finding pills (1
-  Blocking, 1 Follow-up, 1 Optional), a diff snippet showing the
-  key-rotated line, and a `Blocking · Key rotation outage` finding
-  with rationale.
-- **Right card:** the Workspace & Factory card (Knowledge, Tickets &
-  Goals, Plan & Review) showing the beyond-PR memory story.
-
-Caption under the grid: `Real output. Nothing staged.`
+- **Left card:** `BoopPr Review Summary` — PR #142
+  (`feat(auth): rotate session signing key`) — the Live badge, finding
+  pills (1 Blocking, 1 Follow-up, 1 Optional), a diff snippet on
+  `apps/receiver/internal/auth/session.go:84` showing the key-rotated
+  line, and a `Blocking · Key rotation outage` finding with rationale.
+- **Right card:** `Knowledge, Tickets & Plans` — the Workspace card
+  (Knowledge, Tickets & Goals, Plan & Review) showing the beyond-PR
+  memory story.
 
 ## Section 4 — 01 · How it works
 
@@ -134,21 +133,14 @@ Plus the re-review footnote: `Re-review on demand: comment
 @BoopPr review on any PR. Boop re-reads only what changed since his
 last pass.`
 
-## Section 5 — 02 · What Boop surfaces
-
-Eyebrow `02 · WHAT BOOP SURFACES`, heading "Every finding, labeled",
-lead "Three tiers. The author decides what each is worth." Left, the
-tier table; right, the inline-comment sample. The tier dots are the
-only color in the section.
-
-## Section 6 — 03 · What Boop will not do
+## Section 5 — 03 · What Boop will not do
 
 Eyebrow `03 · THE HONEST LIST`, heading "What Boop will not do",
 lead "Promises that are specific get kept." Two-column list of five
 items, each prefixed with a ✕ in `--boop-blocking`. This stays the
 conversion lever for senior engineers — above pricing on purpose.
 
-## Section 7 — 04 · Beyond review, 05 · Pricing (#460)
+## Section 6 — 04 · Beyond review, 05 · Pricing (#460)
 
 Eyebrow `04 · BEYOND REVIEW`: the code-intelligence memory
 story (findings ledger, per-PR summaries, repo learnings)
@@ -163,7 +155,7 @@ Cards are flat - no mascot, per the usage cap. Prices
 published after the #467 re-validation (30-day measured
 average $0.028/review); see docs/pricing.md.
 
-## Section 8 — 06 · What happens next
+## Section 7 — 06 · What happens next
 
 Eyebrow `06 · WHAT HAPPENS NEXT`, heading "Install, and get your
 workspace ready right away.", lead "Installing the GitHub App creates
@@ -171,7 +163,7 @@ your workspace and puts it in the operator queue. Sign in right away
 to configure repos, knowledge, and settings while activation
 completes." (`<WhatHappensNext />`, `id="next"`, in `sections.tsx`.)
 
-## Section 9 — Final CTA
+## Section 8 — Final CTA
 
 Centered band on the banner gradient (`--boop-gradient-banner`),
 1px `--boop-border` on top. Headline **Get Boop on your next PR.**
@@ -183,7 +175,7 @@ inline instead, where the absolute offset would collide with the
 What happens next section above. Footnote:
 `Five minutes to install. First review on your next PR.`
 
-## Section 10 — Footer
+## Section 9 — Footer
 
 Wordmark and a Docs / Pricing / Sign in / GitHub link row on the
 left, `© 2026 Qubitquilt · Terms · Privacy · Status` on the right.
