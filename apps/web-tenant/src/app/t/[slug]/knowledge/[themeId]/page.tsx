@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   Alert,
@@ -23,6 +23,7 @@ import type {
   Ticket,
 } from "@boop/api-client/tenant";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
+import { tenantActionError } from "@/lib/action-error";
 import { tenantApi } from "@/lib/client-api";
 import {
   GOAL_STATE_LABELS,
@@ -36,6 +37,29 @@ import {
   ticketStateLabel,
 } from "@/lib/tickets";
 import { collectThemePRs, prRefHref } from "./_theme-prs";
+
+/** Bounded number of goal plans inspected for pull requests. */
+const PLAN_GOAL_LIMIT = 5;
+
+type Section<T> = {
+  data: T;
+  error: string | null;
+  loaded: boolean;
+};
+
+type ThemeSections = {
+  theme: Section<Theme | null>;
+  entries: Section<KnowledgeEntry[]>;
+  tickets: Section<{ tickets: Ticket[]; truncated: boolean }>;
+  goals: Section<Goal[]>;
+};
+
+const INITIAL_SECTIONS: ThemeSections = {
+  theme: { data: null, error: null, loaded: false },
+  entries: { data: [], error: null, loaded: false },
+  tickets: { data: { tickets: [], truncated: false }, error: null, loaded: false },
+  goals: { data: [], error: null, loaded: false },
+};
 
 /**
  * Theme detail page (#1065).
@@ -56,19 +80,11 @@ export default function ThemeDetailPage(props: {
   const slug = decodeUrlSegment(params.slug);
   const themeId = decodeUrlSegment(params.themeId);
 
-  const [theme, setTheme] = useState<Theme | null>(null);
-  const [themeError, setThemeError] = useState<string | null>(null);
-  const [themeLoaded, setThemeLoaded] = useState(false);
-  const [entries, setEntries] = useState<KnowledgeEntry[]>([]);
-  const [entriesError, setEntriesError] = useState<string | null>(null);
-  const [entriesLoaded, setEntriesLoaded] = useState(false);
-  const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [ticketsTruncated, setTicketsTruncated] = useState(false);
-  const [ticketsError, setTicketsError] = useState<string | null>(null);
-  const [ticketsLoaded, setTicketsLoaded] = useState(false);
-  const [goals, setGoals] = useState<Goal[]>([]);
-  const [planItems, setPlanItems] = useState<PlanItem[]>([]);
-  const [prsError, setPrsError] = useState<string | null>(null);
+  const [sections, setSections] = useState<ThemeSections>(INITIAL_SECTIONS);
+  const [planResult, setPlanResult] = useState<{
+    items: PlanItem[];
+    notice: string | null;
+  }>({ items: [], notice: null });
 
   useEffect(() => {
     let active = true;
@@ -83,51 +99,49 @@ export default function ThemeDetailPage(props: {
         ]);
       if (!active) return;
 
-      const resolvedTheme =
-        themesRes.status === "fulfilled"
-          ? (themesRes.value.themes.find((one) => one.id === themeId) ?? null)
-          : null;
-      setTheme(resolvedTheme);
-      setThemeError(
-        themesRes.status === "rejected"
-          ? "We could not load this theme."
-          : resolvedTheme === null
-            ? "This theme is not in this workspace."
-            : null,
+      const themeOutcome = resolveTheme(themesRes, themeId);
+      const entries = sectionOf(
+        entriesRes,
+        [] as KnowledgeEntry[],
+        (body) => body.entries ?? [],
+        "load knowledge entries",
       );
-      setThemeLoaded(true);
+      const ticketsSection = sectionOf(
+        ticketsRes,
+        { tickets: [] as Ticket[], truncated: false },
+        (value) => value,
+        "load theme tickets",
+      );
+      const goals = sectionOf(
+        goalsRes,
+        [] as Goal[],
+        (body) => body.goals ?? [],
+        "load goals",
+      );
 
-      setEntries(entriesRes.status === "fulfilled" ? (entriesRes.value.entries ?? []) : []);
-      setEntriesError(
-        entriesRes.status === "rejected"
-          ? "We could not load this theme's knowledge entries."
-          : null,
-      );
-      setEntriesLoaded(true);
-
-      const themeTickets = ticketsRes.status === "fulfilled" ? ticketsRes.value.tickets : [];
-      setTickets(themeTickets);
-      setTicketsTruncated(
-        ticketsRes.status === "fulfilled" ? ticketsRes.value.truncated : false,
-      );
-      setTicketsError(
-        ticketsRes.status === "rejected"
-          ? "We could not load this theme's tickets."
-          : null,
-      );
-      setTicketsLoaded(true);
-
-      const goalsList = goalsRes.status === "fulfilled" ? (goalsRes.value.goals ?? []) : [];
-      setGoals(goalsList);
+      setSections({
+        theme: {
+          data: themeOutcome.theme,
+          error: themeOutcome.error,
+          loaded: true,
+        },
+        entries,
+        tickets: {
+          data: ticketsSection.data,
+          error: ticketsSection.error,
+          loaded: true,
+        },
+        goals,
+      });
 
       // Pull requests come only from attributed entries and from plan
       // items under the goals this theme (or its tickets) serves.
       const goalIds = new Set<string>();
-      if (resolvedTheme?.goal_id) goalIds.add(resolvedTheme.goal_id);
-      for (const ticket of themeTickets) {
+      if (themeOutcome.theme?.goal_id) goalIds.add(themeOutcome.theme.goal_id);
+      for (const ticket of ticketsSection.data.tickets) {
         if (ticket.goal_id) goalIds.add(ticket.goal_id);
       }
-      const ids = [...goalIds].slice(0, 5);
+      const ids = [...goalIds].slice(0, PLAN_GOAL_LIMIT);
       if (ids.length === 0) return;
 
       const planResults = await Promise.allSettled(
@@ -135,22 +149,21 @@ export default function ThemeDetailPage(props: {
       );
       if (!active) return;
       const items: PlanItem[] = [];
-      let planFailed = false;
+      const notices: string[] = [];
       for (const result of planResults) {
         if (result.status !== "fulfilled") {
-          planFailed = true;
+          notices.push(tenantActionError(result.reason, "load goal plans"));
           continue;
         }
         for (const item of result.value.plan?.items ?? []) {
           if (item.theme_id === themeId) items.push(item);
         }
       }
-      setPlanItems(items);
-      if (planFailed) {
-        setPrsError(
-          "Some goal plans could not be loaded, so their pull requests may be missing.",
-        );
-      }
+      if (goalIds.size > PLAN_GOAL_LIMIT) notices.push(planTruncatedNotice());
+      setPlanResult({
+        items,
+        notice: notices.length > 0 ? notices.join(" ") : null,
+      });
     })();
     return () => {
       active = false;
@@ -164,10 +177,12 @@ export default function ThemeDetailPage(props: {
     `/t/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticketId)}`;
   const goalHref = (goalId: string) =>
     `/t/${encodeURIComponent(slug)}/goals/${encodeURIComponent(goalId)}`;
+  const theme = sections.theme.data;
+  const entries = sections.entries.data;
   const visibleEntries = visibleKnowledgeEntries(entries);
-  const prs = collectThemePRs(entries, planItems);
+  const prs = collectThemePRs(entries, planResult.items);
   const servedGoal = theme?.goal_id
-    ? (goals.find((one) => one.id === theme.goal_id) ?? null)
+    ? (sections.goals.data.find((one) => one.id === theme.goal_id) ?? null)
     : null;
 
   return (
@@ -181,16 +196,15 @@ export default function ThemeDetailPage(props: {
         </Link>
       </div>
 
-      {themeError ? (
+      {sections.theme.error ? (
         <Alert variant="destructive" role="alert">
-          <AlertDescription>{themeError}</AlertDescription>
+          <AlertDescription>{sections.theme.error}</AlertDescription>
         </Alert>
       ) : null}
 
-      {!themeLoaded ? (
-        <Skeleton className="h-24 w-full" />
-      ) : theme ? (
+      {sections.theme.loaded && theme ? (
         <Surface
+          data-testid="theme-header"
           header={
             <SurfaceHeaderTitle
               title={theme.title}
@@ -208,6 +222,7 @@ export default function ThemeDetailPage(props: {
 
       {/* The entries lead: a theme page opens on what Boop learned. */}
       <Surface
+        data-testid="knowledge-entries-section"
         header={
           <SurfaceHeaderTitle
             title="Knowledge entries"
@@ -215,19 +230,13 @@ export default function ThemeDetailPage(props: {
           />
         }
       >
-        {entriesError ? (
-          <Alert variant="destructive" role="alert">
-            <AlertDescription>{entriesError}</AlertDescription>
-          </Alert>
-        ) : !entriesLoaded ? (
-          <Skeleton className="h-24 w-full" />
-        ) : visibleEntries.length === 0 ? (
-          <p className="m-0 text-sm text-muted-foreground">
-            No attributed knowledge entries yet. Entries appear here once a
-            learning run records something under this theme with its run
-            provenance.
-          </p>
-        ) : (
+        <SectionBody
+          error={sections.entries.error}
+          loaded={sections.entries.loaded}
+          empty={visibleEntries.length === 0}
+          emptyMessage="No attributed knowledge entries yet. Entries appear here once a learning run records something under this theme with its run provenance."
+          skeletonClassName="h-24 w-full"
+        >
           <KnowledgeEntryList
             entries={entries}
             themeTitle={theme?.title}
@@ -236,11 +245,12 @@ export default function ThemeDetailPage(props: {
             goalHref={goalHref}
             prHref={(ref) => prRefHref(ref) ?? undefined}
           />
-        )}
+        </SectionBody>
       </Surface>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Surface
+          data-testid="theme-tickets-section"
           header={
             <SurfaceHeaderTitle
               title="Tickets"
@@ -248,25 +258,22 @@ export default function ThemeDetailPage(props: {
             />
           }
         >
-          {ticketsError ? (
-            <Alert variant="destructive" role="alert">
-              <AlertDescription>{ticketsError}</AlertDescription>
-            </Alert>
-          ) : !ticketsLoaded ? (
-            <Skeleton className="h-16 w-full" />
-          ) : tickets.length === 0 ? (
-            <p className="m-0 text-sm text-muted-foreground">
-              No tickets matched to this theme yet.
-            </p>
-          ) : (
+          <SectionBody
+            error={sections.tickets.error}
+            loaded={sections.tickets.loaded}
+            empty={sections.tickets.data.tickets.length === 0}
+            emptyMessage="No tickets matched to this theme yet."
+            skeletonClassName="h-16 w-full"
+          >
             <div className="flex flex-col gap-2">
-              {ticketsTruncated ? (
+              {sections.tickets.data.truncated ? (
                 <p className="m-0 text-xs text-muted-foreground">
-                  Showing the first page of tickets; older tickets are not listed.
+                  Showing the first page of tickets; older tickets are not
+                  listed.
                 </p>
               ) : null}
               <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
-                {tickets.map((ticket) => (
+                {sections.tickets.data.tickets.map((ticket) => (
                   <li
                     key={ticket.id}
                     data-testid="theme-ticket"
@@ -290,10 +297,11 @@ export default function ThemeDetailPage(props: {
                 ))}
               </ul>
             </div>
-          )}
+          </SectionBody>
         </Surface>
 
         <Surface
+          data-testid="theme-goal-section"
           header={
             <SurfaceHeaderTitle
               title="Goal it serves"
@@ -301,6 +309,11 @@ export default function ThemeDetailPage(props: {
             />
           }
         >
+          {sections.goals.error ? (
+            <Alert variant="destructive" role="alert">
+              <AlertDescription>{sections.goals.error}</AlertDescription>
+            </Alert>
+          ) : null}
           {theme?.goal_id ? (
             servedGoal ? (
               <div className="flex min-w-0 flex-col gap-2">
@@ -315,10 +328,7 @@ export default function ThemeDetailPage(props: {
                     {GOAL_STATE_LABELS[servedGoal.state]}
                   </Badge>
                   <span className="font-mono">
-                    {formatCriteriaProgress(
-                      servedGoal.state === "met" ? servedGoal.criteria.length : 0,
-                      servedGoal.criteria.length,
-                    )}
+                    {formatCriteriaProgress(0, servedGoal.criteria.length)}
                   </span>
                 </div>
               </div>
@@ -339,6 +349,7 @@ export default function ThemeDetailPage(props: {
       </div>
 
       <Surface
+        data-testid="theme-prs-section"
         header={
           <SurfaceHeaderTitle
             title="Pull requests"
@@ -346,9 +357,9 @@ export default function ThemeDetailPage(props: {
           />
         }
       >
-        {prsError ? (
+        {planResult.notice ? (
           <Alert variant="destructive" role="alert">
-            <AlertDescription>{prsError}</AlertDescription>
+            <AlertDescription>{planResult.notice}</AlertDescription>
           </Alert>
         ) : null}
         {prs.length === 0 ? (
@@ -383,6 +394,76 @@ export default function ThemeDetailPage(props: {
       </Surface>
     </PageContainer>
   );
+}
+
+/**
+ * The one fail-closed render shape for a loaded section: error, loading,
+ * empty, or content. A failed lookup is always visible and never erases
+ * the sections around it.
+ */
+function SectionBody({
+  error,
+  loaded,
+  empty,
+  emptyMessage,
+  skeletonClassName,
+  children,
+}: {
+  error: string | null;
+  loaded: boolean;
+  empty: boolean;
+  emptyMessage: string;
+  skeletonClassName: string;
+  children: ReactNode;
+}) {
+  if (error) {
+    return (
+      <Alert variant="destructive" role="alert">
+        <AlertDescription>{error}</AlertDescription>
+      </Alert>
+    );
+  }
+  if (!loaded) return <Skeleton className={skeletonClassName} />;
+  if (empty) {
+    return <p className="m-0 text-sm text-muted-foreground">{emptyMessage}</p>;
+  }
+  return <>{children}</>;
+}
+
+/** A settled request becomes a section with its own error or data. */
+function sectionOf<R, T>(
+  result: PromiseSettledResult<R>,
+  empty: T,
+  read: (value: R) => T,
+  action: string,
+): Section<T> {
+  if (result.status === "fulfilled") {
+    return { data: read(result.value), error: null, loaded: true };
+  }
+  return {
+    data: empty,
+    error: tenantActionError(result.reason, action),
+    loaded: true,
+  };
+}
+
+/** Distinguish a failed themes lookup from an unknown theme id. */
+function resolveTheme(
+  result: PromiseSettledResult<{ themes: Theme[] }>,
+  themeId: string,
+): { theme: Theme | null; error: string | null } {
+  if (result.status === "rejected") {
+    return { theme: null, error: tenantActionError(result.reason, "load theme") };
+  }
+  const theme = result.value.themes.find((one) => one.id === themeId) ?? null;
+  if (!theme) {
+    return { theme: null, error: "This theme is not in this workspace." };
+  }
+  return { theme, error: null };
+}
+
+function planTruncatedNotice(): string {
+  return `Only the first ${PLAN_GOAL_LIMIT} goal plans were checked, so pull requests from other goals may be missing.`;
 }
 
 /** Tickets with this theme, following the cursor while there are more pages. */

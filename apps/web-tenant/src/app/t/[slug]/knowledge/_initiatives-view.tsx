@@ -20,10 +20,10 @@ import {
 /**
  * The Initiatives view of the Knowledge page (#1065).
  *
- * It is the goal hierarchy the tenant built, with progress read only
- * from the goal's workspace-controlled state and its acceptance
- * criteria. No claim is generated: a goal with no measured results
- * shows its state and criteria count, never an inferred pass rate.
+ * It is the goal hierarchy the tenant built, with the goal's
+ * workspace-controlled state and its acceptance criteria. No claim is
+ * generated: criterion progress reads 0 until acceptance results land,
+ * and the state badge carries the tenant's own status.
  */
 export function InitiativesView({
   slug,
@@ -151,7 +151,6 @@ function GoalRows({
     <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
       {goals.map((goal) => {
         const total = goal.criteria.length;
-        const met = goal.state === "met" ? total : 0;
         return (
           <li
             key={goal.id}
@@ -172,7 +171,7 @@ function GoalRows({
                 data-testid={`knowledge-goal-progress-${goal.id}`}
                 className="font-mono text-xs text-muted-foreground"
               >
-                {formatCriteriaProgress(met, total)}
+                {formatCriteriaProgress(0, total)}
               </span>
               {total > 0 ? (
                 <div
@@ -180,13 +179,10 @@ function GoalRows({
                   aria-label={`${goal.title} criteria progress`}
                   aria-valuemin={0}
                   aria-valuemax={total}
-                  aria-valuenow={met}
+                  aria-valuenow={0}
                   className="h-1.5 w-24 overflow-hidden rounded-sm bg-muted"
                 >
-                  <div
-                    className="h-full bg-primary"
-                    style={{ width: `${total > 0 ? (met / total) * 100 : 0}%` }}
-                  />
+                  <div className="h-full w-0 bg-primary" />
                 </div>
               ) : null}
             </div>

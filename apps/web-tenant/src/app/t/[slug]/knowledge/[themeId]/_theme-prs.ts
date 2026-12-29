@@ -51,11 +51,16 @@ export function collectThemePRs(
   entries: readonly KnowledgeEntry[],
   planItems: readonly PlanItem[],
 ): ThemePR[] {
+  // Both sources normalize to the resolved href before deduping: an
+  // entry's "owner/repo#77" and a plan item's
+  // "https://github.com/owner/repo/pull/77" are the same PR.
   const byKey = new Map<string, ThemePR>();
   for (const entry of entries) {
     const ref = entry.pr_ref?.trim();
     if (!ref) continue;
-    byKey.set(ref, { key: ref, label: ref, href: prRefHref(ref) });
+    const href = prRefHref(ref);
+    const key = href ?? ref;
+    if (!byKey.has(key)) byKey.set(key, { key, label: ref, href });
   }
   for (const item of planItems) {
     const url = item.pr_url?.trim();

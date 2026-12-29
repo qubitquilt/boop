@@ -151,16 +151,16 @@ async function renderPage(): Promise<ReactTestRenderer> {
 }
 
 /** Every string the page rendered. */
-function textOf(renderer: ReactTestRenderer): string {
-  function walk(node: unknown): string {
-    if (node === null || node === undefined) return "";
-    if (typeof node === "string") return node;
-    if (typeof node === "number") return String(node);
-    if (Array.isArray(node)) return node.map(walk).join(" ");
-    const children = (node as { children?: unknown[] }).children;
+function textOf(renderer: ReactTestRenderer, node?: unknown): string {
+  function walk(value: unknown): string {
+    if (value === null || value === undefined) return "";
+    if (typeof value === "string") return value;
+    if (typeof value === "number") return String(value);
+    if (Array.isArray(value)) return value.map(walk).join(" ");
+    const children = (value as { children?: unknown[] }).children;
     return children ? children.map(walk).join(" ") : "";
   }
-  return walk(renderer.toJSON());
+  return walk(node ?? renderer.toJSON());
 }
 
 /** The buttons the page rendered, by their accessible name. */
@@ -350,7 +350,10 @@ test("the Initiatives view shows the goal hierarchy and progress", async () => {
       title: "Starter goal",
       why: "No initiative",
       state: "met",
-      criteria: [],
+      criteria: [
+        { id: "c3", dimension: "code-correctness", question: "Is it correct?", threshold: 0.8, position: 0, created_at: NOW, updated_at: NOW },
+        { id: "c4", dimension: "change-clarity", question: "Is it clear?", threshold: 0.8, position: 1, created_at: NOW, updated_at: NOW },
+      ],
       created_at: NOW,
       updated_at: NOW,
     },
@@ -377,6 +380,21 @@ test("the Initiatives view shows the goal hierarchy and progress", async () => {
   expect(text).toContain("Unassigned goals");
   expect(text).toContain("Starter goal");
   expect(text).toContain("Met");
+  // A Met goal never invents per-criterion results: no stored verdict
+  // means zero measured criteria, with the state badge carrying status.
+  const metGoalProgress = renderer.root.findAll(
+    (node) =>
+      node.props?.["data-testid"] === "knowledge-goal-progress-goal-2",
+    { deep: true },
+  );
+  expect(metGoalProgress).toHaveLength(1);
+  expect(textOf(renderer, metGoalProgress[0])).toContain("0 of 2 criteria");
+  const bars = renderer.root.findAll(
+    (node) => node.props?.["aria-label"] === "Starter goal criteria progress",
+    { deep: true },
+  );
+  expect(bars).toHaveLength(1);
+  expect(bars[0].props["aria-valuenow"]).toBe(0);
   expect(
     renderer.root.findAll(
       (node) => node.props?.["data-testid"] === "knowledge-initiatives",
