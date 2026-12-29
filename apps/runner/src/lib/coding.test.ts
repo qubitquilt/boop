@@ -301,6 +301,30 @@ test("detectRepoTestCommand precedence holds when several candidates are present
   );
 });
 
+test("detectRepoTestCommand matches only a line-start Makefile test target (#784)", async () => {
+  const fsWithMakefile = (makefile: string) => ({
+    readFile: async (path: string) => {
+      if (path === "/r/Makefile") return makefile;
+      throw new Error("missing");
+    },
+  });
+  // Trailing slashes on repoDir are stripped before reading the Makefile.
+  const dir = "/r///";
+  assert.equal(
+    await detectRepoTestCommand(dir, fsWithMakefile("build:\n\ttrue\ntest  :\n\tmake unit\n")),
+    "make test",
+  );
+  assert.equal(
+    await detectRepoTestCommand(dir, fsWithMakefile("test:\n\tmake unit\n")),
+    "make test",
+  );
+  // Indented or prefixed lines are not Make targets.
+  assert.equal(
+    await detectRepoTestCommand(dir, fsWithMakefile("  test:\ncheck-test:\n\ttrue\n")),
+    null,
+  );
+});
+
 test("loadCodingInputFromEnv parses the plan item JSON, default branch, and protected branches", () => {
   const input = loadCodingInputFromEnv({
     BOOP_CODING_PLAN_ITEM_JSON: JSON.stringify(baseInput().planItem),
