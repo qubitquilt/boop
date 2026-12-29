@@ -15,7 +15,9 @@
 # probe class from inside the package reaches the output.
 #
 # It also runs the palette contrast contract, so a token change that
-# breaks a badge fails here rather than in a screenshot.
+# breaks a badge fails here rather than in a screenshot, and the app
+# source lint, so a native select, emoji/em dash, or hard-coded px/hex
+# in a style object fails here instead of in a rendered audit.
 #
 # Path-filtered: this workflow only ever reads packages/ui and the
 # three web apps' stylesheets, so a change to the receiver or the
@@ -122,6 +124,10 @@ jobs:
         run: |
           cd packages/ui
           bun scripts/check-theme.ts
+      - name: Check the app source lint
+        run: |
+          cd packages/ui
+          bun scripts/check-source.ts
       - name: Check the palette contrast
         run: |
           cd packages/ui

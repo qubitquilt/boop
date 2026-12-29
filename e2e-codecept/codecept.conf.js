@@ -95,6 +95,7 @@ export const config = {
     },
     Decision: { mode: decisionMode },
     ConsoleErrors: { require: "./console_errors.js" },
+    Axe: { require: "./axe_helper.js" },
   },
 
   plugins: {
