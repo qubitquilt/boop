@@ -236,7 +236,7 @@ describe("useRunStatusPolling adaptive intervals", () => {
 });
 
 describe("TimelineView end-to-end transitions & pause persistence", () => {
-  test("transitions queued -> running -> terminal, polls /events only while running, and disables Live toggle on terminal", () =>
+  test("transitions queued -> running -> terminal, never fetches /events or span details, and disables Live toggle on terminal", () =>
     withFakeEnvironment(async () => {
       const requestedUrls: string[] = [];
       let statusStep = 0;
@@ -244,16 +244,13 @@ describe("TimelineView end-to-end transitions & pause persistence", () => {
       globalThis.fetch = (async (input: string | URL | Request) => {
         const url = String(input);
         requestedUrls.push(url);
-        if (url.includes("/events")) {
-          return jsonResponse({ events: [makeEvent(1)], next_cursor: 1, has_more: false });
-        }
         statusStep += 1;
         if (statusStep === 1) {
           return jsonResponse({
             id: "run-1050",
             status: "running",
             started_at: new Date().toISOString(),
-            stages: [{ stage: "narrate", scope: "sniff", status: "running", attempts: 1, started_at: new Date().toISOString() }],
+            stages: [{ stage: "sniff", scope: "", status: "running", attempts: 1, started_at: new Date().toISOString() }],
           });
         }
         return jsonResponse({
@@ -261,7 +258,8 @@ describe("TimelineView end-to-end transitions & pause persistence", () => {
           status: "succeeded",
           started_at: new Date().toISOString(),
           ended_at: new Date().toISOString(),
-          stages: [{ stage: "narrate", scope: "sniff", status: "passed", attempts: 1, started_at: new Date().toISOString(), ended_at: new Date().toISOString() }],
+          duration_ms: 45000,
+          stages: [{ stage: "sniff", scope: "", status: "passed", attempts: 1, started_at: new Date().toISOString(), ended_at: new Date().toISOString(), duration_ms: 45000 }],
         });
       }) as typeof fetch;
 
@@ -271,7 +269,6 @@ describe("TimelineView end-to-end transitions & pause persistence", () => {
           <TimelineView
             runId="run-1050"
             runUrl="/api/tenants/acme/runs/run-1050"
-            eventsUrl="/api/tenants/acme/runs/run-1050/events"
             initialStatus="queued"
             initialStages={[]}
             enqueuedAt={new Date().toISOString()}
@@ -280,7 +277,7 @@ describe("TimelineView end-to-end transitions & pause persistence", () => {
         await Promise.resolve();
       });
 
-      // Queued: shows queued copy, does NOT call /events, schedules queued status poll (15s)
+      // Queued: shows queued copy, schedules queued status poll (15s)
       const statusBanner = renderer.root.findByProps({ "data-testid": "timeline-live-status" });
       const statusText = statusBanner
         .findAll((node) => typeof node.children[0] === "string")
@@ -292,11 +289,12 @@ describe("TimelineView end-to-end transitions & pause persistence", () => {
 
       // Trigger queued status poll -> returns "running"
       await runNextTimer();
-      expect(requestedUrls).toContain("/api/tenants/acme/runs/run-1050");
-      expect(requestedUrls).toContain("/api/tenants/acme/runs/run-1050/events?after=0&limit=200");
+      expect(requestedUrls).toEqual(["/api/tenants/acme/runs/run-1050"]);
+      expect(requestedUrls.some((url) => url.includes("/events"))).toBe(false);
+      expect(renderer.root.findByProps({ "data-testid": "tenant-phase-analyzing" }).props["data-phase-state"]).toBe("current");
 
-      // Both run-status poll (5s) and events poll (5s) are scheduled
-      expect(activeTimers().every((t) => t.delay === RUN_POLL_INTERVAL_MS.running)).toBe(true);
+      // Only run-status poll (5s) is scheduled — no /events polling
+      expect(activeTimers().map((t) => t.delay)).toEqual([RUN_POLL_INTERVAL_MS.running]);
 
       // Trigger next run-status poll -> returns "succeeded" (terminal)
       await runNextTimer();
@@ -305,8 +303,9 @@ describe("TimelineView end-to-end transitions & pause persistence", () => {
         await Promise.resolve();
       });
 
-      // All timers stopped, Live toggle stays visible and is disabled
+      // All timers stopped, Live toggle stays visible and is disabled, zero /events fetches
       expect(activeTimers()).toHaveLength(0);
+      expect(requestedUrls.some((url) => url.includes("/events"))).toBe(false);
       const toggle = renderer.root.findByProps({ "data-testid": "live-toggle" });
       expect(toggle.props.disabled).toBe(true);
       const toggleStatus = renderer.root.findByProps({ "data-testid": "live-toggle-status" });
@@ -320,13 +319,12 @@ describe("TimelineView end-to-end transitions & pause persistence", () => {
       const requestedUrls: string[] = [];
       globalThis.fetch = (async (input: string | URL | Request) => {
         requestedUrls.push(String(input));
-        return jsonResponse({ events: [], next_cursor: 0, has_more: false });
+        return jsonResponse({ status: "queued", stages: [] });
       }) as typeof fetch;
 
       const props = {
         runId: "run-pause-persist",
         runUrl: "/api/tenants/acme/runs/run-pause-persist",
-        eventsUrl: "/api/tenants/acme/runs/run-pause-persist/events",
         initialStatus: "queued" as const,
         initialStages: [],
         enqueuedAt: new Date().toISOString(),
@@ -382,7 +380,6 @@ describe("TimelineView end-to-end transitions & pause persistence", () => {
           <TimelineView
             runId="run-expired"
             runUrl="/api/tenants/acme/runs/run-expired"
-            eventsUrl="/api/tenants/acme/runs/run-expired/events"
             initialStatus="queued"
             initialStages={[]}
             deadlineAt={Date.now() - 1000}
@@ -425,7 +422,7 @@ describe("TimelineView end-to-end transitions & pause persistence", () => {
       act(() => renderer.unmount());
     }));
 
-  test("fetches lifecycleUrl and renders RunLifecycleStrip without admin payloads", () =>
+  test("fetches lifecycleUrl and renders generalized phases without raw stage names, execution traces, or admin payloads", () =>
     withFakeEnvironment(async () => {
       const requested: string[] = [];
       globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -442,7 +439,7 @@ describe("TimelineView end-to-end transitions & pause persistence", () => {
             ],
           });
         }
-        return jsonResponse({ run_id: "run-life", events: [], next_cursor: 0, has_more: false });
+        return jsonResponse({});
       }) as typeof fetch;
 
       let renderer!: ReactTestRenderer;
@@ -451,22 +448,37 @@ describe("TimelineView end-to-end transitions & pause persistence", () => {
           <TimelineView
             runId="run-life"
             runUrl="/api/tenants/acme/runs/run-life"
-            eventsUrl="/api/tenants/acme/runs/run-life/events"
             lifecycleUrl="/api/tenants/acme/runs/run-life/lifecycle"
             initialStatus="succeeded"
-            initialStages={[]}
+            initialStages={[
+              { stage: "handshake", status: "passed", started_at: "2026-12-20T10:00:02.000Z", ended_at: "2026-12-20T10:00:05.000Z", duration_ms: 3000 },
+              { stage: "sniff", status: "passed", started_at: "2026-12-20T10:00:05.000Z", ended_at: "2026-12-20T10:00:50.000Z", duration_ms: 45000 },
+              { stage: "narrate", scope: "sniff", status: "passed", started_at: "2026-12-20T10:00:30.000Z", ended_at: "2026-12-20T10:00:50.000Z", duration_ms: 20000 },
+              { stage: "summary", status: "passed", started_at: "2026-12-20T10:00:50.000Z", ended_at: "2026-12-20T10:01:00.000Z", duration_ms: 10000 },
+            ]}
+            startedAt="2026-12-20T10:00:02.000Z"
+            endedAt="2026-12-20T10:01:00.000Z"
+            durationMs={58000}
           />,
         );
         await Promise.resolve();
         await Promise.resolve();
       });
 
-      expect(requested.some((u) => u.endsWith("/lifecycle"))).toBe(true);
-      const strip = renderer.root.findByProps({ "data-testid": "run-lifecycle-strip" });
-      expect(strip).toBeDefined();
-      const completedStep = renderer.root.findByProps({ "data-testid": "lifecycle-waypoint-completed" });
-      expect(completedStep.props["aria-current"]).toBe("step");
+      expect(requested).toEqual(["/api/tenants/acme/runs/run-life/lifecycle"]);
+      expect(renderer.root.findByProps({ "data-testid": "tenant-timeline-summary" })).toBeDefined();
+      expect(renderer.root.findByProps({ "data-testid": "tenant-phase-queued" })).toBeDefined();
+      expect(renderer.root.findByProps({ "data-testid": "tenant-phase-preparing" })).toBeDefined();
+      expect(renderer.root.findByProps({ "data-testid": "tenant-phase-analyzing" })).toBeDefined();
+      expect(renderer.root.findByProps({ "data-testid": "tenant-phase-publishing" })).toBeDefined();
+      expect(renderer.root.findByProps({ "data-testid": "tenant-phase-completed" }).props["aria-current"]).toBe("step");
       expect(renderer.root.findAllByType("details")).toHaveLength(0);
+      expect(renderer.root.findAllByProps({ "data-testid": "execution-trace" })).toHaveLength(0);
+
+      const text = JSON.stringify(renderer.toJSON()).toLowerCase();
+      expect(text).not.toContain("handshake");
+      expect(text).not.toContain("sniff");
+      expect(text).not.toContain("narrate");
 
       act(() => renderer.unmount());
     }));

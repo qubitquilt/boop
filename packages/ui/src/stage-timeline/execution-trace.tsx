@@ -13,6 +13,7 @@ import {
   TraceTitle,
 } from "../components/ui/trace";
 import { fmtDuration } from "../lib/duration";
+import { cn } from "../lib/utils";
 
 /** Metadata-only transition recorded by the runner for one execution span. */
 export type ExecutionEvent = {
@@ -73,6 +74,20 @@ function spanTitle(event: ExecutionEvent, incomplete: boolean): string {
   return `${kind} ${event.name}: ${incomplete ? "outcome not recorded" : event.status}`;
 }
 
+function spanStatusClass(status: ExecutionEvent["status"]): string {
+  switch (status) {
+    case "passed":
+      return "text-status-succeeded-fg";
+    case "failed":
+      return "text-status-failed-fg";
+    case "running":
+    case "retrying":
+      return "text-status-running-fg";
+    default:
+      return "text-status-pending-fg";
+  }
+}
+
 function SpanIcon({ status }: { status: ExecutionEvent["status"] }) {
   if (status === "passed") return <CircleCheckIcon />;
   if (status === "failed") return <CircleAlertIcon />;
@@ -92,33 +107,62 @@ function SpanRow({ span, artifacts, runActive, renderDetail }: { span: Execution
   const canShowDetail = Boolean(renderDetail) && (event.kind === "model_call" || event.kind === "tool_call");
   const hasDetails = span.children.length > 0 || Boolean(event.model) || hasUsage || Boolean(artifact) || canShowDetail;
   const line = (
-    <TraceLine status={status === "failed" ? "error" : status === "running" || status === "retrying" ? "running" : undefined}>
-      <TraceIcon><SpanIcon status={status} /></TraceIcon>
-      <TraceTitle>{spanTitle(event, incomplete)}</TraceTitle>
-      {event.duration_ms !== undefined ? <TraceDescription>{fmtDuration(event.duration_ms)}</TraceDescription> : null}
+    <TraceLine
+      status={status === "failed" ? "error" : status === "running" || status === "retrying" ? "running" : undefined}
+      className="text-xs"
+    >
+      <TraceIcon className={cn("size-3.5 [&_svg]:size-3.5", spanStatusClass(status))}>
+        <SpanIcon status={status} />
+      </TraceIcon>
+      <TraceTitle className="font-medium text-foreground">{spanTitle(event, incomplete)}</TraceTitle>
+      {event.duration_ms !== undefined ? (
+        <TraceDescription className="font-mono text-[11px]">{fmtDuration(event.duration_ms)}</TraceDescription>
+      ) : null}
     </TraceLine>
   );
-  if (!hasDetails) return <div data-testid={`execution-span-${event.span_id}`}>{line}</div>;
+  if (!hasDetails) {
+    return (
+      <div data-testid={`execution-span-${event.span_id}`} className="py-0.5">
+        {line}
+      </div>
+    );
+  }
   return (
     <TraceCollapsible
       data-testid={`execution-span-${event.span_id}`}
       open={open ?? (status === "running" || status === "retrying")}
       onOpenChange={setOpen}
     >
-      <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
-      <TraceCollapsibleContent className="flex flex-col gap-2 text-xs">
-        {event.model ? <p className="m-0">Model: {event.model}</p> : null}
-        {hasUsage ? (
-          <p className="m-0">
-            {event.input_tokens !== undefined ? `Input: ${event.input_tokens.toLocaleString()} tokens` : ""}
-            {event.output_tokens !== undefined ? ` Output: ${event.output_tokens.toLocaleString()} tokens` : ""}
-            {event.cost_usd !== undefined ? ` Cost: $${event.cost_usd.toFixed(4)}` : ""}
+      <TraceCollapsibleTrigger data-boop-touch="" className="min-h-6 py-0.5">
+        {line}
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent className="flex flex-col gap-2 border-l border-border/80 pl-3 text-xs">
+        {event.model || hasUsage ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-muted-foreground">
+            {event.model ? <span>Model: {event.model}</span> : null}
+            {event.input_tokens !== undefined ? <span>Input: {event.input_tokens.toLocaleString()} tokens</span> : null}
+            {event.output_tokens !== undefined ? <span>Output: {event.output_tokens.toLocaleString()} tokens</span> : null}
+            {event.cost_usd !== undefined ? <span>Cost: ${event.cost_usd.toFixed(4)}</span> : null}
+          </div>
+        ) : null}
+        {artifact ? (
+          <p className="m-0 text-[11px] text-muted-foreground">
+            Artifact available in the Artifacts tab: {event.artifact_filename}
           </p>
         ) : null}
-        {artifact ? <p className="m-0">Artifact available in the Artifacts tab: {event.artifact_filename}</p> : null}
         {canShowDetail ? renderDetail?.(event) : null}
         {span.children.length > 0 ? (
-          <Trace>{span.children.map((child) => <SpanRow key={child.event.span_id} span={child} artifacts={artifacts} runActive={runActive} renderDetail={renderDetail} />)}</Trace>
+          <Trace className="gap-1.5">
+            {span.children.map((child) => (
+              <SpanRow
+                key={child.event.span_id}
+                span={child}
+                artifacts={artifacts}
+                runActive={runActive}
+                renderDetail={renderDetail}
+              />
+            ))}
+          </Trace>
         ) : null}
       </TraceCollapsibleContent>
     </TraceCollapsible>
@@ -134,5 +178,17 @@ export function ExecutionTrace({ events, artifacts = [], includeStages = false, 
 }) {
   const spans = buildExecutionTree(events, includeStages);
   if (spans.length === 0) return null;
-  return <Trace data-testid="execution-trace">{spans.map((span) => <SpanRow key={span.event.span_id} span={span} artifacts={artifacts} runActive={runActive} renderDetail={renderDetail} />)}</Trace>;
+  return (
+    <Trace data-testid="execution-trace" className="gap-1.5">
+      {spans.map((span) => (
+        <SpanRow
+          key={span.event.span_id}
+          span={span}
+          artifacts={artifacts}
+          runActive={runActive}
+          renderDetail={renderDetail}
+        />
+      ))}
+    </Trace>
+  );
 }

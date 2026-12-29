@@ -237,27 +237,43 @@ export function StagesPanel({
   return (
     <Surface
       header={
-        <SurfaceHeaderTitle title="Stage waterfall" subtitle="Receiver-stamped; one clock for the whole run" />
+        <SurfaceHeaderTitle
+          title="Timeline"
+          subtitle="Lifecycle waypoints and receiver-stamped stage waterfall"
+        />
       }
     >
-      <RunLifecycleStrip
-        waypoints={lifecycle.waypoints}
-        now={now ?? undefined}
-        showPayload
-        className="mb-4"
-      />
-      <LiveStageTimeline
-        eventsUrl={`/api/admin/runs/${encodeURIComponent(run.id)}/events`}
-        liveState={liveState}
-        paused={paused}
-        stages={run.stages}
-        artifacts={run.artifacts}
-        telemetry={run.lens_telemetry}
-        startedAt={runStartTime(run) ?? ""}
-        enqueuedAt={run.enqueued_at}
-        endedAt={run.ended_at}
-        showMeta
-      />
+      <div className="flex flex-col gap-6">
+        {lifecycle.waypoints.length > 0 ? (
+          <section aria-label="Run lifecycle">
+            <h3 className="m-0 mb-2 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+              Run lifecycle
+            </h3>
+            <RunLifecycleStrip
+              waypoints={lifecycle.waypoints}
+              now={now ?? undefined}
+              showPayload
+            />
+          </section>
+        ) : null}
+        <section aria-label="Stage waterfall">
+          <h3 className="m-0 mb-2 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+            Stage waterfall
+          </h3>
+          <LiveStageTimeline
+            eventsUrl={`/api/admin/runs/${encodeURIComponent(run.id)}/events`}
+            liveState={liveState}
+            paused={paused}
+            stages={run.stages}
+            artifacts={run.artifacts}
+            telemetry={run.lens_telemetry}
+            startedAt={runStartTime(run) ?? ""}
+            enqueuedAt={run.enqueued_at}
+            endedAt={run.ended_at}
+            showMeta
+          />
+        </section>
+      </div>
     </Surface>
   );
 }

@@ -213,30 +213,31 @@ Duration (or `In progress`), and the short Commit; a `Triggered by
 cross-link, not the parent: the review is its own destination, and the
 link is how a reader returns to the target it reviewed.
 
-| Tab           | Content                                                                                                                                                                                                                                                                                                     |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Summary**   | The tenant-safe structured summary, with the GitHub thread linked as the canonical review: verdict, classification, findings by severity, cost, narrative, and coverage (lenses run, files touched, coverage gaps, failed experts). A run without a summary says so and falls back to the derived findings. |
-| **Timeline**  | The run's own life and the agent's work. `RunLifecycleStrip` sits above the stage trace; each stage is a task row holding its expert, model, and tool spans, and unmatched events render in a second trace. Reasoning and tool output come from the curated per-span detail.                                |
-| **Findings**  | Table of every finding: lens, severity, `path:line` (link to the inline comment on GitHub), rationale, and state (`posted` / `rejected` / `not posted`). Rejected rows show the kill-filter reason.                                                                                                         |
-| **Telemetry** | `Run totals` (total tokens, cost, cache-hit ratio, steps, input/output, reasoning, prompt vs completion cost, key), then `Per skill` rows: lens, model, tokens, cache reads, cost, steps.                                                                                                                   |
-| **Feedback**  | The run's feedback entries (rating, category, comment, finding refs, time) plus `<FeedbackForm>` over the run's findings. Submit appends without a reload.                                                                                                                                                  |
-| **History**   | `Lineage`: the reviews of the same pull request (or of the same repository when the run has no PR), oldest first, each a card with its relation (`parent`, `→ this run`, `superseded by`), review number link, status badge, cost, and start time.                                                          |
+| Tab           | Content                                                                                                                                                                                                                                                                                                                                            |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Summary**   | The tenant-safe structured summary, with the GitHub thread linked as the canonical review: verdict, classification, findings by severity, cost, narrative, and coverage (lenses run, files touched, coverage gaps, failed experts). A run without a summary says so and falls back to the derived findings.                                        |
+| **Timeline**  | High-level review progress. A summary progress bar and vertical phase stepper map raw lifecycle timestamps and stages into generalized review phases (`Queued`, `Preparing`, `Analyzing`, `Summarizing & posting`, `Completed`/`Failed`/`Canceled`). Internal sub-stages, execution traces, reasoning, and tool outputs stay in the admin console. |
+| **Findings**  | Table of every finding: lens, severity, `path:line` (link to the inline comment on GitHub), rationale, and state (`posted` / `rejected` / `not posted`). Rejected rows show the kill-filter reason.                                                                                                                                                |
+| **Telemetry** | `Run totals` (total tokens, cost, cache-hit ratio, steps, input/output, reasoning, prompt vs completion cost, key), then `Per skill` rows: lens, model, tokens, cache reads, cost, steps.                                                                                                                                                          |
+| **Feedback**  | The run's feedback entries (rating, category, comment, finding refs, time) plus `<FeedbackForm>` over the run's findings. Submit appends without a reload.                                                                                                                                                                                         |
+| **History**   | `Lineage`: the reviews of the same pull request (or of the same repository when the run has no PR), oldest first, each a card with its relation (`parent`, `→ this run`, `superseded by`), review number link, status badge, cost, and start time.                                                                                                 |
 
 - **Artifacts are an operator surface.** The tenant console has no
   artifact tab and no artifact download. Raw artifacts stay in the
   admin console; the tenant sees the curated timeline and summary.
 - **Queued or parked run:** the header badge reads Waiting with its
   sub-line, Started is a dash, and Duration reads `In progress`. The
-  Timeline tab shows a waiting notice instead of polling execution
-  events: the queued notice names the wait for an available review slot,
+  Timeline tab shows a waiting notice and the generalized phase
+  stepper: the queued notice names the wait for an available review slot,
   any `waiting on` reason, how long the run has waited, and that updates
   start automatically once execution begins; the parked notice says the
   run is waiting to resume, with the reason when there is one.
 - **Live run:** the `LiveToggle` pauses and resumes updates. Polling is
   state-adaptive: run status every 15s while queued, 30s while parked,
-  5s while running; execution events are polled only while running.
-  Past the run's waiting or running window, an explicit notice says that
-  automatic updates have stopped. Everything stops on a terminal state.
+  5s while running. The tenant Timeline does not poll `/events` or fetch
+  span details. Past the run's waiting or running window, an explicit
+  notice says that automatic updates have stopped. Everything stops on a
+  terminal state.
 - **Failed run:** the header keeps the Failed badge and the Summary tab
   renders whatever summary or derived findings the run recorded. There
   is no rerun action on this page.
