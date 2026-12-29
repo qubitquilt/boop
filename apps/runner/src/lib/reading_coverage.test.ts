@@ -97,7 +97,7 @@ test("an absolute path returned by read_file still matches selection", () => {
   markPathRead(coverage, "/work/repo/src/a.ts", "/work/repo");
   markPathRead(coverage, "./src/b.ts", "/work/repo");
   markPathRead(coverage, "../secrets/key.ts", "/work/repo");
-  assert.deepEqual([...coverage.readFiles].sort(), ["src/a.ts", "src/b.ts"]);
+  assert.deepEqual([...coverage.readFiles].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["src/a.ts", "src/b.ts"]);
 });
 
 // --- BOOP-1379: the units and the published coverage report -------------

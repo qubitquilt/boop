@@ -238,7 +238,7 @@ test("pullLfsPaths runs `git lfs pull --include=<path>` for each path", async ()
   const includeArgs = execFile.calls.map((c) =>
     c.args.find((a) => a.startsWith("--include=")),
   );
-  assert.deepEqual(includeArgs.sort(), [
+  assert.deepEqual(includeArgs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [
     "--include=models/a.bin",
     "--include=models/b.bin",
   ]);

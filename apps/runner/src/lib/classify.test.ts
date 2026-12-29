@@ -772,7 +772,7 @@ test("defaultClassify sends one request carrying both questions and the structur
     },
   });
   await defaultClassify(ctx as never, deps as never);
-  assert.deepEqual(Object.keys(captured.questions ?? {}).sort(), ["pr_type", "skills"]);
+  assert.deepEqual(Object.keys(captured.questions ?? {}).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["pr_type", "skills"]);
   const state = captured.state as { title: string; files: string[]; shortstat: string };
   assert.equal(typeof state.title, "string");
   assert.ok(Array.isArray(state.files));
@@ -796,7 +796,7 @@ test("the pr_type criteria are exactly the seven PR_TYPES", async () => {
     },
   });
   await defaultClassify(ctx as never, deps as never);
-  assert.deepEqual(Object.keys(criteria ?? {}).sort(), [...PR_TYPES].sort());
+  assert.deepEqual(Object.keys(criteria ?? {}).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [...PR_TYPES].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
 });
 
 test("the skills criteria are exactly the registry catalog", async () => {
@@ -819,7 +819,7 @@ test("the skills criteria are exactly the registry catalog", async () => {
     },
   });
   await defaultClassify(ctx as never, deps as never);
-  assert.deepEqual(Object.keys(criteria ?? {}).sort(), [...SKILL_NAMES].sort());
+  assert.deepEqual(Object.keys(criteria ?? {}).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [...SKILL_NAMES].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
 });
 
 test("BOOP-343: the skills criteria is the resolved tier menu, not the full catalog", async () => {
@@ -851,7 +851,7 @@ test("BOOP-343: the skills criteria is the resolved tier menu, not the full cata
       },
     });
     await defaultClassify(ctx as never, deps as never);
-    assert.deepEqual(Object.keys(criteria ?? {}).sort(), [...menu].sort());
+    assert.deepEqual(Object.keys(criteria ?? {}).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [...menu].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
   } finally {
     configureResolvedSkills(null);
   }

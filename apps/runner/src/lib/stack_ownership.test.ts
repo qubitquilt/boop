@@ -961,7 +961,7 @@ describe("validator, kill-filter, and line_anchor under stack ownership (#1366)"
       assert.equal(anchored.review.inlineComments[0]!.narratorId, "F2");
       assert.equal(anchored.review.inlineComments[0]!.line, 10);
 
-      const foldedIds = anchored.unanchored.map((c) => c.narratorId).sort();
+      const foldedIds = anchored.unanchored.map((c) => c.narratorId).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
       assert.deepEqual(foldedIds, ["B1", "F1", "O1"]);
     } finally {
       await repo.cleanup();

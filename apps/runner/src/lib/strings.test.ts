@@ -33,14 +33,14 @@ test("compareCodeUnit is exactly Array#sort's default string order", () => {
     "0", "9", "10", "2", "!", ".", "-", "_", "`", "{", "~",
     "\u0000", "\uFFFD", "\u{1F600}", "a!", "a.", "a0", "aa",
   ];
-  assert.deepEqual([...samples].sort(compareCodeUnit), [...samples].sort());
+  assert.deepEqual([...samples].sort(compareCodeUnit), [...samples].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
   for (const a of samples) {
     for (const b of samples) {
       if (a === b) {
         assert.equal(compareCodeUnit(a, b), 0);
         continue;
       }
-      const first = [a, b].sort()[0];
+      const first = [a, b].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))[0];
       assert.equal(
         Math.sign(compareCodeUnit(a, b)),
         first === a ? -1 : 1,

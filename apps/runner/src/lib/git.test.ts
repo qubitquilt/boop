@@ -69,7 +69,7 @@ test("CleanupRegistry runs hooks in parallel and swallows failures", async () =>
   reg.register(async () => { calls.push("c"); });
   await reg.runAll();
   // All three were invoked despite the middle one failing.
-  assert.deepEqual(calls.sort(), ["a", "b", "c"]);
+  assert.deepEqual(calls.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["a", "b", "c"]);
 });
 
 test("CleanupRegistry.runAll is idempotent (does not re-run hooks)", async () => {
@@ -388,7 +388,7 @@ test("cloneRepo writes netrc and gitconfig in mode 0600", async () => {
   for (const w of writes) {
     assert.equal(w[1][2].mode, 0o600, `expected mode 0600, got ${JSON.stringify(w[1][2])}`);
   }
-  const paths = writes.map((w) => w[1][0]).sort();
+  const paths = writes.map((w) => w[1][0]).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   assert.deepEqual(paths, [PATHS.gitconfig, PATHS.netrc]);
 });
 
@@ -437,7 +437,7 @@ test("cloneRepo registers netrc + gitconfig + repoDir cleanup hooks", async () =
   // Two unlinks registered (netrc + gitconfig); the repo dir rm was
   // called explicitly at the top, not via the cleanup registry.
   assert.equal(unlinkCalls.length, 2);
-  assert.deepEqual(unlinkCalls.map((c) => c[0]).sort(), [PATHS.gitconfig, PATHS.netrc]);
+  assert.deepEqual(unlinkCalls.map((c) => c[0]).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [PATHS.gitconfig, PATHS.netrc]);
 });
 
 test("cloneRepo clones at REVIEW_CLONE_DEPTH and matches the fetch depth (BOOP-111)", async () => {
@@ -864,7 +864,7 @@ test("env-scrub copies strip the same key classes (#1014 drift guard)", () => {
     KEEP_ME_1014: "planted-1014",
   };
   const survivorsOf = (env: NodeJS.ProcessEnv) =>
-    Object.keys(planted).filter((key) => key in env).sort();
+    Object.keys(planted).filter((key) => key in env).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const expected = ["KEEP_ME_1014", "MY_SECRET_KEY", "TOKEN"];
   assert.deepEqual(survivorsOf(stripAmbientGitEnv(planted)), expected);
 
@@ -883,7 +883,7 @@ test("env-scrub copies strip the same key classes (#1014 drift guard)", () => {
   );
   const scrubbed = new Set(JSON.parse(childOut) as string[]);
   assert.deepEqual(
-    Object.keys(planted).filter((key) => scrubbed.has(key)).sort(),
+    Object.keys(planted).filter((key) => scrubbed.has(key)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     expected,
   );
 

@@ -712,7 +712,7 @@ test("the outcome type covers exactly the three the caller branches on (BOOP-299
     }),
   );
   assert.deepEqual(
-    [...seen].sort(),
+    [...seen].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ["failed", "unconfigured", "written"],
     "every outcome the caller branches on must be reachable, and no other",
   );

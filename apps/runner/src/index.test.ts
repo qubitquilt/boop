@@ -454,7 +454,7 @@ test("run: caller expert overrides merge with tenant lenses; the caller wins a c
     overrides,
   );
   assert.deepEqual(
-    callerCalls.sort(),
+    callerCalls.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ["injected-lens", "tenant-collision-lens"],
     "the disjoint caller expert and the colliding caller expert both execute",
   );
@@ -2688,7 +2688,7 @@ test("run: lens_telemetry is posted per expert (one row per expert)", async () =
     // silent-fallbacks' stub returns telemetry: null, so only the
     // two skills with real telemetry rows land, plus the orchestrator.
     assert.deepEqual(
-      b.lenses.map((l) => l.lens).sort(),
+      b.lenses.map((l) => l.lens).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       ["mixed-responsibilities", "naming-clarity", "orchestrator"],
     );
   }

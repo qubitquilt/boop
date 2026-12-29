@@ -71,8 +71,8 @@ test("preflight: bare mount, no env overrides — everything resolves to the glo
     purpose: string;
     skills: string[];
   };
-  const wantExperts = pin.skills.map((n) => `expert:${n}`).sort();
-  assert.deepEqual([...expertSites].sort(), wantExperts);
+  const wantExperts = pin.skills.map((n) => `expert:${n}`).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  assert.deepEqual([...expertSites].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), wantExperts);
   await fs.rm(configSrc, { recursive: true, force: true });
 });
 

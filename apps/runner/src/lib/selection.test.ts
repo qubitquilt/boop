@@ -357,7 +357,7 @@ test("runSelection end-to-end classifies and separates reviewed from excluded", 
   });
   assert.deepEqual(result.reviewedPaths, ["src/app.ts"]);
   assert.deepEqual(
-    result.excludedDecisions.map((d) => d.path).sort(),
+    result.excludedDecisions.map((d) => d.path).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ["dist/bundle.js", "logo.png"],
   );
 });

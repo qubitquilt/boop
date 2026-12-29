@@ -81,7 +81,7 @@ describe("static_analysis", () => {
         assert.equal(call.args[2], "--version");
       }
       assert.deepEqual(
-        calls.map((c) => c.args[1]).sort(),
+        calls.map((c) => c.args[1]).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
         ["eslint", "oxlint", "tsc"],
       );
     });

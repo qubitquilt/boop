@@ -400,7 +400,7 @@ describe("buildRetroEvidenceFromBundle", () => {
     assert.strictEqual(ev.lensTelemetry.length, 1);
     assert.strictEqual(ev.stages.length, 2);
     assert.deepStrictEqual(ev.priorFindings, [{ finding_id: "OLD-1", status: "fixed", rationale: "file removed at HEAD" }]);
-    assert.deepStrictEqual(ev.artifacts.map((a) => a.name).sort(), ["diff/a.diff", "prompt/claude.json"]);
+    assert.deepStrictEqual(ev.artifacts.map((a) => a.name).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["diff/a.diff", "prompt/claude.json"]);
   });
 
   test("a missing file is recorded, not thrown", async () => {
@@ -451,7 +451,7 @@ describe("buildRetroEvidenceFromBundle", () => {
     );
     // clone and summary_post have no prompt artifact: a failed upload, not a
     // stage that did not run. The analyzer must be able to tell the two.
-    assert.deepStrictEqual(ev.artifacts[0]?.missingStages.sort(), ["clone", "summary_post"]);
+    assert.deepStrictEqual(ev.artifacts[0]?.missingStages.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["clone", "summary_post"]);
   });
 
   test("artifact bodies are capped and flagged", async () => {

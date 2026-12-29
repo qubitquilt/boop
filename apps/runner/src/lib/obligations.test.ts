@@ -276,7 +276,7 @@ test("a path-scoped diff does not count as opening the file", async () => {
   const verdict = await verifyObligation(TRIPLE, CTX, deps);
   assert.ok(observed.hasGitDiff, "the verifier surface must register git_diff");
   assert.deepEqual(
-    observed.reads.sort(),
+    observed.reads.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ["src/a.ts", "src/b.ts"],
     "the path-scoped diff is coverage (the nudge's rule)",
   );

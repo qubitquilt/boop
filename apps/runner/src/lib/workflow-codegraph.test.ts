@@ -255,7 +255,7 @@ test("the reflection POST payload matches the receiver's request struct (BOOP-29
     } as never,
     deps as never,
   );
-  assert.deepEqual(Object.keys(body as object).sort(), ["base_revision", "body"]);
+  assert.deepEqual(Object.keys(body as object).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["base_revision", "body"]);
   assert.deepEqual(body, { body: "# Build\n", base_revision: 7 });
 });
 

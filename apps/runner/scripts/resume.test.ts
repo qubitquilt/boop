@@ -105,13 +105,13 @@ test("inspectPreviousRun: merges snapshot failures with artifact failures, class
 
   const report = await inspectPreviousRun({ workdir, output });
   assert.equal(report.hasPreviousRun, true);
-  const failedNames = report.failedExperts.map((f) => f.name).sort();
+  const failedNames = report.failedExperts.map((f) => f.name).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   assert.deepEqual(failedNames, ["lint", "narrator-echo"]);
   assert.match(report.failedExperts[0].err, /402/);
   assert.equal(report.logTail.length, 40, "log tail is capped");
   // security + perf have findings + telemetry → productive.
   // walkthrough-expert completed with neither → empty result.
-  assert.deepEqual(report.productiveExperts.sort(), ["perf", "security"]);
+  assert.deepEqual(report.productiveExperts.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["perf", "security"]);
   assert.deepEqual(report.emptyResultExperts, ["walkthrough-expert"]);
   await fs.rm(workdir, { recursive: true, force: true });
   await fs.rm(output, { recursive: true, force: true });
@@ -208,7 +208,7 @@ test("applyPartialResume: triage decides the rerun set, names filtered to known 
   });
 
   assert.equal(plan.mode, "partial");
-  assert.deepEqual(plan.rerun.sort(), ["lint", "walkthrough-expert"], "unknown names dropped, empty-result expert re-run at triage discretion");
+  assert.deepEqual(plan.rerun.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["lint", "walkthrough-expert"], "unknown names dropped, empty-result expert re-run at triage discretion");
   assert.match(plan.notes ?? "", /budget error/);
   assert.equal(calls.length, 1);
   assert.match(calls[0].prompt, /failedExperts/);

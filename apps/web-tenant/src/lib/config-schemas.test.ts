@@ -63,7 +63,7 @@ test("customLensListSchema: rejects duplicate names", () => {
 });
 
 test("customLensListSchema: temperature stays in [0, 2]", () => {
-  for (const temperature of [-0.1, 2.1, "hot", NaN]) {
+  for (const temperature of [-0.1, 2.1, "hot", Number.NaN]) {
     const parsed = customLensListSchema.safeParse([{ name: "a", prompt: "p", temperature }]);
     assert.equal(parsed.success, false, `temperature ${temperature} should fail`);
   }

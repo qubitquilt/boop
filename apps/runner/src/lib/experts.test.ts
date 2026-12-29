@@ -1810,10 +1810,10 @@ test("runExperts writes the dispatch snapshot after each expert completes", asyn
   const raw = fsData[snapshotPath];
   assert.ok(raw, "snapshot file was written");
   const parsed = JSON.parse(raw);
-  assert.deepEqual(parsed.completed.sort(), ["snap-a", "snap-b"]);
+  assert.deepEqual(parsed.completed.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["snap-a", "snap-b"]);
   assert.equal(parsed.findings.length, 2);
   assert.deepEqual(
-    parsed.findings.map((f: { expert: string }) => f.expert).sort(),
+    parsed.findings.map((f: { expert: string }) => f.expert).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ["snap-a", "snap-b"],
   );
 });
@@ -1926,7 +1926,7 @@ test("runExperts skips experts already in the snapshot (in-flight-budget retry)"
     assert.equal(snapBCalls, 1, "snap-b ran fresh");
     assert.equal(findings.length, 2);
     assert.deepEqual(
-      findings.map((f) => f.expert).sort(),
+      findings.map((f) => f.expert).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       ["snap-a", "snap-b"],
     );
   } finally {
@@ -2496,7 +2496,7 @@ test("configureResolvedSkills: the allow-list narrows the menu", () => {
     skills: allow.map((n) => ({ name: n })),
   }));
   const panel = selectSkills([...SKILL_NAMES]);
-  assert.deepEqual([...panel].sort(), [...allow].sort());
+  assert.deepEqual([...panel].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [...allow].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
   configureResolvedSkills(null);
 });
 

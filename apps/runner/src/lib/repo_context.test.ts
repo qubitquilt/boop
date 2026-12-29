@@ -372,7 +372,7 @@ test("a repository whose file listing exceeds the old cap still yields its repo 
     exec,
     "/work/repo",
   );
-  assert.deepEqual(context.skills.map((s) => s.path).sort(), [
+  assert.deepEqual(context.skills.map((s) => s.path).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [
     ".boop/skills/house-style.md",
     "packages/p1/SKILL.md",
   ]);
@@ -481,11 +481,11 @@ test("the bounded query selects exactly the declared repo skill globs (real git)
     // non-ASCII name in the decomposed form, git reports the bytes it
     // found on disk, and both spell the same file.
     assert.deepEqual(
-      context.skills.map((s) => s.path.normalize("NFC")).sort(),
+      context.skills.map((s) => s.path.normalize("NFC")).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       files
         .filter((f) => matchGlobs(f, REPO_SKILL_GLOBS) !== null)
         .map((f) => f.normalize("NFC"))
-        .sort(),
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     );
     // The non-ASCII skill file was found AND read: the body reached
     // the context, so the path survived the listing intact. The

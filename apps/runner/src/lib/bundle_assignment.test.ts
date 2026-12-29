@@ -145,14 +145,14 @@ test("one request asks one choice question per contract, over the bundle catalog
   // to its kind, plus the not-applicable option.
   const apiCriteria = questions["contract_0"]!.criteria ?? {};
   assert.deepEqual(
-    Object.keys(apiCriteria).sort(),
-    [...bundlesForContractKind("api"), NOT_APPLICABLE].sort(),
+    Object.keys(apiCriteria).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    [...bundlesForContractKind("api"), NOT_APPLICABLE].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   );
   assert.ok(apiCriteria[NOT_APPLICABLE], "the not-applicable option must be offered");
   const docsCriteria = questions["contract_1"]!.criteria ?? {};
   assert.deepEqual(
-    Object.keys(docsCriteria).sort(),
-    [...bundlesForContractKind("docs"), NOT_APPLICABLE].sort(),
+    Object.keys(docsCriteria).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    [...bundlesForContractKind("docs"), NOT_APPLICABLE].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   );
   // Every question names the contract it asks about: one request,
   // one question per contract, one shared state.
@@ -174,11 +174,11 @@ test("the criteria of a question are the bundles that apply to the contract's ki
   assert.ok(api["interface"], "interface applies to api contracts");
   assert.equal(api["documentation"], undefined, "documentation applies to docs contracts only");
   const docs = criteriaForKind("docs");
-  assert.deepEqual(Object.keys(docs).sort(), [NOT_APPLICABLE, "documentation"].sort());
+  assert.deepEqual(Object.keys(docs).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [NOT_APPLICABLE, "documentation"].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
   const ops = criteriaForKind("ops");
   assert.deepEqual(
-    Object.keys(ops).sort(),
-    [...bundlesForContractKind("ops"), NOT_APPLICABLE].sort(),
+    Object.keys(ops).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    [...bundlesForContractKind("ops"), NOT_APPLICABLE].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   );
 });
 

@@ -110,7 +110,7 @@ function definitionFiles(dir: string): string[] {
       found.push(full);
     }
   }
-  return found.sort();
+  return found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 test("every definition in the repository passes the contract", () => {

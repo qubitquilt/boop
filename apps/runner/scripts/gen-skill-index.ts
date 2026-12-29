@@ -150,7 +150,7 @@ function parseFrontmatter(raw: string): Record<string, string> {
 
 const files = readdirSync(SKILL_DIR)
   .filter((f) => f.endsWith(".md") && !f.startsWith("_"))
-  .sort();
+  .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
 const index: SkillIndexEntry[] = [];
 for (const file of files) {
@@ -213,7 +213,7 @@ const bundles = buildBundles(
 
 // Shared fragments ("_*.md") ride along in the ConfigMap but are
 // not skills.
-const allFiles = readdirSync(SKILL_DIR).filter((f) => f.endsWith(".md")).sort();
+const allFiles = readdirSync(SKILL_DIR).filter((f) => f.endsWith(".md")).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
 // --- 1. TS index ---------------------------------------------------------
 

@@ -535,7 +535,7 @@ test("two chunks with the same finding id keep both findings (BOOP-300)", async 
     state,
   );
   assert.equal(state.findings.length, 2, "both chunks' findings survive the merge");
-  const ids = state.findings.map((f: any) => f.id).sort();
+  const ids = state.findings.map((f: any) => f.id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   assert.equal(ids.length, 2);
   assert.equal(new Set(ids).size, 2, "the two findings must not share an id");
   assert.ok(ids[0].startsWith("0:"), `the first chunk's finding carries its chunk: ${ids[0]}`);

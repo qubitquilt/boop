@@ -394,7 +394,7 @@ test("the answer parses into the existing Finding shape plus the four new fields
   // reads, plus the assignment BOOP-1376 added, and nothing else.
   assert.equal(parsed.answer.findings.length, 1);
   const finding = parsed.answer.findings[0]!;
-  assert.deepEqual(Object.keys(finding).sort(), [
+  assert.deepEqual(Object.keys(finding).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [
     "assignment",
     "body",
     "expert",

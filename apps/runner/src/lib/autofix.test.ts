@@ -332,7 +332,7 @@ test("a Follow-up finding never reaches the agent (409's contract through the lo
   assert.match(report.skipReason!, /no mechanically fixable findings/);
   assert.equal(calls.prompts.length, 0);
   // And the refusals are recorded with their reasons.
-  assert.deepEqual(report.skipped.map((s) => s.id).sort(), ["B1", "F1", "Q1"]);
+  assert.deepEqual(report.skipped.map((s) => s.id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["B1", "F1", "Q1"]);
 });
 
 test("depth-of-one: a fix-commit head skips the pass before the agent runs", async () => {

@@ -32,7 +32,7 @@ test("runPool bounds in-flight workers at the concurrency and drains every item"
     processed.push(n);
   });
   assert.equal(peak, 3);
-  assert.deepEqual([...processed].sort(), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual([...processed].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [1, 2, 3, 4, 5, 6, 7]);
 });
 
 test("runPool with more workers than items caps at the item count", async () => {
@@ -40,7 +40,7 @@ test("runPool with more workers than items caps at the item count", async () => 
   await runPool([1, 2], 8, async (n) => {
     seen.push(n);
   });
-  assert.deepEqual([...seen].sort(), [1, 2]);
+  assert.deepEqual([...seen].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [1, 2]);
 });
 
 test("runPool with zero items resolves without spawning workers", async () => {
@@ -60,7 +60,7 @@ test("runPool drains every item before re-throwing a worker's error", async () =
     }),
     /boom/,
   );
-  assert.deepEqual([...processed].sort(), [1, 2, 3, 4]);
+  assert.deepEqual([...processed].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [1, 2, 3, 4]);
 });
 
 test("runPool drains every item even when every worker throws on its first item", async () => {
@@ -72,7 +72,7 @@ test("runPool drains every item even when every worker throws on its first item"
     }),
     /boom 1/,
   );
-  assert.deepEqual([...processed].sort(), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual([...processed].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [1, 2, 3, 4, 5, 6]);
 });
 
 test("runPool rejects a non-positive or non-integer concurrency", async () => {

@@ -73,7 +73,7 @@ test("gc --apply deletes the old complete run and preserves meta + recent + inco
   assert.match(stdout, /done: 1 run dir/);
   const pr = path.join(home, "reviews", "acme-test", "123");
   const left = await fs.readdir(pr);
-  assert.deepEqual(left.sort(), ["broken", "meta", "newsha"]);
+  assert.deepEqual(left.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["broken", "meta", "newsha"]);
   // meta content survives
   assert.ok(
     await fs.readFile(path.join(pr, "meta", "pr-narrative.md"), "utf8"),

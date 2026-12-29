@@ -284,8 +284,8 @@ describe("the token reads", () => {
       if (partial.complete) {
         throw new Error("an empty root scanned complete");
       }
-      expect([...partial.missingRoots].sort()).toEqual(
-        ["packages/ui/src", ...APPS.map((app) => app.dir)].sort(),
+      expect([...partial.missingRoots].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(
+        ["packages/ui/src", ...APPS.map((app) => app.dir)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       );
     } finally {
       rmSync(empty, { recursive: true, force: true });

@@ -105,7 +105,7 @@ describe("applyVerdicts stamps validatorVerdict", () => {
       const stamped = [...out.kept, ...out.rejected][0];
       if (stamped?.validatorVerdict) seen.add(stamped.validatorVerdict);
     }
-    assert.deepStrictEqual([...seen].sort(), ["confirmed", "rejected", "revised", "unavailable"]);
+    assert.deepStrictEqual([...seen].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["confirmed", "rejected", "revised", "unavailable"]);
   });
 });
 

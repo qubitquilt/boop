@@ -24,7 +24,7 @@ test("killFilter: drops findings with no path:line", () => {
   assert.equal(out.findings.length, 1);
   assert.equal(out.findings[0].id, "ok");
   assert.equal(out.rejected.length, 2);
-  const reasons = out.rejected.map((f) => f.rejected_reason).sort();
+  const reasons = out.rejected.map((f) => f.rejected_reason).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   assert.deepEqual(reasons, ["no path:line", "no path:line"]);
 });
 

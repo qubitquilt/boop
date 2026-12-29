@@ -121,7 +121,7 @@ test("meta-review sub-stage with a re-dispatch replaces the re-dispatched expert
   // x's old findings are gone, x's new finding is in,
   // y's finding is preserved.
   assert.equal(state.findings.length, 2);
-  const ids = state.findings.map((f) => f.id).sort();
+  const ids = state.findings.map((f) => f.id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   assert.deepEqual(ids, ["new-x-1", "old-y-1"]);
   // The x findings are the new ones.
   const xFindings = state.findings.filter((f) => f.expert === "x");
@@ -360,7 +360,7 @@ test("B2: re-pass with new findings replaces the rejected expert's old findings"
   );
   // old-x-1 gone, new-x-1 in, old-y-1 preserved.
   assert.equal(state.findings.length, 2);
-  const ids = state.findings.map((f) => f.id).sort();
+  const ids = state.findings.map((f) => f.id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   assert.deepEqual(ids, ["new-x-1", "old-y-1"]);
 });
 
@@ -701,6 +701,6 @@ test("status stage set is the same before and after the staged workflow (QUB-93)
   // The orchestrator posts "done" and "failed" directly (not
   // via a stage in STAGES).
   const terminal = ["done", "failed"];
-  const all = [...fromStages, ...terminal].sort();
+  const all = [...fromStages, ...terminal].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   assert.deepEqual(all, ["auth", "clone", "done", "failed", "review"]);
 });

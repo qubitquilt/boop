@@ -63,8 +63,8 @@ test("recordingDeps provides every seam the suites rely on", () => {
   // stage dispatching an expert the fixture does not know about fails
   // here instead of silently running the real SDK path.
   assert.deepEqual(
-    Object.keys(deps.expertOverrides as Record<string, unknown>).sort(),
-    [...SKILL_NAMES].sort(),
+    Object.keys(deps.expertOverrides as Record<string, unknown>).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    [...SKILL_NAMES].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   );
 });
 
@@ -92,7 +92,7 @@ test("fakeOctokit records the comment calls the stages post", () => {
     calls: Record<string, unknown[]>;
     rest: { issues: { createComment: (args: unknown) => Promise<unknown> } };
   };
-  assert.deepEqual(Object.keys(octokit.calls).sort(), ["createComment", "createReviewComment"]);
+  assert.deepEqual(Object.keys(octokit.calls).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["createComment", "createReviewComment"]);
   const payload = { body: "hello" };
   return octokit.rest.issues.createComment(payload).then(() => {
     assert.deepEqual(octokit.calls.createComment, [payload]);

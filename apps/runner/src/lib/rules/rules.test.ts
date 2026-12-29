@@ -342,7 +342,7 @@ test("the shipped rule files load and resolve", async () => {
   // directory is not empty, and every file that made it in is fine.
   // The set is what catches the dropped one.
   assert.deepEqual(
-    catalog.files.map((f) => f.language).sort(),
+    catalog.files.map((f) => f.language).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ["go", "javascript", "python", "rust", "typescript"],
     "the shipped rule files must name exactly these languages",
   );
@@ -369,7 +369,7 @@ test("the shipped rule files load and resolve", async () => {
   // to the Go rule.
   const bindings = resolveRules(catalog, ["src/app.ts", "cmd/main.go"]);
   assert.deepEqual(
-    bindings.map((b) => b.language).sort(),
+    bindings.map((b) => b.language).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ["go", "typescript"],
   );
 });

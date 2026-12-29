@@ -1121,8 +1121,8 @@ test("the never-suppress lens list matches the receiver's Go mirror", async () =
   assert.ok(block, "could not find the Go never-suppress list");
   const goLenses = [...block![1].matchAll(/"([^"]+)":\s*true/g)].map((m) => m[1]);
   assert.deepEqual(
-    [...NEVER_SUPPRESS_LENSES].sort(),
-    goLenses.sort(),
+    [...NEVER_SUPPRESS_LENSES].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    goLenses.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     "the Go and TypeScript never-suppress lists must agree",
   );
 });
@@ -1249,7 +1249,7 @@ test("readPriorFindingsFromMetaDir: verified non-issue rows ride nonIssues, neve
   // skipped — re-derived each run by design, unchanged.
   assert.equal(seeded.nonIssues.length, 3);
   assert.deepEqual(
-    seeded.nonIssues.map((r) => r.id).sort(),
+    seeded.nonIssues.map((r) => r.id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     [
       "cmc-nonissue-fieldname-pairing",
       "posted-kind-pathless",
