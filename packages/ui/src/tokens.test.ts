@@ -103,6 +103,33 @@ const FILL_PAIRS: readonly {
   { fg: "card-foreground", bg: "card" },
 ];
 
+/**
+ * The sidebar (shadcn's `sidebar-*` block) foreground-on-fill pairs, its
+ * ring boundary, and the complete key set.
+ *
+ * `--sidebar-border` is not asserted as a perceivable boundary: like the
+ * card border, the sidebar is already distinguished by its own fill.
+ */
+const SIDEBAR_KEYS = [
+  "sidebar",
+  "sidebar-foreground",
+  "sidebar-primary",
+  "sidebar-primary-foreground",
+  "sidebar-accent",
+  "sidebar-accent-foreground",
+  "sidebar-border",
+  "sidebar-ring",
+] as const satisfies readonly (keyof (typeof colors)["light"])[];
+
+const SIDEBAR_FILL_PAIRS: readonly {
+  fg: keyof (typeof colors)["light"];
+  bg: keyof (typeof colors)["light"];
+}[] = [
+  { fg: "sidebar-foreground", bg: "sidebar" },
+  { fg: "sidebar-primary-foreground", bg: "sidebar-primary" },
+  { fg: "sidebar-accent-foreground", bg: "sidebar-accent" },
+];
+
 /** A UI boundary that has to be perceivable on its own. */
 const BOUNDARY_TOKENS: readonly (keyof (typeof colors)["light"])[] = ["input", "ring"];
 
@@ -154,6 +181,53 @@ describe("the palette", () => {
             ratio: Number(r.toFixed(2)),
             ok: r >= 4.5,
           }).toEqual({ pair: `${fg} on ${bg}`, ratio: Number(r.toFixed(2)), ok: true });
+        }
+      });
+
+      test("the success foreground clears 4.5:1 on every surface", () => {
+        // Mint is a semantic fill, not a text surface (styleguide §3.3):
+        // `--success-foreground` is the readable text on a surface that
+        // carries mint semantics, and it is the one foreground whose value
+        // changes per theme. It cannot go in FILL_PAIRS as a foreground on
+        // the mint fill itself — that pair measures 2.16:1 in light and
+        // 1.32:1 in dark.
+        for (const [surface, color] of Object.entries(SURFACES[theme])) {
+          const r = ratio(palette["success-foreground"], color);
+          expect({
+            token: "success-foreground",
+            surface,
+            ratio: Number(r.toFixed(2)),
+            ok: r >= 4.5,
+          }).toEqual({
+            token: "success-foreground",
+            surface,
+            ratio: Number(r.toFixed(2)),
+            ok: true,
+          });
+        }
+      });
+
+      test("the sidebar block clears its WCAG targets", () => {
+        for (const key of SIDEBAR_KEYS) {
+          expect({ key, declared: key in palette }).toEqual({ key, declared: true });
+        }
+        for (const { fg, bg } of SIDEBAR_FILL_PAIRS) {
+          const r = ratio(palette[fg], palette[bg]);
+          expect({
+            pair: `${fg} on ${bg}`,
+            ratio: Number(r.toFixed(2)),
+            ok: r >= 4.5,
+          }).toEqual({ pair: `${fg} on ${bg}`, ratio: Number(r.toFixed(2)), ok: true });
+        }
+        for (const surface of ["page", "card", "sidebar"] as const) {
+          const bg = surface === "sidebar" ? palette.sidebar : SURFACES[theme][surface];
+          const r = ratio(palette["sidebar-ring"], bg);
+          expect({
+            token: "sidebar-ring",
+            surface,
+            ratio: Number(r.toFixed(2)),
+            ok: r >= 3,
+          }).toEqual({ token: "sidebar-ring", surface, ratio: Number(r.toFixed(2)), ok: true });
         }
       });
 

@@ -51,7 +51,7 @@ export function NotAdoptedBand({
         actions={
           <Link
             href={baseHref}
-            className="text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
+            className="text-sm font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
           >
             View all tickets
           </Link>

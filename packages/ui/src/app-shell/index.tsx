@@ -397,7 +397,6 @@ function UserRow({
             <button
               type="button"
               data-testid={inDrawer ? undefined : "boop-user-menu-trigger"}
-              aria-label={`Account menu for ${name}`}
               className="flex h-10 w-full items-center gap-2 rounded-sm px-1.5 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
             >
               {rowContent}

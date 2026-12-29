@@ -304,7 +304,7 @@ export default async function TenantHome(props: {
           actions={
             <Link
               href={`${base}/goals`}
-              className="text-sm font-medium text-primary hover:underline"
+              className="text-sm font-medium text-link hover:underline"
             >
               View all goals
             </Link>
@@ -319,7 +319,7 @@ export default async function TenantHome(props: {
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <Link
                     href={`${base}/goals/${encodeURIComponent(goal.id)}`}
-                    className="text-sm font-medium text-foreground hover:text-primary hover:underline"
+                    className="text-sm font-medium text-foreground hover:text-link hover:underline"
                   >
                     {goal.title}
                   </Link>
@@ -353,7 +353,7 @@ export default async function TenantHome(props: {
           actions={
             <Link
               href={`${base}/prs`}
-              className="text-sm font-medium text-primary hover:underline"
+              className="text-sm font-medium text-link hover:underline"
             >
               View queue
             </Link>
@@ -378,7 +378,7 @@ export default async function TenantHome(props: {
               action={
                 <Link
                   href={`${base}/prs`}
-                  className="text-sm font-medium text-primary hover:underline"
+                  className="text-sm font-medium text-link hover:underline"
                 >
                   Browse all pull requests
                 </Link>
@@ -394,7 +394,7 @@ export default async function TenantHome(props: {
                       href={`${base}/prs/${encodeURIComponent(pr.owner)}/${encodeURIComponent(pr.repo)}/${pr.pr_number}`}
                       className="flex min-w-0 flex-col gap-2 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
                     >
-                      <span className="line-clamp-2 text-sm font-medium text-foreground hover:text-primary">
+                      <span className="line-clamp-2 text-sm font-medium text-foreground hover:text-link">
                         {pr.title || key}
                       </span>
                       <span className="flex flex-wrap items-center gap-2">
@@ -421,7 +421,7 @@ export default async function TenantHome(props: {
           actions={
             <Link
               href={`${base}/runs`}
-              className="text-sm font-medium text-primary hover:underline"
+              className="text-sm font-medium text-link hover:underline"
             >
               View all runs
             </Link>
@@ -435,7 +435,7 @@ export default async function TenantHome(props: {
                 action={
                   <Link
                     href={`${base}/prs`}
-                    className="text-sm font-medium text-primary hover:underline"
+                    className="text-sm font-medium text-link hover:underline"
                   >
                     Open the PRs feed
                   </Link>

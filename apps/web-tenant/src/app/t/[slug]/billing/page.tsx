@@ -50,7 +50,14 @@ function Meter({ usage }: { usage: ReturnType<typeof budgetUsage> }) {
       : usage.state === "warning"
         ? "var(--boop-followup)"
         : "var(--boop-optional)";
-  return <SpendingBar value={usage.ratio ?? 0} color={color} height={8} />;
+  return (
+    <SpendingBar
+      value={usage.ratio ?? 0}
+      color={color}
+      height={8}
+      ariaLabel="Monthly budget usage"
+    />
+  );
 }
 
 export default async function TenantBillingPage(props: {

@@ -8,6 +8,8 @@ import {
   seeElementVisible,
   seeKpi,
   seeTextLoose,
+  signInTenant,
+  signInTenantOn,
 } from "./support.js";
 
 /**
@@ -348,6 +350,26 @@ test("a log body without a requests array is rejected", async () => {
     );
   } finally {
     restore();
+  }
+});
+
+test("signInTenantOn and signInTenant mint the same tenant cookie", async () => {
+  const calls = [];
+  const actor = {
+    setCookie: async (cookie) => {
+      calls.push(cookie);
+    },
+  };
+  await signInTenantOn(actor, "beta");
+  await signInTenant(actor);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].name, "boop_session");
+  assert.equal(calls[0].domain, "localhost");
+  assert.equal(calls[0].path, "/");
+  assert.equal(calls[1].name, "boop_session");
+  for (const cookie of calls) {
+    const claims = JSON.parse(Buffer.from(cookie.value.split(".")[1], "base64url").toString());
+    assert.deepEqual(claims.tenants, [{ id: cookie === calls[0] ? "beta" : "acme", role: "admin" }]);
   }
 });
 
