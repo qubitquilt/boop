@@ -35,6 +35,7 @@ status_json="$(sonar_get "/api/qualitygates/project_status?projectKey=${project_
   echo '```'
   echo
 } >> "${GITHUB_STEP_SUMMARY}"
+printf '%s\n' "${status_json}" | jq '.projectStatus | {status, conditions}'
 
 # New-code issues first; fall back to all open issues if the server does
 # not accept inNewCodePeriod.
@@ -55,5 +56,6 @@ issues_json="$(sonar_get "/api/issues/search?projectKeys=${project_key}&resolved
   }'
   echo '```'
 } >> "${GITHUB_STEP_SUMMARY}"
+printf '%s\n' "${issues_json}" | jq '{total: .total, issues: [.issues[] | {key, rule, severity, type, status, component, line, message}]}'
 
 echo "::notice::Sonar quality gate failed; conditions and open issues were written to the job summary."
