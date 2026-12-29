@@ -29,6 +29,9 @@ describe("toCsvMatrix", () => {
     expect(toCsvMatrix([["line one\r\nline two"]])).toBe(
       '"line one\r\nline two"',
     );
+    expect(toCsvMatrix([["line one\rline two", "x"]])).toBe(
+      '"line one\rline two",x',
+    );
   });
 
   test("renders null and undefined as empty cells", () => {

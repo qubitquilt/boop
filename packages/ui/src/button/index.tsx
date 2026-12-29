@@ -25,10 +25,11 @@ import { buttonVariants } from "../components/ui/button";
  *
  * `loading` is the async state (BOOP-495 / #843). Loading is not
  * disabled: the control keeps its full strength, announces `aria-busy`,
- * suppresses repeat activations, and swaps its label for `loadingLabel`
- * when the caller provides one. The caller's icon stays beside an added
- * spinner, so the action remains named. The spinner stops under
- * `prefers-reduced-motion`.
+ * suppresses repeat activations, and absorbs the click (preventDefault +
+ * stopPropagation) so an ancestor such as a clickable table row does not
+ * fire. It swaps its label for `loadingLabel` when the caller provides a
+ * non-empty one. The caller's icon stays beside an added spinner, so the
+ * action remains named. The spinner stops under `prefers-reduced-motion`.
  *
  * There is no "use client" here, so the button renders inside a Server
  * Component. A caller that needs `onClick` lives in a client component
@@ -45,7 +46,7 @@ export type ButtonProps = {
   /** The async state: full-strength control with a spinner and `aria-busy`. */
   loading?: boolean;
   /** Label that replaces `children` while `loading` is true. */
-  loadingLabel?: string;
+  loadingLabel?: ReactNode;
   type?: "button" | "submit" | "reset";
   fullWidth?: boolean;
   title?: string;
@@ -62,6 +63,17 @@ const VARIANT: Record<NonNullable<ButtonProps["variant"]>, string> = {
   danger: "destructive",
   ghost: "ghost",
 };
+
+/**
+ * An empty `loadingLabel` (undefined, null, false, or whitespace only)
+ * would leave the button without an accessible name, so fall back to
+ * `children` in that case.
+ */
+function hasContent(node: ReactNode): boolean {
+  if (node === undefined || node === null || typeof node === "boolean") return false;
+  if (typeof node === "string") return node.trim() !== "";
+  return true;
+}
 
 export function Button({
   variant = "secondary",
@@ -86,6 +98,7 @@ export function Button({
         loading
           ? (event) => {
               event.preventDefault();
+              event.stopPropagation();
             }
           : onClick
       }
@@ -111,7 +124,7 @@ export function Button({
           className="size-4 animate-spin motion-reduce:animate-none"
         />
       ) : null}
-      {loading && loadingLabel !== undefined ? loadingLabel : children}
+      {loading && hasContent(loadingLabel) ? loadingLabel : children}
     </button>
   );
 }

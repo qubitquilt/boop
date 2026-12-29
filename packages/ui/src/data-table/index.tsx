@@ -74,6 +74,8 @@ export type DataTableProps<T> = {
   /**
    * Render skeleton rows inside the table frame while rows load, so a
    * fetch does not swap the table for an empty-state message (#843).
+   * When rows are already present (e.g. `useApiData` keeping data across
+   * a reload), the existing rows stay visible behind `aria-busy`.
    */
   loading?: boolean;
 };
@@ -140,6 +142,10 @@ export function DataTable<T>({
       return (av - bv) * dir;
     });
   }, [filtered, columns, sortKey, sortDir]);
+
+  // Skeletons are the initial-load state only. A reload that keeps
+  // previous data must not blank populated rows for five skeleton ticks.
+  const showSkeleton = loading && rows.length === 0;
 
   const pages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const current = Math.min(page, pages - 1);
@@ -298,8 +304,8 @@ export function DataTable<T>({
               ))}
             </TableRow>
           </TableHeader>
-          <TableBody data-testid={loading ? "data-table-loading" : undefined}>
-            {loading
+          <TableBody data-testid={showSkeleton ? "data-table-loading" : undefined}>
+            {showSkeleton
               ? Array.from({ length: 5 }, (_, index) => (
                   <TableRow key={`loading-${index}`}>
                     {tableColumns.map((c) => (

@@ -373,13 +373,19 @@ export const tokens = {
   /* ── Z-index scale ────────────────────────────────────────── */
   /* One stack for every console: sticky chrome below dropdowns,
    * dropdowns below overlays, modals above overlays, toasts on top.
-   * Consumers migrate to these names opportunistically. */
+   * The values follow what the tree actually paints today so migrating
+   * a consumer cannot drop it beneath something it currently sits
+   * above: sticky covers the topbar (z-30) and bottom nav (z-40),
+   * dropdown starts at the current menu/select/tooltip layer (z-50),
+   * and overlay, modal, and toast ascend from there. No component
+   * reads these tokens yet — consumers must migrate off raw z-*
+   * utilities before relying on the scale. */
   "--boop-z-base": "0",
-  "--boop-z-sticky": "10",
-  "--boop-z-dropdown": "20",
-  "--boop-z-overlay": "30",
-  "--boop-z-modal": "40",
-  "--boop-z-toast": "50",
+  "--boop-z-sticky": "40",
+  "--boop-z-dropdown": "50",
+  "--boop-z-overlay": "60",
+  "--boop-z-modal": "70",
+  "--boop-z-toast": "80",
 
   /* ── Focus-ring geometry ──────────────────────────────────── */
   /* The one focus signature (styleguide §8): a 3px ring in --ring

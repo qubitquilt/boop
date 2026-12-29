@@ -44,9 +44,10 @@ is true. Previously, the spinner replaced that icon. Callers that pass
 both props now render both icons, so allow space for the added spinner.
 
 Loading is not disabled (#843): the control keeps its full strength,
-announces `aria-busy`, suppresses repeat activations, and swaps `children`
-for `loadingLabel` when the caller provides one. The explicit `disabled`
-prop is unaffected.
+announces `aria-busy`, suppresses repeat activations, absorbs the click
+(`preventDefault` and `stopPropagation`) so ancestors do not fire, and
+swaps `children` for a non-empty `loadingLabel` (`ReactNode`). The explicit
+`disabled` prop is unaffected.
 
 ## The theme layer
 

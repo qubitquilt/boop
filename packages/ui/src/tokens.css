@@ -149,11 +149,11 @@
   --boop-ease-entrance: cubic-bezier(0.16, 1, 0.3, 1);
   --boop-ease-exit: cubic-bezier(0.4, 0, 1, 1);
   --boop-z-base: 0;
-  --boop-z-sticky: 10;
-  --boop-z-dropdown: 20;
-  --boop-z-overlay: 30;
-  --boop-z-modal: 40;
-  --boop-z-toast: 50;
+  --boop-z-sticky: 40;
+  --boop-z-dropdown: 50;
+  --boop-z-overlay: 60;
+  --boop-z-modal: 70;
+  --boop-z-toast: 80;
   --boop-focus-ring-width: 3px;
   --boop-focus-ring-offset: 0px;
 

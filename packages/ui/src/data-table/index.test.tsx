@@ -27,6 +27,25 @@ describe("DataTable loading state", () => {
     expect(html).not.toContain("Nothing here");
   });
 
+  test("keeps populated rows visible while loading instead of blanking them to skeletons", () => {
+    const html = renderToStaticMarkup(
+      <DataTable
+        columns={columns}
+        rows={[{ name: "alice", count: 3 }]}
+        rowKey={(r: { name: string }) => r.name}
+        emptyLabel="Nothing here"
+        loading
+      />,
+    );
+
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain("alice");
+    expect(html).toContain(">3<");
+    expect(html).not.toContain("data-table-loading");
+    expect(html).not.toContain('data-slot="skeleton"');
+    expect(html).not.toContain("Nothing here");
+  });
+
   test("keeps the empty label when not loading", () => {
     const html = renderToStaticMarkup(
       <DataTable

@@ -31,7 +31,7 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * instead of the [dimension] dynamic route.
  */
 
-type ReportBucket = {
+export type ReportBucket = {
   bucket_start: string;
   runs: number;
   cost_usd?: number;
@@ -43,14 +43,14 @@ type ReportBody = {
   buckets: ReportBucket[];
 };
 
-const DIMENSIONS = [
+export const DIMENSIONS = [
   ["by-model", "By model"],
   ["by-skill", "By skill"],
   ["by-user", "By user"],
   ["by-repo", "By repo"],
 ] as const;
 
-type Dimension = (typeof DIMENSIONS)[number][0];
+export type Dimension = (typeof DIMENSIONS)[number][0];
 
 function bucketFor(from: string, to: string): "hour" | "day" | "week" {
   const spanDays =
@@ -73,7 +73,7 @@ function labelFor(dim: Dimension, b: Record<string, unknown>): string {
   }
 }
 
-function csvFor(dim: Dimension, rows: ReportBucket[]): string {
+export function csvFor(dim: Dimension, rows: ReportBucket[]): string {
   return toCsvMatrix([
     [
       "bucket_start",
