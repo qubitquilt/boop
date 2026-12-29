@@ -5315,10 +5315,12 @@ export interface components {
          * @description One criterion's answer on one review (BOOP-556, #1066), projected from
          *     the runner's durable verdict and the goal's criteria. `confidence` is
          *     absent when the criterion was not measured; `answer` is the plain
-         *     answer, and `evidence` carries the findings or reasons that decided it.
+         *     answer, and `evidence` carries the findings that decided it. An
+         *     unmeasured goal criterion has no verdict behind it, so `run_id` is
+         *     omitted and `attempt` is 0.
          */
         AcceptanceResult: {
-            run_id: string;
+            run_id?: string;
             attempt: number;
             dimension: components["schemas"]["CriterionDimension"];
             question: string;

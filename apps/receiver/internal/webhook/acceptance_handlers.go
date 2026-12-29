@@ -18,7 +18,6 @@ import (
 
 func acceptanceResultOpenAPI(r store.AcceptanceResult) openapi.AcceptanceResult {
 	out := openapi.AcceptanceResult{
-		RunId:      r.RunID,
 		Attempt:    r.Attempt,
 		Dimension:  openapi.CriterionDimension(r.Dimension),
 		Question:   r.Question,
@@ -27,6 +26,10 @@ func acceptanceResultOpenAPI(r store.AcceptanceResult) openapi.AcceptanceResult 
 		Evidence:   r.Evidence,
 		RecordedAt: r.RecordedAt,
 		Threshold:  openapi.CriterionThreshold(r.Threshold),
+	}
+	if r.RunID != "" {
+		runID := r.RunID
+		out.RunId = &runID
 	}
 	if r.Confidence != nil {
 		c := float32(*r.Confidence)
@@ -59,32 +62,61 @@ func parseTenantPRPath(w http.ResponseWriter, r *http.Request) (tenantID, owner,
 	return tenantID, owner, repo, parsed, true
 }
 
+// acceptanceRead shares the nil-store guard, bounded request context, and
+// store-error mapping across the four tenant read handlers. It returns true
+// when read succeeded (so the caller writes its response), and has already
+// written the HTTP error or empty-result response otherwise.
+func (h *Handler) acceptanceRead(
+	w http.ResponseWriter,
+	r *http.Request,
+	label string,
+	attrs []any,
+	read func(ctx context.Context) error,
+) bool {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return false
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+	err := read(ctx)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, store.ErrUnknownRun), errors.Is(err, store.ErrUnknownPR):
+		http.Error(w, "not found", http.StatusNotFound)
+		return false
+	case errors.Is(err, store.ErrUnknownGoal):
+		http.Error(w, "goal not found", http.StatusNotFound)
+		return false
+	case errors.Is(err, store.ErrUnknownRunVerdict):
+		// A run or PR with no verdict yet is an empty result, not a failure.
+		writeAcceptanceResults(w, nil)
+		return false
+	default:
+		h.logger.Warn(label, append(attrs, "err", err)...)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return false
+	}
+}
+
 // TenantRunAcceptanceResults handles
 // GET /api/tenants/{id}/runs/{runID}/acceptance-results.
 func (h *Handler) TenantRunAcceptanceResults(w http.ResponseWriter, r *http.Request) {
-	if h.store == nil {
-		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
-		return
-	}
 	tenantID := r.PathValue("id")
 	runID := r.PathValue("runID")
 	if tenantID == "" || runID == "" {
 		http.Error(w, "missing path params", http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
-	defer cancel()
-	results, err := h.store.AcceptanceResultsForRun(ctx, tenantID, runID)
-	switch {
-	case errors.Is(err, store.ErrUnknownRun):
-		http.Error(w, "run not found", http.StatusNotFound)
-		return
-	case errors.Is(err, store.ErrUnknownRunVerdict):
-		writeAcceptanceResults(w, nil)
-		return
-	case err != nil:
-		h.logger.Warn("tenant run acceptance results", "tenant", tenantID, "run", runID, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
+	var results []store.AcceptanceResult
+	if !h.acceptanceRead(w, r, "tenant run acceptance results",
+		[]any{"tenant", tenantID, "run", runID},
+		func(ctx context.Context) error {
+			var err error
+			results, err = h.store.AcceptanceResultsForRun(ctx, tenantID, runID)
+			return err
+		}) {
 		return
 	}
 	writeAcceptanceResults(w, results)
@@ -93,33 +125,21 @@ func (h *Handler) TenantRunAcceptanceResults(w http.ResponseWriter, r *http.Requ
 // TenantPRAcceptanceResults handles
 // GET /api/tenants/{id}/prs/{owner}/{repo}/{number}/acceptance-results.
 func (h *Handler) TenantPRAcceptanceResults(w http.ResponseWriter, r *http.Request) {
-	if h.store == nil {
-		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
-		return
-	}
 	tenantID, owner, repo, number, ok := parseTenantPRPath(w, r)
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
-	defer cancel()
-	if _, err := h.store.GetPR(ctx, tenantID, owner, repo, number); err != nil {
-		if errors.Is(err, store.ErrUnknownPR) {
-			http.Error(w, "unknown pr", http.StatusNotFound)
-			return
-		}
-		h.logger.Warn("tenant pr acceptance results pr lookup", "tenant", tenantID, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
-		return
-	}
-	results, err := h.store.AcceptanceResultsForPR(ctx, tenantID, owner, repo, number)
-	switch {
-	case errors.Is(err, store.ErrUnknownRunVerdict):
-		writeAcceptanceResults(w, nil)
-		return
-	case err != nil:
-		h.logger.Warn("tenant pr acceptance results", "tenant", tenantID, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
+	var results []store.AcceptanceResult
+	if !h.acceptanceRead(w, r, "tenant pr acceptance results",
+		[]any{"tenant", tenantID, "owner", owner, "repo", repo, "pr", number},
+		func(ctx context.Context) error {
+			if _, err := h.store.GetPR(ctx, tenantID, owner, repo, number); err != nil {
+				return err
+			}
+			var err error
+			results, err = h.store.AcceptanceResultsForPR(ctx, tenantID, owner, repo, number)
+			return err
+		}) {
 		return
 	}
 	writeAcceptanceResults(w, results)
@@ -128,26 +148,20 @@ func (h *Handler) TenantPRAcceptanceResults(w http.ResponseWriter, r *http.Reque
 // TenantGoalAcceptanceResults handles
 // GET /api/tenants/{id}/goals/{goalId}/acceptance-results.
 func (h *Handler) TenantGoalAcceptanceResults(w http.ResponseWriter, r *http.Request) {
-	if h.store == nil {
-		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
-		return
-	}
 	tenantID := r.PathValue("id")
 	goalID := r.PathValue("goalId")
 	if tenantID == "" || goalID == "" {
 		http.Error(w, "missing path params", http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
-	defer cancel()
-	results, err := h.store.AcceptanceResultsForGoal(ctx, tenantID, goalID)
-	if err != nil {
-		if errors.Is(err, store.ErrUnknownGoal) {
-			http.Error(w, "goal not found", http.StatusNotFound)
-			return
-		}
-		h.logger.Warn("tenant goal acceptance results", "tenant", tenantID, "goal", goalID, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
+	var results []store.AcceptanceResult
+	if !h.acceptanceRead(w, r, "tenant goal acceptance results",
+		[]any{"tenant", tenantID, "goal", goalID},
+		func(ctx context.Context) error {
+			var err error
+			results, err = h.store.AcceptanceResultsForGoal(ctx, tenantID, goalID)
+			return err
+		}) {
 		return
 	}
 	writeAcceptanceResults(w, results)
@@ -156,29 +170,21 @@ func (h *Handler) TenantGoalAcceptanceResults(w http.ResponseWriter, r *http.Req
 // TenantPRMergeRecords handles
 // GET /api/tenants/{id}/prs/{owner}/{repo}/{number}/merge-records.
 func (h *Handler) TenantPRMergeRecords(w http.ResponseWriter, r *http.Request) {
-	if h.store == nil {
-		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
-		return
-	}
 	tenantID, owner, repo, number, ok := parseTenantPRPath(w, r)
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
-	defer cancel()
-	if _, err := h.store.GetPR(ctx, tenantID, owner, repo, number); err != nil {
-		if errors.Is(err, store.ErrUnknownPR) {
-			http.Error(w, "unknown pr", http.StatusNotFound)
-			return
-		}
-		h.logger.Warn("tenant pr merge records pr lookup", "tenant", tenantID, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
-		return
-	}
-	records, err := h.store.ListMergeRecordsForPR(ctx, tenantID, owner, repo, number)
-	if err != nil {
-		h.logger.Warn("tenant pr merge records", "tenant", tenantID, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
+	var records []store.MergeRecord
+	if !h.acceptanceRead(w, r, "tenant pr merge records",
+		[]any{"tenant", tenantID, "owner", owner, "repo", repo, "pr", number},
+		func(ctx context.Context) error {
+			if _, err := h.store.GetPR(ctx, tenantID, owner, repo, number); err != nil {
+				return err
+			}
+			var err error
+			records, err = h.store.ListMergeRecordsForPR(ctx, tenantID, owner, repo, number)
+			return err
+		}) {
 		return
 	}
 	out := make([]openapi.MergeRecord, 0, len(records))

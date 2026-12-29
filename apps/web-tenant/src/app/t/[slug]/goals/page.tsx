@@ -53,21 +53,31 @@ export default async function TenantGoalsPage(props: {
 
   // BOOP-556: progress and the "Blocked" reading come from recorded
   // acceptance results, never from inventing a criterion pass result.
+  // One failed acceptance read must not hide the goals list: show the
+  // goals with unmeasured progress and surface the failure in initialError.
+  let acceptanceError: string | null = null;
   const acceptanceEntries = await Promise.all(
     goals.map(async (goal): Promise<[string, AcceptanceResult[]]> => {
-      const body = await serverGet<TenantAcceptanceResultsResponse>(
-        `/api/tenants/${encodeURIComponent(slug)}/goals/${encodeURIComponent(goal.id)}/acceptance-results`,
-      ).catch((err: unknown) => {
-        if (err instanceof ServerApiError && err.status === 404) {
-          return { results: [] };
+      try {
+        const body = await serverGet<TenantAcceptanceResultsResponse>(
+          `/api/tenants/${encodeURIComponent(slug)}/goals/${encodeURIComponent(goal.id)}/acceptance-results`,
+        );
+        return [goal.id, body.results];
+      } catch (err) {
+        if (!(err instanceof ServerApiError && err.status === 404)) {
+          acceptanceError ??= tenantServerError(err, "load acceptance progress");
         }
-        throw err;
-      });
-      return [goal.id, body.results];
+        return [goal.id, []];
+      }
     }),
   );
   const initialAcceptanceResults: Record<string, AcceptanceResult[]> =
     Object.fromEntries(acceptanceEntries);
+  if (acceptanceError) {
+    initialError = initialError
+      ? `${initialError} ${acceptanceError}`
+      : acceptanceError;
+  }
 
   return (
     <GoalsView

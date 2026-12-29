@@ -76,14 +76,15 @@ func TestBOOP556_AcceptanceResultsForRunCarriesCriterionAnswerConfidenceMetAndEv
 	if ticket.Answer != "The change delivers what the ticket asked for." {
 		t.Fatalf("ticket answer = %q", ticket.Answer)
 	}
-	if len(ticket.Evidence) == 0 || ticket.Evidence[0] != ticket.Answer {
-		t.Fatalf("ticket evidence = %v", ticket.Evidence)
+	// Evidence carries the missing findings, never a duplicate of answer.
+	if len(ticket.Evidence) != 2 || ticket.Evidence[0] != "Nil pointer dereference in handler" {
+		t.Fatalf("ticket evidence = %v, want the two findings without the answer", ticket.Evidence)
 	}
 	if code.Dimension != CriterionDimensionCodeCorrectness || code.Met || code.Confidence == nil || *code.Confidence != 0.62 {
 		t.Fatalf("code measurement = %+v", code)
 	}
-	if len(code.Evidence) != 3 || code.Evidence[1] != "Nil pointer dereference in handler" {
-		t.Fatalf("code evidence = %v, want reason plus both blocking findings", code.Evidence)
+	if len(code.Evidence) != 2 || code.Evidence[0] != "Nil pointer dereference in handler" || code.Evidence[1] != "Unchecked error return" {
+		t.Fatalf("code evidence = %v, want the two blocking findings only", code.Evidence)
 	}
 	if code.Source != VerdictSourceJev || code.RecordedAt.IsZero() {
 		t.Fatalf("code provenance = %+v", code)
@@ -132,6 +133,61 @@ func TestBOOP556_AcceptanceResultsForPRUsesLatestReviewVerdict(t *testing.T) {
 	}
 	if got[1].Met || got[1].Answer != "New code failed" {
 		t.Fatalf("code result = %+v, want not met with reason", got[1])
+	}
+}
+
+func TestBOOP556_AcceptanceResultsForPRInFlightRunDoesNotHideEarlierVerdict(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const olderID = "boop-acme-widget-42-review-verdict"
+	const inFlightID = "boop-acme-widget-42-review-running"
+	seedAcceptanceRun(t, s, olderID, "acme", "acme", "widget", 42, ProfileReview)
+	time.Sleep(2 * time.Millisecond)
+	seedAcceptanceRun(t, s, inFlightID, "acme", "acme", "widget", 42, ProfileReview)
+
+	if err := s.UpsertRunVerdict(ctx, RunVerdict{
+		RunID: olderID, Attempt: 1, Outcome: VerdictOutcomeNotMet,
+		TicketCompletion: DimensionVerdict{Met: true, Score: 0.91, Threshold: 0.8, Source: VerdictSourceJev, Reason: "Delivered"},
+		CodeCorrectness:  DimensionVerdict{Met: false, Score: 0.62, Threshold: 0.8, Source: VerdictSourceJev, Reason: "Two findings block the change."},
+		Missing:          []string{"Nil pointer dereference"},
+	}); err != nil {
+		t.Fatalf("upsert older verdict: %v", err)
+	}
+
+	got, err := s.AcceptanceResultsForPR(ctx, "acme", "acme", "widget", 42)
+	if err != nil {
+		t.Fatalf("acceptance results for pr: %v", err)
+	}
+	if len(got) != 2 || got[0].RunID != olderID || got[1].RunID != olderID {
+		t.Fatalf("pr results = %+v, want the earlier recorded verdict, not the verdict-less newer run", got)
+	}
+	if !got[0].Met || got[1].Met {
+		t.Fatalf("pr results = %+v, want ticket met and code not met at the criterion threshold", got)
+	}
+}
+
+func TestBOOP556_MetDerivedFromConfidenceAgainstCriterionThreshold(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const runID = "boop-acme-widget-42-threshold"
+	seedAcceptanceRun(t, s, runID, "acme", "acme", "widget", 42, ProfileReview)
+	// Deliberately disagree with the verdict's per-dimension flags: the
+	// console's acceptanceOutcome reads confidence against the criterion's
+	// threshold, so the store must project the same verdict.
+	if err := s.UpsertRunVerdict(ctx, RunVerdict{
+		RunID: runID, Attempt: 1, Outcome: VerdictOutcomeNotMet,
+		TicketCompletion: DimensionVerdict{Met: false, Score: 0.86, Threshold: 0.8, Source: VerdictSourceJev, Reason: "Delivered"},
+		CodeCorrectness:  DimensionVerdict{Met: true, Score: 0.75, Threshold: 0.8, Source: VerdictSourceJev, Reason: "One finding remains."},
+		Missing:          []string{"Unchecked error return"},
+	}); err != nil {
+		t.Fatalf("upsert verdict: %v", err)
+	}
+	got, err := s.AcceptanceResultsForRun(ctx, "acme", runID)
+	if err != nil {
+		t.Fatalf("acceptance results: %v", err)
+	}
+	if len(got) != 2 || !got[0].Met || got[1].Met {
+		t.Fatalf("met flags = (%v, %v), want (true, false) from confidence vs threshold", got[0].Met, got[1].Met)
 	}
 }
 

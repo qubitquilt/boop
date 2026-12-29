@@ -11,6 +11,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -60,9 +61,11 @@ func unmeasuredAcceptanceResult(runID string, criterion GoalCriterion) Acceptanc
 
 // acceptanceResultForDimension projects one dimension of a durable verdict.
 // The question and threshold come from the goal's criterion when known,
-// otherwise from the platform defaults. `met` is always derived from the
-// measured confidence against the criterion's threshold, never from the
-// verdict's overall flag alone.
+// otherwise from the platform defaults. `met` is derived solely from the
+// measured confidence against the criterion's threshold, matching the
+// console's acceptanceOutcome and docs/receiver.md. `answer` carries the
+// verdict's reason; `evidence` carries the missing findings that decided
+// it, without repeating the answer.
 func acceptanceResultForDimension(
 	v RunVerdict,
 	dimension CriterionDimension,
@@ -72,9 +75,6 @@ func acceptanceResultForDimension(
 ) AcceptanceResult {
 	confidence := d.Score
 	evidence := append([]string{}, v.Missing...)
-	if d.Reason != "" {
-		evidence = append([]string{d.Reason}, evidence...)
-	}
 	if evidence == nil {
 		evidence = []string{}
 	}
@@ -86,7 +86,7 @@ func acceptanceResultForDimension(
 		Threshold:  threshold,
 		Answer:     d.Reason,
 		Confidence: &confidence,
-		Met:        d.Met && confidence >= threshold,
+		Met:        confidence >= threshold,
 		Evidence:   evidence,
 		Source:     d.Source,
 		RecordedAt: v.RecordedAt,
@@ -167,17 +167,27 @@ func (s *Store) AcceptanceResultsForRun(ctx context.Context, tenantID, runID str
 }
 
 // AcceptanceResultsForPR returns the acceptance results of the newest
-// review verdict on a pull request. ErrUnknownRunVerdict means no review
-// verdict has been recorded yet.
+// recorded review verdict on a pull request. An in-flight review run
+// without a verdict does not hide an earlier verdict; ErrUnknownRunVerdict
+// means no review verdict has been recorded on this PR at all.
 func (s *Store) AcceptanceResultsForPR(ctx context.Context, tenantID, owner, repo string, prNumber int) ([]AcceptanceResult, error) {
-	run, err := s.LatestReviewRunForPR(ctx, tenantID, owner, repo, prNumber)
+	var runID string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT r.id
+		FROM runs r
+		JOIN run_verdicts rv ON rv.run_id = r.id
+		WHERE r.tenant_id = $1 AND r.owner = $2 AND r.repo = $3 AND r.pr_number = $4
+			AND r.facet = $5
+		ORDER BY rv.recorded_at DESC, r.created_at DESC, r.id DESC, rv.attempt DESC
+		LIMIT 1
+	`, tenantID, owner, repo, prNumber, ProfileReview).Scan(&runID)
 	if err != nil {
-		if errors.Is(err, ErrUnknownRun) {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrUnknownRunVerdict
 		}
-		return nil, err
+		return nil, fmt.Errorf("store: acceptance results for pr: %w", err)
 	}
-	return s.AcceptanceResultsForRun(ctx, tenantID, run.ID)
+	return s.AcceptanceResultsForRun(ctx, tenantID, runID)
 }
 
 // AcceptanceResultsForGoal returns the latest acceptance result for each
@@ -189,26 +199,26 @@ func (s *Store) AcceptanceResultsForGoal(ctx context.Context, tenantID, goalID s
 	if err != nil {
 		return nil, err
 	}
+	// Project through the shared run-verdict column list so a reorder in
+	// verdicts.go cannot silently mis-scan these rows.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT rv.run_id, rv.attempt, rv.outcome,
-			rv.ticket_completion_met, rv.ticket_completion_score, rv.ticket_completion_threshold,
-			rv.ticket_completion_source, rv.ticket_completion_reason,
-			rv.code_correctness_met, rv.code_correctness_score, rv.code_correctness_threshold,
-			rv.code_correctness_source, rv.code_correctness_reason,
-			rv.missing_json, rv.linked_issue_ref, rv.linked_issue_digest, rv.recorded_at
-		FROM plans p
-		JOIN plan_items pi ON pi.plan_id = p.id AND pi.tenant_id = p.tenant_id
-		JOIN edges e ON e.from_type = 'plan_item'
-			AND e.from_ref = pi.id
-			AND e.to_type = 'pr'
-			AND e.kind = 'plan_item_has_pr'
-			AND e.tenant_id = p.tenant_id
-		JOIN runs r ON r.tenant_id = p.tenant_id
-			AND r.owner || '/' || r.repo || '#' || r.pr_number::text = e.to_ref
-		JOIN run_verdicts rv ON rv.run_id = r.id
-		WHERE p.tenant_id = $1 AND p.goal_id = $2
-		ORDER BY rv.recorded_at DESC, rv.run_id DESC, rv.attempt DESC
-		LIMIT 200
+		SELECT `+runVerdictSelectColumns+`
+		FROM (
+			SELECT rv.*
+			FROM plans p
+			JOIN plan_items pi ON pi.plan_id = p.id AND pi.tenant_id = p.tenant_id
+			JOIN edges e ON e.from_type = 'plan_item'
+				AND e.from_ref = pi.id
+				AND e.to_type = 'pr'
+				AND e.kind = 'plan_item_has_pr'
+				AND e.tenant_id = p.tenant_id
+			JOIN runs r ON r.tenant_id = p.tenant_id
+				AND r.owner || '/' || r.repo || '#' || r.pr_number::text = e.to_ref
+			JOIN run_verdicts rv ON rv.run_id = r.id
+			WHERE p.tenant_id = $1 AND p.goal_id = $2
+			ORDER BY rv.recorded_at DESC, rv.run_id DESC, rv.attempt DESC
+			LIMIT 200
+		) AS latest
 	`, tenantID, goalID)
 	if err != nil {
 		return nil, fmt.Errorf("store: acceptance results for goal: %w", err)

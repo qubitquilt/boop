@@ -136,7 +136,7 @@ func TestBOOP556_AcceptanceAndMergeRecordHandlers(t *testing.T) {
 	}
 	if len(runBody.Results) != 2 || runBody.Results[0].Met != true || runBody.Results[1].Met != false ||
 		runBody.Results[1].Confidence == nil || *runBody.Results[1].Confidence != 0.62 ||
-		len(runBody.Results[1].Evidence) != 2 {
+		len(runBody.Results[1].Evidence) != 1 || runBody.Results[1].Evidence[0] != "Nil pointer dereference" {
 		t.Fatalf("run results = %+v", runBody.Results)
 	}
 
@@ -149,8 +149,30 @@ func TestBOOP556_AcceptanceAndMergeRecordHandlers(t *testing.T) {
 	if err := json.Unmarshal(body, &prBody); err != nil {
 		t.Fatalf("unmarshal pr results: %v", err)
 	}
-	if len(prBody.Results) != 2 || prBody.Results[0].RunId != runID {
+	if len(prBody.Results) != 2 || prBody.Results[0].RunId == nil || *prBody.Results[0].RunId != runID {
 		t.Fatalf("pr results = %+v", prBody.Results)
+	}
+
+	// A newer in-flight run without a verdict must not hide the earlier verdict.
+	const inFlightID = "boop-acme-widget-42-acceptance-running"
+	inFlightNow := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID: inFlightID, TenantID: "acme", Owner: "acme", Repo: "widget", PRNumber: 42,
+		CommitSHA: "def5678", Facet: store.ProfileReview, Status: store.StatusRunning,
+		StartedAt: inFlightNow, CreatedAt: inFlightNow, UpdatedAt: inFlightNow,
+	}); err != nil {
+		t.Fatalf("seed in-flight run: %v", err)
+	}
+	code, body = call(h.TenantPRAcceptanceResults, prParams)
+	if code != http.StatusOK {
+		t.Fatalf("pr acceptance results with in-flight run = %d: %s", code, body)
+	}
+	var inFlightBody openapi.TenantAcceptanceResultsResponse
+	if err := json.Unmarshal(body, &inFlightBody); err != nil {
+		t.Fatalf("unmarshal pr results with in-flight run: %v", err)
+	}
+	if len(inFlightBody.Results) != 2 || inFlightBody.Results[0].RunId == nil || *inFlightBody.Results[0].RunId != runID {
+		t.Fatalf("pr results with in-flight run = %+v, want earlier verdict", inFlightBody.Results)
 	}
 
 	code, body = call(h.TenantGoalAcceptanceResults, map[string]string{"id": "acme", "goalId": goal.ID})

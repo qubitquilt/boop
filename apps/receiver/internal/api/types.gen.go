@@ -671,7 +671,9 @@ const (
 // AcceptanceResult One criterion's answer on one review (BOOP-556, #1066), projected from
 // the runner's durable verdict and the goal's criteria. `confidence` is
 // absent when the criterion was not measured; `answer` is the plain
-// answer, and `evidence` carries the findings or reasons that decided it.
+// answer, and `evidence` carries the findings that decided it. An
+// unmeasured goal criterion has no verdict behind it, so `run_id` is
+// omitted and `attempt` is 0.
 type AcceptanceResult struct {
 	Answer     string   `json:"answer"`
 	Attempt    int      `json:"attempt"`
@@ -685,7 +687,7 @@ type AcceptanceResult struct {
 	Met        bool               `json:"met"`
 	Question   string             `json:"question"`
 	RecordedAt time.Time          `json:"recorded_at"`
-	RunId      string             `json:"run_id"`
+	RunId      *string            `json:"run_id,omitempty"`
 	Source     *string            `json:"source,omitempty"`
 
 	// Threshold Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
