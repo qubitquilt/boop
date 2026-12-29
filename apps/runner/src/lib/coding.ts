@@ -257,7 +257,7 @@ export async function detectRepoTestCommand(
 ): Promise<string | null> {
   const base = stripTrailingChars(repoDir, "/");
   const makefile = await readOrNull(fs, `${base}/Makefile`);
-  if (makefile && makefile.split("\n").some((line) => /^test\s*:/.test(line))) {
+  if (makefile && makefile.split("\n").some((line) => /^test\s*:(?!\s*=)/.test(line))) {
     return "make test";
   }
   const pkgRaw = await readOrNull(fs, `${base}/package.json`);
