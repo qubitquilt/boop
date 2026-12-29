@@ -14,7 +14,7 @@
 // "all" on installation 149974124) is the submission path, exactly as a
 // user PR is. See README.md in this directory for modes and secrets.
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 export const BOT_PREFIX = "booppr";
@@ -391,20 +391,29 @@ function log(message) {
   console.log(`[smoke] ${new Date().toISOString()} ${message}`);
 }
 
-function resolveToken() {
+// Probe candidates by absolute path; use accessSync X_OK so a
+// non-executable shim earlier in the list cannot mask a working gh
+// (javascript:S4036 note: the absolute-path approach also prevents
+// PATH inheritance).
+export const GH_CANDIDATES = ["/usr/local/bin/gh", "/opt/homebrew/bin/gh", "/usr/bin/gh"];
+export function resolveToken() {
   const fromEnv =
     process.env.BOOP_SMOKE_GH_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
   if (fromEnv) return fromEnv;
-  // Resolve gh by absolute path so the fallback never depends on an
-  // inherited PATH (javascript:S4036).
-  const ghBin = ["/usr/local/bin/gh", "/opt/homebrew/bin/gh", "/usr/bin/gh"].find(
-    (candidate) => existsSync(candidate),
-  );
-  if (!ghBin) return null;
+  const found = GH_CANDIDATES.find((candidate) => {
+    try {
+      accessSync(candidate, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (!found) return { notFound: GH_CANDIDATES };
   try {
-    return execFileSync(ghBin, ["auth", "token"], { encoding: "utf8" }).trim() || null;
-  } catch {
-    return null;
+    const token = execFileSync(found, ["auth", "token"], { encoding: "utf8" }).trim();
+    return token || null;
+  } catch (err) {
+    return { authFailed: found, error: err };
   }
 }
 
@@ -736,18 +745,37 @@ async function main(argv = process.argv.slice(2)) {
 
   if (args.mode === "dry-run") {
     log(`dry-run plan: org=${cfg.org} repo=${cfg.repo} app=${cfg.appSlug} ticketRepo=${cfg.ticketRepo}`);
-    log(`dry-run plan: token present=${Boolean(resolveToken())} timeout=${cfg.timeoutSecs}s poll=${cfg.pollSecs}s`);
+    const tokenResult = resolveToken();
+    const tokenDesc = tokenResult == null || typeof tokenResult !== "string"
+      ? `resolveToken()=${JSON.stringify(tokenResult)}`
+      : "token present";
+    log(`dry-run plan: ${tokenDesc} timeout=${cfg.timeoutSecs}s poll=${cfg.pollSecs}s`);
     log("dry-run plan: ensure repo -> check App all-repos install -> fixture branch+files -> PR -> poll assertions -> teardown (success deletes repo, failure retains)");
     return 0;
   }
 
   if (args.mode === "seed-invalid-token") return runSeedInvalidToken();
 
-  const token = resolveToken();
+  const tokenResult = resolveToken();
+  const token = typeof tokenResult === "string" ? tokenResult : null;
   if (!token) {
-    console.error(
-      "[smoke] BLOCKER: no GitHub token. Set BOOP_SMOKE_GH_TOKEN (Actions secret of the same name) or authenticate gh locally. Not inventing credentials.",
-    );
+    if (tokenResult?.notFound) {
+      console.error(
+        `[smoke] BLOCKER: no executable \`gh\` found at any of: ${tokenResult.notFound.join(", ")}. ` +
+          `Install gh at one of those paths (or a compatible shim), or set BOOP_SMOKE_GH_TOKEN. ` +
+          `Not inventing credentials.`,
+      );
+    } else if (tokenResult?.authFailed) {
+      console.error(
+        `[smoke] BLOCKER: gh at ${tokenResult.authFailed} exists but \`gh auth token\` failed (${tokenResult.error?.message ?? tokenResult.error}). ` +
+          `Authenticate gh locally (run \`gh auth login\`), or set BOOP_SMOKE_GH_TOKEN. ` +
+          `Not inventing credentials.`,
+      );
+    } else {
+      console.error(
+        `[smoke] BLOCKER: no GitHub token. Set BOOP_SMOKE_GH_TOKEN (Actions secret of the same name) or authenticate gh locally. Not inventing credentials.`,
+      );
+    }
     return 2;
   }
   const client = createClient(token);

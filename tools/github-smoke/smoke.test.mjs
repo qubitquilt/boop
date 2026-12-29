@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  GH_CANDIDATES,
+  resolveToken,
   UsageError,
   evaluateAssertions,
   findManifestArtifact,
@@ -393,4 +395,38 @@ test("findManifestArtifact matches s3_key basename, ignoring freeze-manifest dec
   assert.equal(findManifestArtifact([freeze, log]), null);
   assert.equal(findManifestArtifact([]), null);
   assert.equal(findManifestArtifact(undefined), null);
+});
+
+// --- gh token resolution (PR #1668) -------------------------------------
+
+test("GH_CANDIDATES lists the three absolute paths in order", () => {
+  assert.deepEqual(GH_CANDIDATES, ["/usr/local/bin/gh", "/opt/homebrew/bin/gh", "/usr/bin/gh"]);
+});
+
+test("resolveToken returns BOOP_SMOKE_GH_TOKEN env var when set", () => {
+  const orig = process.env.BOOP_SMOKE_GH_TOKEN;
+  process.env.BOOP_SMOKE_GH_TOKEN = "test-token-from-env";
+  try {
+    const result = resolveToken();
+    assert.equal(result, "test-token-from-env");
+  } finally {
+    if (orig === undefined) delete process.env.BOOP_SMOKE_GH_TOKEN;
+    else process.env.BOOP_SMOKE_GH_TOKEN = orig;
+  }
+});
+
+test("resolveToken returns GH_TOKEN when BOOP_SMOKE_GH_TOKEN is not set", () => {
+  const origBoop = process.env.BOOP_SMOKE_GH_TOKEN;
+  const origGh = process.env.GH_TOKEN;
+  delete process.env.BOOP_SMOKE_GH_TOKEN;
+  process.env.GH_TOKEN = "test-gh-token";
+  try {
+    const result = resolveToken();
+    assert.equal(result, "test-gh-token");
+  } finally {
+    delete process.env.GH_TOKEN;
+    if (origBoop === undefined) delete process.env.BOOP_SMOKE_GH_TOKEN;
+    else process.env.BOOP_SMOKE_GH_TOKEN = origBoop;
+    if (origGh !== undefined) process.env.GH_TOKEN = origGh;
+  }
 });

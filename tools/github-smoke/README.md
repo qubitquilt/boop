@@ -37,7 +37,8 @@ fast with usage — a typo can never fall through to a mutating live run.
 The nightly date accepts `--nightly DATE` or `--nightly=DATE`.
 
 ```sh
-# on demand (local: falls back to `gh auth token`)
+# on demand (local: falls back to `gh auth token` from one of
+# /usr/local/bin/gh, /opt/homebrew/bin/gh, or /usr/bin/gh)
 node tools/github-smoke/smoke.mjs
 
 # offline plan check (no network, no mutation)
