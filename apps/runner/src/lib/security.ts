@@ -71,9 +71,9 @@ export function assertSafeSha(name: string, value: unknown): string {
 }
 
 // reviewRange derives the diff range the review walks. It is the
-// coordinate every consumer reads: `base...head` on a first review,
-// `previousHead...head` on a re-review the checkpoint gate permitted
-// to narrow.
+// coordinate every consumer reads: `base...head` on a first review
+// (and on a same-SHA re-review, BOOP-1128), `previousHead...head`
+// on a re-review the checkpoint gate permitted to narrow.
 //
 // BOOP-358: there is exactly one range now. The two-dot form
 // (`base..head`) is gone — it is a tree compare, not a diff against
@@ -103,7 +103,16 @@ export function reviewRange(ctx: Partial<Ctx> | undefined | null): string | unde
   if (prBaseRef && prHeadSha) {
     const baseRef = assertSafeRef("PR_BASE_REF", prBaseRef);
     assertSafeSha("PR_HEAD_SHA", prHeadSha);
-    if (typeof reviewNumber === "number" && reviewNumber > 1 && previousHeadSha) {
+    // BOOP-1128: a same-SHA anchor would produce an empty
+    // `previousHead...head` diff on a re-review of an unchanged
+    // commit, which the summary then reads as a clean all-clear.
+    // Review the full base...head range instead.
+    if (
+      typeof reviewNumber === "number" &&
+      reviewNumber > 1 &&
+      previousHeadSha &&
+      previousHeadSha !== prHeadSha
+    ) {
       // Validate even when the gate refused to narrow: a PR-controlled
       // SHA must never reach git argv on any path, used or not.
       assertSafeSha("PR_PREVIOUS_HEAD_SHA", previousHeadSha);

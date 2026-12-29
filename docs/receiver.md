@@ -1733,10 +1733,27 @@ flow:
     `issue_comment`.
 - `PostIssueComment`, `UpdateIssueComment`, `AddCommentReaction` —
   surface used by the status thread.
-- `CountPriorReviews(ctx, owner, repo, n)` — paginates issue comments,
-  counts those whose body matches the review-header regex. Used to
-  compute the next review number. Falls back to 1 on GitHub API errors
-  so a transient hiccup never blocks a review.
+- `CountPriorReviews(ctx, owner, repo, n, headSHA)` — paginates issue
+  comments, counts those whose body matches the review-header regex.
+  Used to compute the next review number (`count + 1`; falls back to 1
+  on GitHub API errors so a transient hiccup never blocks a review)
+  and the previous-head delta anchor (`PR_PREVIOUS_HEAD_SHA`). Pass
+  `NoHeadSHAFilter` (the named empty sentinel) when a caller has no
+  incoming head SHA to compare and only needs the count; the anchor is
+  then left untouched by the same-SHA rule. The count includes every
+  prior summary, including degraded ones, but two skip rules (#1128)
+  gate the anchor: when `headSHA` is set, the guard compares only the
+  MOST RECENT prior summary's `boop-head-sha` marker and leaves the
+  anchor empty if it equals `headSHA`, so a same-SHA re-review walks
+  the full `base...head` range instead of an empty diff; and a
+  degraded summary cannot anchor (nor fall back to an older anchor) so
+  a push after an incomplete review covers everything it never
+  reviewed. Known limitation of the newest-only guard: a PR reviewed
+  at A -> B -> A returns B as the anchor on the second review of A.
+  Completeness is signalled by the runner's
+  `<!-- boop-review-degraded: <reason> -->` marker beside
+  `boop-head-sha`; for summaries already on disk without the marker,
+  the legacy "could not run to completion" placeholder text is used.
 
 ### Review header regex (must stay in lockstep with the runner)
 

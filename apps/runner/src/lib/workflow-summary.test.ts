@@ -182,6 +182,55 @@ test("summary stage appends the degraded note when selection did not run (BOOP-2
   assert.match(body, /Every changed file was in scope/);
 });
 
+test("summary stage stamps the degraded marker on an incomplete review (BOOP-1128)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: fakeReview(),
+    selectionDegradedReason: "git could not diff any candidate range (main...x)",
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.match(body, /<!-- boop-head-sha:/);
+  assert.match(body, /<!-- boop-review-degraded: selection degraded -->/);
+  // The legacy template body also disqualifies an anchor even when
+  // state did not record the failure.
+  const legacyOcto = fakeOctokit();
+  const legacyState: any = {
+    passed: [],
+    sub: {},
+    octokit: legacyOcto,
+    review: {
+      ...fakeReview(),
+      summary: "The multi-expert review could not run to completion. This is not an approval.",
+    },
+  };
+  await stage.run(ctx, deps as never, {} as never, legacyState);
+  assert.match(legacyOcto.calls.createComment[0]?.body as string, /<!-- boop-review-degraded: expert dispatch failed -->/);
+});
+
+test("summary stage does not stamp the degraded marker on a complete review (BOOP-1128)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: fakeReview(),
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.match(body, /<!-- boop-head-sha:/);
+  assert.doesNotMatch(body, /boop-review-degraded/);
+});
+
 test("summary stage never appends two coverage footers (BOOP-297)", async () => {
   const octo = fakeOctokit();
   const deps = recordingDeps();
