@@ -45,9 +45,28 @@ set -euo pipefail
 CODEOWNER_LOGIN="qubit-quilt-agent"
 # The repository owner also qualifies: he is the maintainer who
 # actually reviews pin PRs, while the CODEOWNERS bot never reviews.
-REPO_OWNER_LOGIN="michaelruelas"
-APPROVER_LOGINS=("${CODEOWNER_LOGIN}" "${REPO_OWNER_LOGIN}")
-APPROVER_DISPLAY="@${CODEOWNER_LOGIN} or @${REPO_OWNER_LOGIN}"
+# Resolved dynamically below (see resolve_owner_login) with this
+# constant as the fallback for bare-JSON or network failures.
+REPO_OWNER_LOGIN_FALLBACK="michaelruelas"
+
+# resolve_owner_login fetches the repository owner login from the GitHub
+# API and stores it in REPO_OWNER_LOGIN. Falls back to
+# REPO_OWNER_LOGIN_FALLBACK on network or API errors. Emits a warning
+# when the resolved value differs from the fallback so drift is loud.
+# Also sets APPROVER_LOGINS and APPROVER_DISPLAY for the resolved owner.
+resolve_owner_login() {
+  local resolved
+  if resolved="$(gh_with_retry gh api "repos/${repo}" --jq '.owner.login // empty')" && [ -n "${resolved}" ]; then
+    REPO_OWNER_LOGIN="${resolved}"
+    if [ "${resolved}" != "${REPO_OWNER_LOGIN_FALLBACK}" ]; then
+      echo "::warning::Resolved repo owner '@${resolved}' differs from fallback constant '@${REPO_OWNER_LOGIN_FALLBACK}'; using '@${resolved}' from API. Update the constant to '@${resolved}' to silence this. (#1673)" >&2
+    fi
+  else
+    REPO_OWNER_LOGIN="${REPO_OWNER_LOGIN_FALLBACK}"
+  fi
+  APPROVER_LOGINS=("${CODEOWNER_LOGIN}" "${REPO_OWNER_LOGIN}")
+  APPROVER_DISPLAY="@${CODEOWNER_LOGIN} or @${REPO_OWNER_LOGIN}"
+}
 
 is_qualifying_approver() {
   local login="$1" approver login_lower approver_lower
@@ -107,6 +126,8 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=.github/scripts/gh-with-retry.sh disable=SC1091
 source "${SCRIPT_DIR}/gh-with-retry.sh"
+
+resolve_owner_login
 
 # Read the auto-merge state first: every later fail-closed exit must be
 # able to disarm an auto-merge an earlier approval armed, which needs
@@ -171,13 +192,23 @@ if [ "${mode}" = "arm" ]; then
 else
   reviews_json="$(gh_with_retry gh api "repos/${repo}/pulls/${pr}/reviews" --paginate)" \
     || fail_closed "Could not read reviews for PR #${pr} in ${repo}; auto-merge not armed."
-  # Latest review per user wins: an approval followed by a
-  # changes-requested review on the same commit must not arm.
+  # Per-user store: an approval is never erased by a later
+  # COMMENTED or PENDING review (they don't block merge in GitHub).
+  # A CHANGES_REQUESTED review does block, so it replaces any earlier
+  # state. A new APPROVED always replaces. Non-qualifying users are
+  # tracked too so a qualifying user's first review (e.g.
+  # CHANGES_REQUESTED) does not prevent their later APPROVED.
   approvers_json="$(printf '%s\n' "${APPROVER_LOGINS[@]}" | tr '[:upper:]' '[:lower:]' | jq -R . | jq -sc .)"
   approved_count="$(printf '%s' "${reviews_json}" | jq -s --argjson approvers "${approvers_json}" --arg sha "${head_sha}" '
     (add // [])
     | map(select(.user != null and .user.login != null))
-    | reduce .[] as $r ({}; .[$r.user.login | ascii_downcase] = $r)
+    | reduce .[] as $r ({};
+      .[$r.user.login | ascii_downcase] =
+        if ($r.state == "APPROVED") then $r
+        elif (($r.state == "COMMENTED" or $r.state == "PENDING") and (.[$r.user.login | ascii_downcase].state == "APPROVED")) then .[$r.user.login | ascii_downcase]
+        else $r
+        end
+    )
     | [.[] | select(((.user.login | ascii_downcase) as $login | $approvers | index($login) != null) and .state == "APPROVED" and .commit_id == $sha)]
     | length
   ')"

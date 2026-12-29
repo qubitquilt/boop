@@ -70,6 +70,15 @@ case "$*" in
   "pr merge 1617 --disable-auto --repo qubitquilt/boop")
     exit "${STUB_MERGE_RC:-0}"
     ;;
+  "api repos/qubitquilt/boop" | "api repos/qubitquilt/boop --jq"*)
+    if [ "${STUB_OWNER_RC:-0}" -ne 0 ]; then
+      exit "${STUB_OWNER_RC}"
+    fi
+    fixture='{"owner":{"login":"'"${STUB_OWNER_LOGIN:-michaelruelas}"'"}}'
+    all_args="$*"
+    program="${all_args#*--jq }"
+    printf '%s' "${fixture}" | jq -r "${program}"
+    ;;
   *)
     printf 'unexpected gh call: %s\n' "$*" >&2
     exit 98
@@ -132,6 +141,31 @@ reviews_owner_approved_then_cr='[{"user":{"login":"michaelruelas"},"state":"APPR
 reviews_owner_approved_mixed_case='[{"user":{"login":"MichaelRuelas"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"}]'
 reviews_codeowner_approved_upper='[{"user":{"login":"QUBIT-QUILT-AGENT"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"}]'
 reviews_owner_mixed_case_then_cr='[{"user":{"login":"MichaelRuelas"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"},{"user":{"login":"michaelruelas"},"state":"CHANGES_REQUESTED","commit_id":"'${HEAD_SHA}'"}]'
+
+# E1: Owner login is resolved from the API at startup. The constant
+# is used as fallback. When they match, no warning and owner is a
+# qualifying approver (michaelruelas) so check mode arms.
+STUB_OWNER_LOGIN="michaelruelas" run_gate "check owner resolved matches fallback" 0 "Auto-merge enabled for PR #${PR}." \
+  "${HEAD_SHA}" "${reviews_owner_approved}" 0 false check "${REPO}" "${PR}"
+assert_merge_armed "check owner resolved matches fallback"
+
+# E3: Owner approval followed by COMMENTED: approval persists (not erased).
+reviews_owner_approved_then_commented='[{"user":{"login":"michaelruelas"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"},{"user":{"login":"michaelruelas"},"state":"COMMENTED","commit_id":"'${HEAD_SHA}'"}]'
+run_gate "check owner approved then commented persists" 0 "Auto-merge enabled for PR #${PR}." \
+  "${HEAD_SHA}" "${reviews_owner_approved_then_commented}" 0 false check "${REPO}" "${PR}"
+assert_merge_armed "check owner approved then commented persists"
+
+# E4: Owner approval followed by PENDING: approval persists (not erased).
+reviews_owner_approved_then_pending='[{"user":{"login":"michaelruelas"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"},{"user":{"login":"michaelruelas"},"state":"PENDING","commit_id":"'${HEAD_SHA}'"}]'
+run_gate "check owner approved then pending persists" 0 "Auto-merge enabled for PR #${PR}." \
+  "${HEAD_SHA}" "${reviews_owner_approved_then_pending}" 0 false check "${REPO}" "${PR}"
+assert_merge_armed "check owner approved then pending persists"
+
+# E5: CODEOWNER bot approval followed by COMMENTED: approval persists.
+reviews_codeowner_approved_then_commented='[{"user":{"login":"qubit-quilt-agent"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"},{"user":{"login":"qubit-quilt-agent"},"state":"COMMENTED","commit_id":"'${HEAD_SHA}'"}]'
+run_gate "check codeowner approved then commented persists" 0 "Auto-merge enabled for PR #${PR}." \
+  "${HEAD_SHA}" "${reviews_codeowner_approved_then_commented}" 0 false check "${REPO}" "${PR}"
+assert_merge_armed "check codeowner approved then commented persists"
 
 # 1. check, no reviews at all: waits, arms nothing (the PR #1617 shape).
 run_gate "check pending" 0 "waiting for @qubit-quilt-agent or @michaelruelas approval" \
