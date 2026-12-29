@@ -60,6 +60,8 @@ export * from "./bounds";
 // BOOP-553: the theme list. Both consoles render a tenant's themes
 // with it, so the "Needs confirmation" band is the same band.
 export * from "./theme-list";
+// #1065: knowledge entries with their provenance.
+export * from "./knowledge-entry";
 // BOOP-554: the durable plan board. Both consoles render the foreman's
 // plan with themes as groups and plan items as touch-ready rows.
 export * from "./plan-board";

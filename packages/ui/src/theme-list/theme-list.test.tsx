@@ -88,4 +88,15 @@ describe("theme list", () => {
     expect(html).toContain('data-testid="theme-archived-list"');
     expect(html).toContain("Old thing");
   });
+
+  test("links confirmed themes to their detail page when given a href builder", () => {
+    const html = renderToStaticMarkup(
+      <ThemeList
+        themes={[theme()]}
+        themeHref={(id) => `/t/acme/knowledge/${id}`}
+      />,
+    );
+    expect(html).toContain('data-testid="theme-link-theme-1"');
+    expect(html).toContain('href="/t/acme/knowledge/theme-1"');
+  });
 });

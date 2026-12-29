@@ -21,6 +21,26 @@ import { create, type ReactTestRenderer } from "react-test-renderer";
 
 type ThemeState = "proposed" | "confirmed" | "archived";
 
+type InitiativeRecord = {
+  id: string;
+  parent_id?: string;
+  title: string;
+  description: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type GoalRecord = {
+  id: string;
+  initiative_id?: string;
+  title: string;
+  why: string;
+  state: "draft" | "active" | "blocked" | "met" | "abandoned";
+  criteria: { id: string; dimension: string; question: string; threshold: number; position: number; created_at: string; updated_at: string }[];
+  created_at: string;
+  updated_at: string;
+};
+
 type ThemeRecord = {
   id: string;
   title: string;
@@ -36,6 +56,8 @@ const NOW = "2026-11-17T09:00:00.000Z";
 /** The fake server: the themes it holds and the calls it saw. */
 const server = {
   themes: [] as ThemeRecord[],
+  initiatives: [] as InitiativeRecord[],
+  goals: [] as GoalRecord[],
   calls: [] as string[],
   /** Set to make the next confirm fail, the way a refused theme does. */
   failConfirm: false,
@@ -43,6 +65,8 @@ const server = {
 
 function resetServer(themes: ThemeRecord[]) {
   server.themes = themes;
+  server.initiatives = [];
+  server.goals = [];
   server.calls = [];
   server.failConfirm = false;
 }
@@ -94,6 +118,14 @@ mock.module("@/lib/client-api", () => ({
       };
       server.themes.push(theme);
       return { ...theme };
+    },
+    async listTenantInitiatives(id: string) {
+      server.calls.push(`initiatives:${id}`);
+      return { initiatives: server.initiatives.map((one) => ({ ...one })) };
+    },
+    async listTenantGoals(id: string) {
+      server.calls.push(`goals:${id}`);
+      return { goals: server.goals.map((one) => ({ ...one })) };
     },
   }),
 }));
@@ -263,6 +295,94 @@ test("a theme the tenant writes lands in the confirmed list", async () => {
   ]);
   expect(textOf(renderer)).toContain("Theme created.");
   expect(textOf(renderer)).toContain("Checkout");
+
+  await act(async () => {
+    renderer.unmount();
+  });
+});
+
+test("confirmed themes link to their detail page", async () => {
+  const confirmed: ThemeRecord = {
+    id: "theme-auth",
+    title: "Authentication",
+    state: "confirmed",
+    entry_count: 2,
+    created_at: NOW,
+    updated_at: NOW,
+  };
+  resetServer([confirmed]);
+  const renderer = await renderPage();
+
+  const link = renderer.root.findAll(
+    (node) => node.props?.["data-testid"] === "theme-link-theme-auth",
+    { deep: true },
+  );
+  expect(link).toHaveLength(1);
+  expect(link[0].props.href).toBe("/t/acme/knowledge/theme-auth");
+
+  await act(async () => {
+    renderer.unmount();
+  });
+});
+
+test("the Initiatives view shows the goal hierarchy and progress", async () => {
+  resetServer([]);
+  server.initiatives = [
+    { id: "init-1", title: "Platform", description: "Core work", created_at: NOW, updated_at: NOW },
+    { id: "init-2", parent_id: "init-1", title: "Identity", description: "Sign-in", created_at: NOW, updated_at: NOW },
+  ];
+  server.goals = [
+    {
+      id: "goal-1",
+      initiative_id: "init-2",
+      title: "Support SSO",
+      why: "Enterprise",
+      state: "active",
+      criteria: [
+        { id: "c1", dimension: "code-correctness", question: "Is it correct?", threshold: 0.8, position: 0, created_at: NOW, updated_at: NOW },
+        { id: "c2", dimension: "change-clarity", question: "Is it clear?", threshold: 0.8, position: 1, created_at: NOW, updated_at: NOW },
+      ],
+      created_at: NOW,
+      updated_at: NOW,
+    },
+    {
+      id: "goal-2",
+      title: "Starter goal",
+      why: "No initiative",
+      state: "met",
+      criteria: [],
+      created_at: NOW,
+      updated_at: NOW,
+    },
+  ];
+  const renderer = await renderPage();
+
+  const tab = renderer.root.findAll(
+    (node) => node.props?.["data-testid"] === "boop-tab-initiatives",
+    { deep: true },
+  );
+  expect(tab).toHaveLength(1);
+  await act(async () => {
+    tab[0].props.onClick?.();
+    await Promise.resolve();
+  });
+
+  expect(server.calls).toEqual(["list:acme", "initiatives:acme", "goals:acme"]);
+  const text = textOf(renderer);
+  expect(text).toContain("Platform");
+  expect(text).toContain("Identity");
+  expect(text).toContain("Support SSO");
+  expect(text).toContain("0 of 2 criteria");
+  expect(text).toContain("Active");
+  expect(text).toContain("Unassigned goals");
+  expect(text).toContain("Starter goal");
+  expect(text).toContain("Met");
+  expect(
+    renderer.root.findAll(
+      (node) => node.props?.["data-testid"] === "knowledge-initiatives",
+      { deep: true },
+    ),
+  ).toHaveLength(1);
 
   await act(async () => {
     renderer.unmount();
