@@ -823,7 +823,20 @@ async function readResponseSnippet(res: {
       res.body && typeof res.body.getReader === "function"
         ? await readBoundedBody(res.body, ac.signal)
         : typeof res.text === "function"
-          ? await res.text()
+          ? await (async () => {
+              // When text() is the only available read method (body is
+              // absent), race it against the abort signal so the timeout
+              // can cancel it rather than letting a stalled text() call
+              // hold the end-of-run POST past POST_TIMEOUT_MS.
+              // readBoundedBody handles the body-present case above.
+              const raceResult = await Promise.race([
+                res.text(),
+                new Promise<never>((_, reject) =>
+                  ac.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
+                ),
+              ]);
+              return raceResult;
+            })()
           : "";
     const trimmed = typeof text === "string" ? text.trim() : "";
     if (!trimmed) return "";
