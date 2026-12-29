@@ -70,13 +70,6 @@ export default class Axe extends Helper {
       throw new Error(`unknown axe theme "${theme}"`);
     }
 
-    // next-themes reads localStorage before painting; an init script sets
-    // the preference before its blocking script runs, so the requested
-    // theme is active on the very first frame of every route.
-    await page.addInitScript((chosen) => {
-      localStorage.setItem("theme", chosen);
-    }, theme);
-
     const tenant = TENANT_ROUTE.exec(route.path);
     if (tenant?.[1]) {
       await signInTenantOn(playwright, decodeURIComponent(tenant[1]));
@@ -92,6 +85,27 @@ export default class Axe extends Helper {
     if (settledPath !== route.path) {
       throw new Error(
         `${route.name}: expected to land on ${route.path}, settled on ${settledPath}`,
+      );
+    }
+
+    // Use the app's own toggle to reach the requested theme, so a
+    // regression in the theme-preference path (toggle or storage
+    // contract) fails the gate rather than being bypassed by a
+    // pre-loaded localStorage value.
+    const isDarkNow = (await page.evaluate(() => document.documentElement.className)).includes(
+      "dark",
+    );
+    if ((theme === "dark") !== isDarkNow) {
+      const toggle = page.locator('[data-testid="boop-theme-toggle"]');
+      await toggle.waitFor({ state: "visible", timeout: 10000 });
+      await toggle.click();
+      await page.waitForFunction(
+        (desired) =>
+          desired === "dark"
+            ? document.documentElement.className.includes("dark")
+            : !document.documentElement.className.includes("dark"),
+        theme,
+        { timeout: 10000 },
       );
     }
 
