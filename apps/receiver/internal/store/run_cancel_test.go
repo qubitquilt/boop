@@ -19,7 +19,7 @@ import (
 func TestRequestRunCancel_States(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := st.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanTeam, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	now := time.Now().UTC()
@@ -67,7 +67,7 @@ func TestRequestRunCancel_States(t *testing.T) {
 func TestMarkCanceledRuns_TransitionsAndReleasesAnchor(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := st.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanTeam, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	now := time.Now().UTC()
@@ -131,7 +131,7 @@ func TestMarkCanceledRuns_TransitionsAndReleasesAnchor(t *testing.T) {
 func TestMarkOrphanedRuns_SkipsCancelRequested(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := st.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanTeam, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	now := time.Now().UTC()
@@ -188,7 +188,7 @@ func TestMarkOrphanedRuns_SkipsCancelRequested(t *testing.T) {
 func TestCountTenantReviewsToday_ExcludesCanceled(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := st.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanTeam, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	now := time.Now().UTC()

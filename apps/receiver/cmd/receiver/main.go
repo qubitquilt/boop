@@ -718,6 +718,10 @@ func main() {
 	// feed it sits beside.
 	mux.HandleFunc("GET /api/tenants/{id}/prs/{owner}/{repo}/{number}", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRDetail))))
+	mux.HandleFunc("GET /api/tenants/{id}/prs/{owner}/{repo}/{number}/acceptance-results", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRAcceptanceResults))))
+	mux.HandleFunc("GET /api/tenants/{id}/prs/{owner}/{repo}/{number}/merge-records", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRMergeRecords))))
 	mux.HandleFunc("POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review",
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantOnDemandReview)))
 	// Raw artifacts are platform-admin only. Deny the former list and every
@@ -725,6 +729,8 @@ func main() {
 	// consulting membership, the store, or object storage.
 	mux.HandleFunc("/api/tenants/{id}/runs/{runID}/artifacts", h.TenantArtifacts)
 	mux.HandleFunc("/api/tenants/{id}/runs/{runID}/artifacts/{rest...}", h.TenantArtifacts)
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/acceptance-results", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunAcceptanceResults))))
 	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/summary", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunSummary))))
 	mux.HandleFunc("POST /api/tenants/{id}/runs/{runID}/feedback",
@@ -840,6 +846,8 @@ func main() {
 	mux.HandleFunc("PATCH /api/tenants/{id}/goals/{goalId}", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalUpdate))))
 	// BOOP-572 (#1082): latest durable development plan for a goal.
+	mux.HandleFunc("GET /api/tenants/{id}/goals/{goalId}/acceptance-results", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalAcceptanceResults))))
 	mux.HandleFunc("GET /api/tenants/{id}/goals/{goalId}/plan", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalPlanGet))))
 	mux.HandleFunc("POST /api/tenants/{id}/goals/{goalId}/plan", enforceJSONAccept(
@@ -849,6 +857,8 @@ func main() {
 	mux.HandleFunc("POST /api/tenants/{id}/plans/{planId}/approve", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantPlanApprove))))
 	// Unified Knowledge Hub APIs (repo learnings, mined rules, risk areas).
+	mux.HandleFunc("GET /api/tenants/{id}/review-context", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReviewContext))))
 	mux.HandleFunc("GET /api/tenants/{id}/knowledge/learnings", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantLearningsList))))
 	mux.HandleFunc("PUT /api/tenants/{id}/knowledge/learnings/{owner}/{repo}", enforceJSONAccept(
@@ -1392,7 +1402,7 @@ func main() {
 	// today.
 	var orchestrator *workflow.Orchestrator
 	if cfg.OrchestratorDBOS {
-		orchestrator, err = attachOrchestrator(ctx, h, logger)
+		orchestrator, err = attachOrchestrator(ctx, h, repoMode, logger)
 		if err != nil {
 			logger.Error("the durable orchestrator could not start", "err", err)
 			stop()
@@ -1471,11 +1481,11 @@ func main() {
 // The pieces are tested separately (the context, the verification,
 // the health handler); the wiring between them is what this
 // exercises.
-func attachOrchestrator(ctx context.Context, h *webhook.Handler, logger *slog.Logger) (*workflow.Orchestrator, error) {
+func attachOrchestrator(ctx context.Context, h *webhook.Handler, repoMode string, logger *slog.Logger) (*workflow.Orchestrator, error) {
 	// BOOP-574 (#1084): the handler is the dispatch executor (coder
 	// Job env filling + foreman handoff) and the foreman workflow's
 	// slice submitter, replacing the acceptance-only nil executor.
-	opts := append(workflow.ReviewOptions(h, h.Store()), workflow.DispatchOptions(h)...)
+	opts := append(workflow.ReviewOptions(h, h.Store(), repoMode), workflow.DispatchOptions(h)...)
 	opts = append(opts, workflow.ForemanOptions(h, h.Store())...)
 	orchestrator, err := workflow.New(ctx, workflow.FromEnv(
 		os.Getenv(workflow.EnvSystemDatabaseURL),
@@ -1647,13 +1657,14 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 		return fmt.Errorf("encrypt webhook secret: %w", err)
 	}
 	displayName := getenv("BOOP_HOMELAB_DISPLAY_NAME", tenantID)
-	// BOOP-26: the homelab tenant seeds on the Power Solo
-	// rung of the plan ladder (internal/store/pricing.go):
-	// boop-medium priority and a 30 GB quota.
+	// #461: the homelab tenant seeds on the Team rung of
+	// the plan ladder (internal/store/pricing.go), the
+	// ex-Power Solo $100 anchor: boop-medium priority and a
+	// 30 GB quota.
 	// BOOP_HOMELAB_PLAN and BOOP_HOMELAB_PRIORITY_CLASS
 	// still override for dev clusters; the values ride on
 	// the resolved spec so the row matches docs/pricing.md.
-	plan := store.TenantPlan(getenv("BOOP_HOMELAB_PLAN", string(store.PlanPowerSolo)))
+	plan := store.TenantPlan(getenv("BOOP_HOMELAB_PLAN", string(store.PlanTeam)))
 	spec := store.PlanSpecFor(plan)
 	tenant := store.Tenant{
 		ID:                 tenantID,
@@ -1849,7 +1860,7 @@ func smokeStore(ctx context.Context, st *store.Store, logger *slog.Logger) error
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:                  tenantID,
 		DisplayName:         "smoke",
-		Plan:                store.PlanSolo,
+		Plan:                store.PlanFree,
 		StorageQuotaGB:      1,
 		AllowedCLIClientIDs: []string{store.WellKnownCLIClientID},
 	}); err != nil {

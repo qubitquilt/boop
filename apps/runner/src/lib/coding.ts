@@ -31,6 +31,7 @@ import {
 } from "./dashboard.ts";
 import { callModel as defaultCallModel } from "./llm/call.ts";
 import { stripOpenRouterPrefix } from "./openrouter/telemetry.ts";
+import { stripTrailingChars } from "./strings.ts";
 import { buildAgentTools, runGuardedShellCommand } from "./tools.ts";
 import type {
   CallDeps,
@@ -254,9 +255,9 @@ export async function detectRepoTestCommand(
   repoDir: string,
   fs: CodingFs,
 ): Promise<string | null> {
-  const base = repoDir.replace(/\/+$/, "");
+  const base = stripTrailingChars(repoDir, "/");
   const makefile = await readOrNull(fs, `${base}/Makefile`);
-  if (makefile && /(^|\n)test\s*:/.test(makefile)) {
+  if (makefile && makefile.split("\n").some((line) => /^test\s*:/.test(line))) {
     return "make test";
   }
   const pkgRaw = await readOrNull(fs, `${base}/package.json`);
@@ -419,7 +420,7 @@ export async function defaultCreatePullRequest(
   if (!token) {
     throw new Error("no GitHub token available to open the pull request");
   }
-  const base = (deps.githubBaseUrl || "https://api.github.com").replace(/\/+$/, "");
+  const base = stripTrailingChars(deps.githubBaseUrl || "https://api.github.com", "/");
   const { owner, repo } = input;
   // Iteration rounds (BOOP-574, #1084): the declared branch may
   // already carry an open pull request from the first coding run.
@@ -782,7 +783,7 @@ export async function runCodingMode(
     githubToken = raw ? raw.trim() : "";
   }
   const ctx = {
-    dashboardUrl: (env.BOOP_DASHBOARD_URL || "").replace(/\/+$/, ""),
+    dashboardUrl: stripTrailingChars(env.BOOP_DASHBOARD_URL || "", "/"),
     dashboardToken: env.BOOP_DASHBOARD_TOKEN || "",
     jobName: env.BOOP_JOB_NAME || "",
   };

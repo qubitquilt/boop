@@ -84,7 +84,7 @@ end-to-end view. Every component that owns a README is linked here:
 
 - [apps/receiver/README.md](../apps/receiver/README.md) — the Go receiver.
 - [apps/runner/README.md](../apps/runner/README.md) — the per-PR review runner.
-- [apps/cli/README.md](../apps/cli/README.md) — the `boop` CLI.
+- [docs/cli.md](./cli.md) — the unified `boop` CLI.
 - [apps/k8s/base/runner-config/README.md](../apps/k8s/base/runner-config/README.md) — the runner config and skill catalog.
 - [chart/boop-db/README.md](../chart/boop-db/README.md) — the in-cluster Postgres chart.
 - [packages/api-client/README.md](../packages/api-client/README.md) — generated API types and typed fetchers.
@@ -100,8 +100,9 @@ separate evidence bundles: each lives in `bench-eval-<run-stamp>/` beside
 
 - **Two services and a CLI, one pipeline.** `boop-receiver` validates
   GitHub webhooks and submits K8s Jobs. `boop-runner` is a one-shot Job
-  that does the review. `apps/cli/` is a single-binary client for the
-  receiver's read API (agents + humans). No long-lived LLM process;
+  that does the review. `apps/runner/src/cli/` is the unified `boop` CLI
+  binary (local reviews + receiver APIs for agents and humans). No
+  long-lived LLM process;
   every PR is a fresh pod.
 - **Multi-tenant wiring.** Each tenant onboards its own GitHub App
   (BOOP-23); events land on `/webhook/{slug}` behind Traefik

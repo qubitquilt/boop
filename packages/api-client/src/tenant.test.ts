@@ -369,6 +369,88 @@ test("getTenantGoalPlan fetches /api/tenants/{id}/goals/{goalId}/plan and handle
   assert.equal(calls[1].url, "http://receiver/api/tenants/acme%20corp/goals/goal%2F1/plan");
 });
 
+test("acceptance result and merge record fetchers hit the tenant routes (BOOP-556)", async () => {
+  const result = {
+    run_id: "run-1",
+    attempt: 1,
+    dimension: "code-correctness",
+    question: "Is the change safe?",
+    threshold: 0.8,
+    answer: "Two findings block the change.",
+    confidence: 0.62,
+    met: false,
+    evidence: ["Two findings block the change.", "Nil pointer dereference"],
+    source: "jev",
+    recorded_at: "2026-12-29T00:00:00Z",
+  };
+  const merge = {
+    id: "merge-1",
+    tenant_id: "acme",
+    plan_id: "plan-1",
+    plan_item_id: "item-1",
+    foreman_run_id: "foreman-1",
+    goal_id: "goal-1",
+    owner: "acme",
+    repo: "widget",
+    pr_number: 42,
+    head_sha: "abc1234",
+    outcome: "merge_refused_by_branch_protection",
+    created_at: "2026-12-29T00:00:00Z",
+  };
+  const { impl, calls } = fakeFetch((call) => ({
+    status: 200,
+    body: JSON.stringify(
+      call.url.includes("merge-records") ? { records: [merge] } : { results: [result] },
+    ),
+  }));
+  const client = new TenantApiClient("http://receiver", impl);
+
+  const goal = await client.getTenantGoalAcceptanceResults("acme", "goal-1");
+  assert.equal(goal.results[0]?.met, false);
+  assert.equal(calls[0].url, "http://receiver/api/tenants/acme/goals/goal-1/acceptance-results");
+
+  const run = await client.getTenantRunAcceptanceResults("acme", "run-1");
+  assert.equal(run.results[0]?.confidence, 0.62);
+  assert.equal(calls[1].url, "http://receiver/api/tenants/acme/runs/run-1/acceptance-results");
+
+  const pr = await client.getTenantPRAcceptanceResults("acme", "acme", "widget", 42);
+  assert.equal(pr.results[0]?.evidence.length, 2);
+  assert.equal(calls[2].url, "http://receiver/api/tenants/acme/prs/acme/widget/42/acceptance-results");
+
+  const merges = await client.listTenantPRMergeRecords("acme", "acme", "widget", 42);
+  assert.equal(merges.records[0]?.outcome, "merge_refused_by_branch_protection");
+  assert.equal(calls[3].url, "http://receiver/api/tenants/acme/prs/acme/widget/42/merge-records");
+});
+
+test("listTenantThemeKnowledge hits the theme knowledge route and encodes both segments", async () => {
+  const entry = {
+    id: "entry-1",
+    tenant_id: "acme",
+    theme_id: "auth/1",
+    run_id: "run-1",
+    ticket_id: "ticket-1",
+    pr_ref: "qubitquilt/boop#42",
+    body: "Token refresh retries on 401.",
+    impact: "Cut refresh failures.",
+    confidence: 0.85,
+    learned_at: "2026-12-24T09:00:00Z",
+  };
+  const { impl, calls } = fakeFetch(() => ({
+    status: 200,
+    body: JSON.stringify({ entries: [entry] }),
+  }));
+  const client = new TenantApiClient("http://receiver", impl);
+  const got = await client.listTenantThemeKnowledge("acme corp", "auth/1");
+  assert.equal(calls[0].method, "GET");
+  assert.equal(
+    calls[0].url,
+    "http://receiver/api/tenants/acme%20corp/themes/auth%2F1/knowledge",
+  );
+  assert.equal(got.entries.length, 1);
+  assert.equal(got.entries[0].run_id, "run-1");
+  assert.equal(got.entries[0].ticket_id, "ticket-1");
+});
+
 // Keep the generated-schema reference honest: the shared
 // types compile against the wire shapes the screens read.
 type _Repo = components["schemas"]["TenantRepo"];
@@ -378,3 +460,5 @@ type _TicketAdoption = components["schemas"]["TicketAdoption"];
 type _Initiative = components["schemas"]["Initiative"];
 type _Goal = components["schemas"]["Goal"];
 type _Plan = components["schemas"]["Plan"];
+type _AcceptanceResult = components["schemas"]["AcceptanceResult"];
+type _MergeRecord = components["schemas"]["MergeRecord"];

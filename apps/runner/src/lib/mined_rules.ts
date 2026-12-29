@@ -87,6 +87,7 @@ export async function fetchApprovedMinedRules(
 	ctx: Ctx,
 	deps: Deps,
 ): Promise<ApprovedMinedRule[] | null> {
+	if (ctx.preloadedMinedRules !== undefined) return ctx.preloadedMinedRules;
 	if (!ctx.dashboardUrl || !ctx.dashboardToken) return null;
 	const parsed = await fetchRunJson<unknown>(
 		ctx,

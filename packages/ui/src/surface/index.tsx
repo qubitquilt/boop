@@ -61,12 +61,12 @@ export function Surface({
       {...rest}
     >
       {header ? (
-        <CardHeader className="flex items-center justify-between gap-3 border-b px-4 py-3">
-          <div className="flex min-w-0 flex-col gap-1">{header}</div>
-          {actions ? <div className="flex shrink-0 gap-1.5">{actions}</div> : null}
+        <CardHeader className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
+          <div className="flex min-w-0 flex-1 basis-[180px] flex-col gap-1">{header}</div>
+          {actions ? <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">{actions}</div> : null}
         </CardHeader>
       ) : actions ? (
-        <div className="flex justify-end gap-1.5 border-b px-4 py-3">{actions}</div>
+        <div className="flex flex-wrap justify-end gap-1.5 border-b px-4 py-3">{actions}</div>
       ) : null}
       <CardContent
         className="min-w-0"
@@ -121,7 +121,7 @@ export function SurfaceHeaderTitle({
       <CardTitle asChild>
         <Heading
           className={cn(
-            "text-[length:var(--boop-font-size-md)]",
+            "break-words text-[length:var(--boop-font-size-md)]",
             tone === "danger" ? "text-destructive" : "text-foreground",
           )}
         >

@@ -44,6 +44,10 @@ type RetentionResult struct {
 	Pruned     int64 // rows deleted by PruneRuns
 	Repaired   int64 // missing prs rows created by RepairMissingPRs
 	Tombstones int64 // expired blob tombstones deleted
+	// Intelligence is the #463 per-tier prune outcome: PR
+	// summaries, resolved findings, and stale repo learnings
+	// past each tenant's plan window.
+	Intelligence IntelligencePruneResult
 	// EventPayloads is the number of webhook event payloads whose
 	// window closed (BOOP-536). The row and its facts stay; only
 	// the body is cleared.
@@ -180,6 +184,16 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 		res.EventRows = int64(prunedRows)
 	}
 
+	// 7. #463: per-tier intelligence retention. Each tenant's
+	// summaries, resolved findings, and stale learnings expire
+	// on its plan window; open findings never do. Best-effort
+	// like the other steps — a failure retries next tick.
+	if intel, err := s.PruneIntelligence(ctx, time.Now().UTC()); err != nil {
+		slog.Warn("store: prune intelligence failed", "err", err)
+	} else {
+		res.Intelligence = intel
+	}
+
 	res.DurationMS = time.Since(start).Milliseconds()
 	slog.Info("store: retention tick",
 		"pruned", res.Pruned,
@@ -187,6 +201,9 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 		"tombstones", res.Tombstones,
 		"event_payloads", res.EventPayloads,
 		"event_rows", res.EventRows,
+		"intel_summaries", res.Intelligence.Summaries,
+		"intel_findings", res.Intelligence.Findings,
+		"intel_learnings", res.Intelligence.Learnings,
 		"analyzed", res.Analyzed,
 		"duration_ms", res.DurationMS,
 	)

@@ -42,7 +42,12 @@ API. A visual change is not allowed to move a test id.
 `Button` now keeps the caller's `icon` beside the spinner when `loading`
 is true. Previously, the spinner replaced that icon. Callers that pass
 both props now render both icons, so allow space for the added spinner.
-The prop types are unchanged.
+
+Loading is not disabled (#843): the control keeps its full strength,
+announces `aria-busy`, suppresses repeat activations, absorbs the click
+(`preventDefault` and `stopPropagation`) so ancestors do not fire, and
+swaps `children` for a non-empty `loadingLabel` (`ReactNode`). The explicit
+`disabled` prop is unaffected.
 
 ## The theme layer
 

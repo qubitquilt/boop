@@ -27,7 +27,14 @@ type SystemHealthNow struct {
 	OldestPendingAgeSeconds *int64  `json:"oldest_pending_age_seconds,omitempty"`
 	RunsLastHour            int64   `json:"runs_last_hour"`
 	StuckRuns               int64   `json:"stuck_runs"`
-	StuckRunRows            []Run   `json:"-"`
+	// FailedProvisioningTenants counts distinct tenants with at
+	// least one tenant_repos row in onboarding_state='failed'
+	// (BOOP-114 / #1140). A provisioning failure is not a run,
+	// so it cannot ride a run-status count; the operator sees
+	// the count here and the per-repo detail + audit row on the
+	// tenant detail page.
+	FailedProvisioningTenants int64 `json:"failed_provisioning_tenants"`
+	StuckRunRows              []Run `json:"-"`
 }
 
 // SystemHealthWindow is one performance window (7d or 30d).
@@ -92,6 +99,13 @@ func (s *Store) SystemHealthSnapshot(ctx context.Context, orphanGrace time.Durat
 			age := int64(now.Sub(t).Seconds())
 			nh.OldestPendingAgeSeconds = &age
 		}
+	}
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(DISTINCT tenant_id)
+		FROM tenant_repos
+		WHERE onboarding_state = $1
+	`, string(OnboardingFailed)).Scan(&nh.FailedProvisioningTenants); err != nil {
+		return nh, SystemHealthWindow{}, SystemHealthWindow{}, nil, nil, nil, fmt.Errorf("store: health failed provisioning tenants: %w", err)
 	}
 
 	perf7, err := s.healthWindow(ctx, now.Add(-7*24*time.Hour), now)

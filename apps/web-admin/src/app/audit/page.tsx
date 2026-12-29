@@ -44,13 +44,13 @@ export default async function AuditPage(
         }
       >
         <form method="GET" className="flex flex-wrap items-end gap-4">
-          <label className="flex min-w-[180px] flex-col gap-1">
+          <label className="flex w-full flex-col gap-1 sm:w-auto sm:min-w-[180px]">
             <span className="text-xs tracking-wider text-muted-foreground uppercase">
               Actor contains
             </span>
             <Input name="actor" defaultValue={sp.actor ?? ""} />
           </label>
-          <label className="flex min-w-[180px] flex-col gap-1">
+          <label className="flex w-full flex-col gap-1 sm:w-auto sm:min-w-[180px]">
             <span className="text-xs tracking-wider text-muted-foreground uppercase">
               Action (exact)
             </span>
@@ -60,7 +60,7 @@ export default async function AuditPage(
               placeholder="flag.update"
             />
           </label>
-          <label className="flex min-w-[180px] flex-col gap-1">
+          <label className="flex w-full flex-col gap-1 sm:w-auto sm:min-w-[180px]">
             <span className="text-xs tracking-wider text-muted-foreground uppercase">
               Target id
             </span>

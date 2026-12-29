@@ -132,8 +132,9 @@ Expected shape, in order:
    builds are green**.
 5. **Digest sync** — immediately after publish, one
    `sync-image-digests` dispatch at this version opens the pin
-   PR. Auto-merge arms after `@qubit-quilt-agent` approves the
-   pin (#1618 gate). Pins move only for a published release.
+   PR. Auto-merge arms after `@qubit-quilt-agent` or the repository
+   owner `@michaelruelas` approves the pin (#1618 gate). Pins move
+   only for a published release.
 
 If the run ends without publish, stop and go to Failure
 handling. Do not improvise a partial publish.

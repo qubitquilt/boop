@@ -24,7 +24,7 @@ function adminRoutes(): string[] {
         .map((part) => (part.startsWith("[") ? "sample-id" : part));
       return seg.length ? `/${seg.join("/")}` : "/";
     })
-    .sort();
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /**
@@ -40,6 +40,7 @@ const EXPECTED_TITLE: Record<string, string> = {
   "/metrics": "Metrics",
   "/metrics/errors": "Error overlay",
   "/metrics/series": "Series explorer",
+  "/offline": "Offline",
   "/queue": "Queue",
   "/retrospectives": "Retrospectives",
   "/runs": "Runs",

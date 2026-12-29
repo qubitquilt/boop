@@ -13,6 +13,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  cn,
 } from "@boop/ui";
 import { rowActivationProps } from "@boop/ui/lib/row-activation";
 
@@ -67,9 +68,13 @@ export function FeedList<T>({
           <Card
             key={rowKey(row)}
             data-feed-row={rowKey(row)}
+            data-boop-touch={onRowClick ? "" : undefined}
             role={onRowClick ? cardRole : undefined}
             tabIndex={onRowClick ? 0 : undefined}
-            className={onRowClick ? "cursor-pointer focus-visible:outline-2 focus-visible:outline-ring" : undefined}
+            className={cn(
+              "gap-2.5 py-3.5",
+              onRowClick && "cursor-pointer focus-visible:outline-2 focus-visible:outline-ring",
+            )}
             onClick={
               onRowClick
                 ? (event) => {

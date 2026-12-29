@@ -27,6 +27,8 @@ import {
   type ThemeSummary,
 } from "@boop/ui";
 import type {
+  Goal,
+  Initiative,
   MinedRule,
   RepoLearning,
   RiskArea,
@@ -35,10 +37,22 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
 import { tenantActionError } from "@/lib/action-error";
 import { tenantApi } from "@/lib/client-api";
 import { LocalTime } from "@/app/_components/local-time";
+import { InitiativesView } from "./_initiatives-view";
 
-type KnowledgeTab = "themes" | "learnings" | "rules" | "risk-areas";
+type KnowledgeTab =
+  | "themes"
+  | "initiatives"
+  | "learnings"
+  | "rules"
+  | "risk-areas";
 
-const VALID_TABS: KnowledgeTab[] = ["themes", "learnings", "rules", "risk-areas"];
+const VALID_TABS: KnowledgeTab[] = [
+  "themes",
+  "initiatives",
+  "learnings",
+  "rules",
+  "risk-areas",
+];
 
 function initialTabFromURL(): KnowledgeTab {
   if (typeof window === "undefined") return "themes";
@@ -94,6 +108,12 @@ export default function KnowledgePage(props: {
   const [riskAreas, setRiskAreas] = useState<RiskArea[]>([]);
   const [riskState, setRiskState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [riskError, setRiskError] = useState<string | null>(null);
+
+  // Initiatives state (lazy-loaded on tab open)
+  const [initiatives, setInitiatives] = useState<Initiative[]>([]);
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const [initiativesState, setInitiativesState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [initiativesError, setInitiativesError] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTabFromURL());
@@ -166,6 +186,23 @@ export default function KnowledgePage(props: {
     }
   }, [slug]);
 
+  const loadInitiatives = useCallback(async () => {
+    setInitiativesState("loading");
+    setInitiativesError(null);
+    try {
+      const [initRes, goalRes] = await Promise.all([
+        tenantApi().listTenantInitiatives(slug),
+        tenantApi().listTenantGoals(slug),
+      ]);
+      setInitiatives(initRes.initiatives ?? []);
+      setGoals(goalRes.goals ?? []);
+      setInitiativesState("ready");
+    } catch (err) {
+      setInitiativesError(tenantActionError(err, "load initiatives"));
+      setInitiativesState("error");
+    }
+  }, [slug]);
+
   useEffect(() => {
     void reloadThemes();
   }, [reloadThemes]);
@@ -174,7 +211,8 @@ export default function KnowledgePage(props: {
     if (activeTab === "learnings" && learningsState === "idle") void loadLearnings();
     if (activeTab === "rules" && rulesState === "idle") void loadRules();
     if (activeTab === "risk-areas" && riskState === "idle") void loadRiskAreas();
-  }, [activeTab, learningsState, rulesState, riskState, loadLearnings, loadRules, loadRiskAreas]);
+    if (activeTab === "initiatives" && initiativesState === "idle") void loadInitiatives();
+  }, [activeTab, learningsState, rulesState, riskState, initiativesState, loadLearnings, loadRules, loadRiskAreas, loadInitiatives]);
 
   function handleTabChange(next: string) {
     const tab = VALID_TABS.includes(next as KnowledgeTab) ? (next as KnowledgeTab) : "themes";
@@ -315,7 +353,7 @@ export default function KnowledgePage(props: {
         id="knowledge-hub"
         title="How Knowledge works in Boop"
         badge={{ label: "Active + Factory", tone: "active" }}
-        description="Themes group plans and future factory knowledge. Repo Learnings, Learned Rules, and Risk Areas capture what PR reviews learn over time."
+        description="Themes group plans and what Boop learned under them. Initiatives show your goal hierarchy and progress. Repo Learnings, Learned Rules, and Risk Areas capture what PR reviews learn over time."
         steps={[
           {
             label: "Confirm Product Themes",
@@ -335,6 +373,7 @@ export default function KnowledgePage(props: {
       <Tabs
         tabs={[
           { key: "themes", label: "Themes", badge: themes.length },
+          { key: "initiatives", label: "Initiatives", badge: initiativesState === "ready" ? initiatives.length : undefined },
           { key: "learnings", label: "Repo learnings", badge: learningsState === "ready" ? learnings.length : undefined },
           { key: "rules", label: "Learned rules", badge: rulesState === "ready" ? approvedRules.length + candidateRules.length : undefined },
           { key: "risk-areas", label: "Risk areas", badge: riskState === "ready" ? riskAreas.length : undefined },
@@ -365,6 +404,9 @@ export default function KnowledgePage(props: {
               onConfirm={(themeId) => void confirm(themeId)}
               onRenameAndConfirm={(themeId, newTitle) => void renameAndConfirm(themeId, newTitle)}
               onArchive={(themeId) => void archive(themeId)}
+              themeHref={(themeId) =>
+                `/t/${encodeURIComponent(slug)}/knowledge/${encodeURIComponent(themeId)}`
+              }
             />
           )}
 
@@ -406,6 +448,26 @@ export default function KnowledgePage(props: {
               </div>
             </form>
           </Surface>
+        </div>
+      ) : null}
+
+      {activeTab === "initiatives" ? (
+        <div
+          id="boop-tabpanel-initiatives"
+          role="tabpanel"
+          aria-labelledby="boop-tab-initiatives"
+          className="flex flex-col gap-4"
+        >
+          {initiativesState === "loading" ? (
+            <Skeleton className="h-32 w-full" />
+          ) : (
+            <InitiativesView
+              slug={slug}
+              initiatives={initiatives}
+              goals={goals}
+              loadError={initiativesState === "error" ? initiativesError : null}
+            />
+          )}
         </div>
       ) : null}
 
@@ -608,6 +670,7 @@ export default function KnowledgePage(props: {
             </Surface>
           ) : (
             <Surface header={<SurfaceHeaderTitle title="Known risk areas" subtitle={`${riskAreas.length} recorded location(s)`} />}>
+              <div data-boop-scroll-x="" className="overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -630,6 +693,7 @@ export default function KnowledgePage(props: {
                   ))}
                 </TableBody>
               </Table>
+              </div>
             </Surface>
           )}
         </div>

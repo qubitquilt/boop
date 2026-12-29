@@ -35,7 +35,7 @@ import { Button as ShadcnButton } from "@boop/ui/components/ui/button";
  */
 function LoginFrame({ children }: { children: React.ReactNode }) {
   return (
-    <div className="grid min-h-screen grid-cols-[minmax(0,1fr)] place-items-center bg-background p-[var(--boop-gutter)]">
+    <div className="grid min-h-dvh grid-cols-[minmax(0,1fr)] place-items-center bg-background p-[var(--boop-gutter)]">
       {/* Standalone page: no topbar renders here, so the page's h1
           lives on this frame and is visual-hidden: the card's "Sign
           in" title is the visible heading, and the outline needs the

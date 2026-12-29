@@ -424,11 +424,10 @@ Scenario("the run prompt dialog shows the actionable prompt", async ({ I }) => {
 
 Feature("Tenant responsive");
 
-Scenario("the rail collapses and the page stops scrolling sideways", async ({ I }) => {
-  // Navigate first, then resize (see the admin responsive scenario).
+Scenario("the rail collapses on tablet", async ({ I }) => {
   await openTenant(I, { path: "/home" });
   I.waitForElement("[data-boop-shell] aside", 30);
-  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+  I.resizeWindow(VIEWPORTS.tablet.width, VIEWPORTS.tablet.height);
 
   await I.usePlaywrightTo("check rail width and overflow", async ({ page }) => {
     const width = await page
@@ -436,6 +435,22 @@ Scenario("the rail collapses and the page stops scrolling sideways", async ({ I 
       .first()
       .evaluate((el) => getComputedStyle(el).width);
     if (width !== "60px") throw new Error(`rail width is ${width}`);
+    const overflow = await page.evaluate(() => {
+      const de = document.documentElement;
+      return de.scrollWidth - de.clientWidth;
+    });
+    if (overflow > 1) throw new Error(`page scrolls ${overflow}px sideways`);
+  });
+});
+
+Scenario("phone uses bottom nav and stops scrolling sideways", async ({ I }) => {
+  await openTenant(I, { path: "/home" });
+  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+  I.dontSeeElement("[data-boop-shell] > aside");
+  await seeElementVisible(I, '[data-testid="boop-bottom-nav"]');
+  await seeElementVisible(I, '[data-testid="boop-topbar-menu-trigger"]');
+
+  await I.usePlaywrightTo("check overflow", async ({ page }) => {
     const overflow = await page.evaluate(() => {
       const de = document.documentElement;
       return de.scrollWidth - de.clientWidth;

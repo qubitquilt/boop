@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 82
+const currentSchemaVersion = 84
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1471,6 +1471,23 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 82: %w", err)
 		}
 		v = 82
+	}
+	// #461: the flat no-seat ladder. Adds the per-tenant
+	// price override (the solo grandfather lock) and remaps
+	// plan values; see migrateV83.
+	if v < 83 {
+		if err := applyBlock(ctx, db, 83, "migrateV83", migrateV83); err != nil {
+			return fmt.Errorf("migration 83: %w", err)
+		}
+		v = 83
+	}
+	// #464: the stored BYOK/platform billing choice; see
+	// migrateV84.
+	if v < 84 {
+		if err := applyBlock(ctx, db, 84, "migrateV84", migrateV84); err != nil {
+			return fmt.Errorf("migration 84: %w", err)
+		}
+		v = 84
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4823,5 +4840,95 @@ func migrateV82(ctx context.Context, tx *sql.Tx) error {
 	)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_knowledge_entries_theme ON knowledge_entries(tenant_id, theme_id, learned_at DESC, id DESC)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_knowledge_entries_run ON knowledge_entries(tenant_id, run_id)`)
+	return m.migrationError()
+}
+
+// migrateV83 (#461) lands the flat, no-seat pricing ladder:
+// free / team / business / enterprise.
+//
+// Tenants remap by price anchor: team->business ($400),
+// power_solo->team ($100), solo->team grandfathered at the
+// old $15 via the new nullable tenants.price_override_usd
+// column (NULL = ladder price). The order is load-bearing:
+// business first so the solo->team step cannot be swept by
+// the team->business step.
+//
+// tier_skill_quotas keys and skills/personas tier_min remap
+// by quota rung instead — solo->free (3), power_solo->team
+// (5), team->business (8) — so a migrated solo tenant keeps
+// the starter ceiling under its new team plan value rather
+// than inheriting the old team rung's 8. The tier_min column
+// defaults move to 'free' with the values.
+func migrateV83(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v83")
+	m.addColumn("tenants", "price_override_usd", "INTEGER")
+	// Rerun guard. Each block runs in one transaction, so a
+	// crash-resume never sees partial state; the only rerun on
+	// migrated data is a version rewind (the migration tests
+	// delete schema_migrations rows and re-open). The tenant
+	// remap is not rerun-safe on its own — post-migration
+	// 'team' rows (ex-power_solo, ex-solo) would be swept to
+	// 'business' — and row-shape markers (a legacy 'solo'
+	// quota row) are recreated when v22 re-runs under a rewind.
+	// A dedicated marker row survives rewinds: it exists iff
+	// the remap already landed.
+	m.exec(`CREATE TABLE IF NOT EXISTS pricing_ladder_marker (id INTEGER PRIMARY KEY CHECK (id = 1))`)
+	var applied bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM pricing_ladder_marker WHERE id = 1)`).Scan(&applied); err != nil {
+		return fmt.Errorf("migration v83: read marker: %w", err)
+	}
+	if applied {
+		return m.migrationError()
+	}
+	m.exec(`INSERT INTO pricing_ladder_marker (id) VALUES (1)`)
+	// Tenant plans, by price anchor (order matters, above).
+	m.exec(`UPDATE tenants SET plan = 'business' WHERE plan = 'team'`)
+	m.exec(`UPDATE tenants SET plan = 'team' WHERE plan = 'power_solo'`)
+	m.exec(`UPDATE tenants SET plan = 'team', price_override_usd = 15 WHERE plan = 'solo'`)
+	// Quota keys and tier floors, by rung.
+	for _, stmt := range []string{
+		`UPDATE tier_skill_quotas SET tier = 'business' WHERE tier = 'team'`,
+		`UPDATE tier_skill_quotas SET tier = 'team' WHERE tier = 'power_solo'`,
+		`UPDATE tier_skill_quotas SET tier = 'free' WHERE tier = 'solo'`,
+		`UPDATE skills SET tier_min = 'business' WHERE tier_min = 'team'`,
+		`UPDATE skills SET tier_min = 'team' WHERE tier_min = 'power_solo'`,
+		`UPDATE skills SET tier_min = 'free' WHERE tier_min = 'solo'`,
+		`UPDATE personas SET tier_min = 'business' WHERE tier_min = 'team'`,
+		`UPDATE personas SET tier_min = 'team' WHERE tier_min = 'power_solo'`,
+		`UPDATE personas SET tier_min = 'free' WHERE tier_min = 'solo'`,
+		`ALTER TABLE skills ALTER COLUMN tier_min SET DEFAULT 'free'`,
+		`ALTER TABLE personas ALTER COLUMN tier_min SET DEFAULT 'free'`,
+	} {
+		m.exec(stmt)
+	}
+	return m.migrationError()
+}
+
+// migrateV84 (#464) adds the stored per-tenant billing mode:
+// 'platform' (bundled token allowance) or 'byok' (tenant's
+// own key). The column is nullable; EffectiveBillingMode
+// reads NULL as platform (Free always resolves to byok).
+//
+// Defaulting for existing tenants, per the #464 decision:
+// a tenant with a configured BYOK substrate — an encrypted
+// OpenRouter key or any provider profile row — defaults to
+// byok; everyone else to platform. New paid tenants stamp
+// platform at onboarding; Free stamps byok.
+//
+// Reruns converge: the backfill only ever sets 'byok' where
+// the substrate exists, so re-applying it over migrated data
+// changes nothing.
+func migrateV84(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v84")
+	m.addColumn("tenants", "billing_mode", "TEXT")
+	m.exec(`UPDATE tenants SET billing_mode = 'byok'
+		WHERE openrouter_api_key_enc IS NOT NULL
+		   OR EXISTS (SELECT 1 FROM tenant_secrets s
+		              WHERE s.tenant_id = tenants.id AND s.kind = 'openrouter')
+		   OR EXISTS (SELECT 1 FROM tenant_provider_profiles p
+		              WHERE p.tenant_id = tenants.id)`)
+	m.exec(`UPDATE tenants SET billing_mode = 'platform'
+		WHERE billing_mode IS NULL`)
 	return m.migrationError()
 }

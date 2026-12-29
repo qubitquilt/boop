@@ -8,10 +8,11 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.join(HERE, "..", "app");
 
 /**
- * The two routes the gate deliberately leaves open: `/` is the shell and
- * `/login` is where the gate sends everyone else.
+ * Routes the gate deliberately leaves open: `/` is the shell, `/login` is
+ * where the gate sends everyone else, and `/offline` is the service worker's
+ * unauthenticated offline fallback.
  */
-const UNGATED_ROUTES = new Set(["/", "/login"]);
+const UNGATED_ROUTES = new Set(["/", "/login", "/offline"]);
 
 /** Every route the admin app renders, as an absolute path. */
 function adminRoutes(): string[] {
@@ -26,7 +27,7 @@ function adminRoutes(): string[] {
         .map((part) => (part.startsWith("[") ? "sample-id" : part));
       return seg.length ? `/${seg.join("/")}` : "/";
     })
-    .sort();
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 describe("admin gate coverage", () => {
@@ -51,6 +52,8 @@ describe("admin gate coverage", () => {
     expect(isGatedAdminPath("/retrospectives")).toBe(true);
     expect(isGatedAdminPath("/")).toBe(false);
     expect(isGatedAdminPath("/login")).toBe(false);
+    expect(isGatedAdminPath("/offline")).toBe(false);
+    expect(isGatedAdminPath("/manifest.webmanifest")).toBe(false);
     // The proxy paths stay open; the receiver answers them on its own.
     expect(isGatedAdminPath("/api/admin/retrospectives")).toBe(false);
     expect(isGatedAdminPath("/auth/callback")).toBe(false);

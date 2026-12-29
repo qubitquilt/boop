@@ -36,7 +36,7 @@ func newRunStreamFixture(t *testing.T, kube kubernetes.Interface, streamMax time
 	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanTeam, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	if _, err := st.UpsertRun(ctx, store.Run{
@@ -283,7 +283,7 @@ func TestRunStreamDeadlineSecs_UnknownConfigWarnsAndDegrades(t *testing.T) {
 			seed: func(t *testing.T, st *store.Store) {
 				// The tenant exists but has never saved settings —
 				// the unknown-config steady state, not a failure.
-				if _, err := st.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+				if _, err := st.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanTeam, StorageQuotaGB: 10}); err != nil {
 					t.Fatalf("seed tenant: %v", err)
 				}
 			},
@@ -296,7 +296,7 @@ func TestRunStreamDeadlineSecs_UnknownConfigWarnsAndDegrades(t *testing.T) {
 			tenantID:     "acme",
 			reviewNumber: 2,
 			seed: func(t *testing.T, st *store.Store) {
-				if _, err := st.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+				if _, err := st.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanTeam, StorageQuotaGB: 10}); err != nil {
 					t.Fatalf("seed tenant: %v", err)
 				}
 			},
@@ -328,7 +328,7 @@ func TestRunStreamDeadlineSecs_UnknownConfigWarnsAndDegrades(t *testing.T) {
 			seed: func(t *testing.T, st *store.Store) {
 				// tenant_config has an FK on the tenant row, so the
 				// override needs its tenant to exist first.
-				if _, err := st.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+				if _, err := st.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanTeam, StorageQuotaGB: 10}); err != nil {
 					t.Fatalf("seed tenant: %v", err)
 				}
 				cfg := store.DefaultTenantConfig("acme")
@@ -407,7 +407,7 @@ func TestAdminRunLogStream_SurvivesWriteTimeout(t *testing.T) {
 	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanTeam, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	if _, err := st.UpsertRun(ctx, store.Run{

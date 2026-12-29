@@ -57,7 +57,7 @@ func newTicketAPIFixture(t *testing.T) (*httptest.Server, *auth.SessionManager, 
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
 	for _, id := range []string{"acme", "beta"} {
-		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: id, DisplayName: id, Plan: store.PlanSolo}); err != nil {
+		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: id, DisplayName: id, Plan: store.PlanFree}); err != nil {
 			t.Fatalf("seed tenant %s: %v", id, err)
 		}
 	}

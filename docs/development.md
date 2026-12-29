@@ -90,21 +90,22 @@ decision (cost, and fork PRs get no key).
 
 Suites:
 
-| File                          | Covers                                                                                                                                                                                                                                                                                                                           |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `styling_test.js`             | Every surface is actually styled: the stylesheet resolves, tokens resolve, Atkinson Hyperlegible is applied, the dark canvas is painted, no console errors. The suite also flips each surface to the light theme and back, and checks the choice survives a reload. This suite exists because of the stale-build incident above. |
-| `responsive_test.js`          | No page scrolls sideways at 390 / 768 / 1440; the sidebar collapses to the 60px rail below 900px; the marketing site is centered and the console panes favor the left; nothing renders under the 11px type floor.                                                                                                                |
-| `site_test.js`                | The marketing site's content and nav targets, the signup funnel's install handoff and all four of its states, and both sign-in entries' branching states.                                                                                                                                                                        |
-| `admin_test.js`               | The admin gate, nav routing + active state, every gated page, the runs surface, the log viewer, the operator controls, and the system/metrics pages. (BOOP-133/139/141/142/143)                                                                                                                                                  |
-| `admin_pages_test.js`         | The tenant-detail header, every tab, the config override flow, the danger zone, retrospectives, the platform settings trio, and the Metrics / Audit / Billing content.                                                                                                                                                           |
-| `admin_operations_test.js`    | The runs filter controls, the metrics range explorer and failure classes, feature-flag filtering / creation / toggle / delete, the tenant-detail mirror tabs, a missing tenant's load error, and the settings index.                                                                                                             |
-| `admin_feature_flags_test.js` | The admin feature-flag views: the assignments table identifies every row, filters, and the unknown-key marker. (BOOP-354)                                                                                                                                                                                                        |
-| `auth_test.js`                | Crafted sessions against both gates: missing, expired, and wrong-secret claims; tenant scope; a member role blocked from settings; and a receiver outage failing closed with 503.                                                                                                                                                |
-| `tenant_test.js`              | The tenant gate, the shell, every tenant page, the runs index, PR detail, run-detail tabs, and the rail collapse.                                                                                                                                                                                                                |
-| `tenant_pages_test.js`        | The dashboard KPIs, billing, all four report dimensions, the audit filter, the PR feed and its status filter, and every run-detail tab.                                                                                                                                                                                          |
-| `tenant_settings_test.js`     | The settings index and every section: budget, models, persona, runner, setup, secrets, repos, and members — including each save and validation path.                                                                                                                                                                             |
-| `tenant_flows_test.js`        | The audit event dialog and empty filter, the secret replace write, repo resync / removal confirmations, a member role change, and the disabled sample-PR action.                                                                                                                                                                 |
-| `tenant_lenses_test.js`       | The custom lens editor: fractional temperatures survive keystroke-by-keystroke typing, a non-numeric value is kept then rejected on save, a failed load disables the editor instead of allowing an overwrite. (BOOP-341)                                                                                                         |
+| File                          | Covers                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `styling_test.js`             | Every surface is actually styled: the stylesheet resolves, tokens resolve, Atkinson Hyperlegible is applied, the dark canvas is painted, no console errors. The suite also flips each surface to the light theme and back, and checks the choice survives a reload. This suite exists because of the stale-build incident above.                                                                                            |
+| `responsive_test.js`          | No page scrolls sideways at 390 / 768 / 1440 (including authenticated admin and tenant routes on phone); the sidebar collapses to the 60px rail on tablet (641–900px) and switches to the fixed bottom nav + topbar drawer on phone (<=640px); the mobile workspace switcher and run inspector drawer work; the marketing site is centered and the console panes favor the left; nothing renders under the 11px type floor. |
+| `pwa_test.js`                 | Both consoles expose valid standalone manifests, PNG icons (any + maskable + Apple touch), `viewport-fit=cover`, strict `/sw.js` headers, standalone `/offline` fallback, and dynamic `theme-color` syncing across light/dark toggles.                                                                                                                                                                                      |
+| `site_test.js`                | The marketing site's content and nav targets, the signup funnel's install handoff and all four of its states, and both sign-in entries' branching states.                                                                                                                                                                                                                                                                   |
+| `admin_test.js`               | The admin gate, nav routing + active state, every gated page, the runs surface, the log viewer, the operator controls, and the system/metrics pages. (BOOP-133/139/141/142/143)                                                                                                                                                                                                                                             |
+| `admin_pages_test.js`         | The tenant-detail header, every tab, the config override flow, the danger zone, retrospectives, the platform settings trio, and the Metrics / Audit / Billing content.                                                                                                                                                                                                                                                      |
+| `admin_operations_test.js`    | The runs filter controls, the metrics range explorer and failure classes, feature-flag filtering / creation / toggle / delete, the tenant-detail mirror tabs, a missing tenant's load error, and the settings index.                                                                                                                                                                                                        |
+| `admin_feature_flags_test.js` | The admin feature-flag views: the assignments table identifies every row, filters, and the unknown-key marker. (BOOP-354)                                                                                                                                                                                                                                                                                                   |
+| `auth_test.js`                | Crafted sessions against both gates: missing, expired, and wrong-secret claims; tenant scope; a member role blocked from settings; and a receiver outage failing closed with 503.                                                                                                                                                                                                                                           |
+| `tenant_test.js`              | The tenant gate, the shell, every tenant page, the runs index, PR detail, run-detail tabs, and the rail collapse.                                                                                                                                                                                                                                                                                                           |
+| `tenant_pages_test.js`        | The dashboard KPIs, billing, all four report dimensions, the audit filter, the PR feed and its status filter, and every run-detail tab.                                                                                                                                                                                                                                                                                     |
+| `tenant_settings_test.js`     | The settings index and every section: budget, models, persona, runner, setup, secrets, repos, and members — including each save and validation path.                                                                                                                                                                                                                                                                        |
+| `tenant_flows_test.js`        | The audit event dialog and empty filter, the secret replace write, repo resync / removal confirmations, a member role change, and the disabled sample-PR action.                                                                                                                                                                                                                                                            |
+| `tenant_lenses_test.js`       | The custom lens editor: fractional temperatures survive keystroke-by-keystroke typing, a non-numeric value is kept then rejected on save, a failed load disables the editor instead of allowing an overwrite. (BOOP-341)                                                                                                                                                                                                    |
 
 Adding a page to cover: add a `Scenario` (or extend a `for (const path
 of [...])` list) in the matching file. Adding a receiver fixture: put the
@@ -533,7 +534,7 @@ per image plus guards:
 
 - `build-receiver.yaml`
 - `build-runner.yaml`
-- `build-cli.yaml` (`apps/cli` → `ghcr.io/qubitquilt/boop-cli`)
+- `build-cli.yaml` (unified Bun `boop` CLI from `apps/runner/src/cli/`)
 - `sync-image-digests.yaml` (digest-pinning PR after a release build)
 - `pinact.yaml` (fails PRs with unpinned `uses:` SHAs)
 - `secret-scan.yaml` (fails PRs that introduce a credential)
@@ -611,7 +612,6 @@ exactly those files:
 | Report                                        | Produced by                                                       |
 | --------------------------------------------- | ----------------------------------------------------------------- |
 | `apps/receiver/coverage/coverage.out`         | `CGO_ENABLED=0 go test -coverpkg=./... -coverprofile` (pg runner) |
-| `apps/cli/coverage/coverage.out`              | same, no database                                                 |
 | `apps/runner/coverage/lcov.info`              | `npm run test:coverage` (node --test lcov reporter)               |
 | `apps/web-{admin,tenant}/coverage/lcov.info`  | `npm run test:coverage` (bun lcov reporter)                       |
 | `packages/{ui,api-client}/coverage/lcov.info` | `npm run test:coverage` (bun lcov reporter)                       |
@@ -713,12 +713,13 @@ Offline personal-review tooling in `apps/runner/scripts/` (no K8s;
 runs a review from your workstation against `$BOOP_HOME`, default
 `~/.boop`):
 
-- `boop-local review <owner/repo#N>` — the installable local review command.
-  Build it with `make -C apps/runner build-local-cli`; install it with
-  `make -C apps/runner install-local-cli` (default
-  `~/.local/bin/boop-local`, plus the `boop-review` compatibility alias). The binary bundles Bun, OpenTUI, and the
-  skill catalog, so it runs outside this checkout. Building it requires
-  Bun 1.4 or newer. `boop-local doctor`
+- `boop review [<owner/repo#N>]` — the unified installable CLI command
+  (local PR review, local git-diff review with `--base`, remote context
+  sync, `--offline`, `--remote`, and full tenant/admin API parity). Build
+  it with `make -C apps/runner build-cli`; install it with
+  `make -C apps/runner install-cli` (default `~/.local/bin/boop`). The
+  binary bundles Bun, OpenTUI, and the skill catalog, so it runs outside
+  this checkout. Building it requires Bun 1.4 or newer. `boop doctor`
   checks the runtime prerequisites. Ctrl+K (Cmd+K where the terminal
   delivers the meta modifier) opens the terminal's
   command palette for model, clone-mode, and rerun commands;
@@ -879,6 +880,108 @@ or fix forward with a new version. Full semantics live in
 the step-by-step operator procedure is the
 [release runbook](./release-runbook.md).
 
+## Shared Go and TS contract fixtures
+
+When one contract is implemented in both the Go receiver and the
+TypeScript runner, pin it with **one checked-in JSON fixture** that both
+test suites read directly — not two copies of the expected values. This
+is the checked-in Go/TS contract fixture pattern; it generalizes from
+[#1204](https://github.com/qubitquilt/boop/issues/1204) (BOOP-443, the
+`BOOP_OPENROUTER_API_KEY_PATH` env contract) and
+[#865](https://github.com/qubitquilt/boop/issues/865) (BOOP-486, the
+`wrapUntrusted` framing contract).
+
+### Location and consumption
+
+There is no generator and no shared runtime package. The fixture is
+checked into the runner tree:
+
+- Job/env contracts live at
+  `apps/runner/src/lib/testdata/<id>-<subject>-contract.json`.
+- Golden input/output cases live beside the module they pin at
+  `apps/runner/src/lib/<module>/testdata/<subject>.json`.
+
+Go tests in `apps/receiver/internal/webhook/` read the path with
+`os.ReadFile("../../../runner/src/lib/testdata/...")` and
+`json.Unmarshal` into a local anonymous struct with `json` tags. Because
+the path crosses from the receiver tree into the runner tree, those
+tests require a full checkout containing both. TS tests read the same
+file with `readFileSync(new URL("./testdata/...", import.meta.url), "utf8")`
+and `JSON.parse(...) as { ... }`.
+
+Each suite then asserts its own side's behavior against the shared
+values: the Go suite renders the Job and checks its env and mounts, while
+the TS suite feeds the names and paths through `loadConfig` or `run`, or
+compares wrapped bytes. Because each suite reads its expected values
+from the fixture, a one-sided rename or framing change fails that
+drifted side's own test against the unchanged fixture; editing the
+fixture alone cannot make either implementation pass.
+
+### Existing exemplars
+
+| Fixture                                                             | Shape and what it pins                                                                                                                                                                                                                | Go consumer                                                                                                           | TS consumer                                                           |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `apps/runner/src/lib/testdata/boop443-openrouter-env-contract.json` | Flat `envName`, `platformPath`, `tenantPath`; the `BOOP_OPENROUTER_API_KEY_PATH` env name and the two key mount paths (#1204 / BOOP-443).                                                                                             | `apps/receiver/internal/webhook/boop417_test.go` (`TestBOOP443OpenRouterEnvContract`)                                 | `apps/runner/src/lib/config.test.ts`                                  |
+| `apps/runner/src/lib/testdata/boop551-isolated-env-contract.json`   | Flat `cacheDirEnvName`, `tokenadeDirEnvName`; the two isolated-mode path env names (`BOOP_TENANT_CACHE_DIR`, `BOOP_TOKENADE_DIR`; #1451).                                                                                             | `apps/receiver/internal/webhook/boop551_isolated_test.go` (`TestBOOP551_TheIsolatedEnvContractIsSharedWithTheRunner`) | `apps/runner/src/lib/config.test.ts`, `apps/runner/src/index.test.ts` |
+| `apps/runner/src/lib/prompt_parts/testdata/wrap_untrusted.json`     | `cases[]` with `name`, `bodies`, `delimiters: {open, close}`, `wrapped[]`; byte-exact untrusted framing — the data-not-instructions text, delimiter escalation, one pair shared across blocks, and verbatim bodies (#865 / BOOP-486). | `apps/receiver/internal/webhook/fix_prompt_test.go` (`TestFixPromptUntrustedSharedFixture`)                           | `apps/runner/src/lib/prompt_parts.test.ts`                            |
+
+The env contracts pin the _names_ (and, for OpenRouter, the two path
+values); the boundary values on either side are still asserted by their
+own suite. The golden framing fixture pins exact expected bytes: Go
+calls `fixPromptUntrustedDelimiters(c.Bodies...)` and
+`wrapUntrusted(body, open, close)`, TS calls
+`untrustedDelimiters(c.bodies.join("\n"))` and
+`wrapUntrusted(body, delimiters)`, and both compare the resulting
+`delimiters` and `wrapped` strings.
+
+### Minimal example
+
+`apps/runner/src/lib/testdata/boop551-isolated-env-contract.json`:
+
+```json
+{
+  "cacheDirEnvName": "BOOP_TENANT_CACHE_DIR",
+  "tokenadeDirEnvName": "BOOP_TOKENADE_DIR"
+}
+```
+
+Go (`apps/receiver/internal/webhook/boop551_isolated_test.go`):
+
+```go
+data, err := os.ReadFile("../../../runner/src/lib/testdata/boop551-isolated-env-contract.json")
+// json.Unmarshal into a local struct with matching json tags, then
+// assert jobEnv(t, job, contract.CacheDirEnvName) against workMountPath+"/repo".
+```
+
+TS (`apps/runner/src/lib/config.test.ts`):
+
+```ts
+const contract = JSON.parse(
+  readFileSync(
+    new URL("./testdata/boop551-isolated-env-contract.json", import.meta.url),
+    "utf8",
+  ),
+) as { cacheDirEnvName: string; tokenadeDirEnvName: string };
+// loadConfig({ ...validEnv, [contract.cacheDirEnvName]: "/work/repo" })
+// must yield ctx.tenantCacheDir === "/work/repo".
+```
+
+### Starting a new Go/TS mirror
+
+1. Add one JSON file under `apps/runner/src/lib/testdata/`, named
+   `<short-id>-<subject>-contract.json`, or beside the runner module for
+   golden input/output cases. Store only contract values — env names,
+   mount paths, or exact expected bytes — never credentials.
+2. Read it from the receiver test with `os.ReadFile` and assert the
+   rendered Job (env var, mount, or generated text), not just that the
+   JSON parses.
+3. Read the same path from the runner test with
+   `readFileSync(new URL(...))` and assert `loadConfig` or the module's
+   behavior against those values.
+4. Change the fixture and both suites in the same commit. Never update
+   only one suite's expectations; that is the drift the shared fixture
+   exists to catch.
+
 ## Common dev tasks
 
 | Task                                       | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -912,6 +1015,19 @@ the step-by-step operator procedure is the
 | Add or retune a decision                   | `apps/runner/src/lib/decisions/policy.ts` holds the switches and thresholds for every Decisions API (Jev) question. Adding a decision name there needs no `Ctx` field. Its wire shapes are in `decisions/types.ts`; the call sites are `bundle_assignment.ts`, `packet_completeness.ts`, `validate.ts`, `decisions/backstops.ts`, and `decisions/new.ts`. See [runner.md](./runner.md#decisions-api-jev).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | Change a design token                      | `packages/ui/src/tokens.source.ts` is the only place a colour is written by hand. Change it there, then `cd packages/ui && bun scripts/gen-theme.ts` to regenerate `src/tokens.css`, `src/brand/palette.ts`, and `apps/web-site/public/r/boop-theme.json` — all three are generated files and a hand edit is drift. The palette contrast contract is `bun test src`: a change that pushes a pair under its WCAG target fails the suite. The contract is [styleguide.md](./design/styleguide.md) revision 4.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Add a Tailwind class to a shared primitive | `packages/ui` reaches each app through `node_modules`, and Tailwind v4 ignores gitignored paths — so a class used only inside the shared package emits no CSS and the app renders unstyled, with no build error. The `@source` directives in `packages/ui/src/tokens.css` and each app's `src/app/globals.css` are what prevent that. `cd packages/ui && bun scripts/check-theme.ts` compiles each app's stylesheet for real and asserts a probe class from the package reaches the output; the `theme-drift` workflow runs it on every PR.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Run the design gates                       | Three repo-owned gates guard rendered and source-level design contracts. `pnpm test:e2e` runs axe-core over the explicit route list in `e2e-codecept/axe_helper.js` in both themes, using the suite's own dev server and mock receiver; a new route joins `AXE_ROUTES` only once it is green in both themes. `cd packages/ui && bun scripts/check-source.ts` scans every app's `src` tree via `scripts/inventory.ts` for native `<select>`, emoji/em dash, and raw `px`/hex in style objects, with `// boop-allow-source-lint: <rule>` as the per-line escape hatch and a shrink-only baseline for pre-existing findings; `theme-drift.yaml` runs it beside `check-theme.ts`. `bun test src` asserts the palette contrast contract, including the success foreground and the sidebar block in both themes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+
+Per-repo concurrency under `BOOP_ORCHESTRATOR_DBOS=1` is set by
+`workflow.ReviewOptions` from `BOOP_REPO_MODE`: 1 in shared mode (the
+code default, matching the per-repo Lease) and
+`workflow.ReviewPartitionConcurrency` (10) in isolated mode on
+`{tenant_id}/{owner}/{repo}`. Raising it past 1 requires isolated
+working trees, so `apps/k8s/base/config.yaml` sets
+`BOOP_REPO_MODE=isolated`; each tenant's `max_concurrent_reviews` still
+bounds its total in-flight reviews.
+
+For a new Go/TS contract mirror, start with
+[Shared Go and TS contract fixtures](#shared-go-and-ts-contract-fixtures).
 
 Execution event changes cross `apps/runner/src/lib/run_events.ts`, the receiver's
 `run_events` store and handlers, `apps/api/openapi.yaml`, and both consoles.

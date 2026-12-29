@@ -41,7 +41,7 @@ func TestV50_BackfillsProvisioningSince(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first open: %v", err)
 	}
-	if _, err := s1.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanSolo)); err != nil {
+	if _, err := s1.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanFree)); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	inFlight := sampleTenantRepo("acme", "alpha", "boop")

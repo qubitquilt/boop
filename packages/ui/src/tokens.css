@@ -139,8 +139,23 @@
   --boop-sidebar-width: 234px;
   --boop-sidebar-width-icon: 60px;
   --boop-topbar-height: 59px;
+  --boop-bottom-nav-height: 58px;
   --boop-tabbar-height: 40px;
   --boop-gutter: 24px;
+  --boop-motion-fast: 120ms;
+  --boop-motion-normal: 180ms;
+  --boop-motion-slow: 300ms;
+  --boop-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --boop-ease-entrance: cubic-bezier(0.16, 1, 0.3, 1);
+  --boop-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --boop-z-base: 0;
+  --boop-z-sticky: 40;
+  --boop-z-dropdown: 50;
+  --boop-z-overlay: 60;
+  --boop-z-modal: 70;
+  --boop-z-toast: 80;
+  --boop-focus-ring-width: 3px;
+  --boop-focus-ring-offset: 0px;
 
   /* ── The structural tokens that differ per theme ─────────────
    * A shadow and a gradient are not one value in both themes: the
@@ -376,17 +391,35 @@
   }
 }
 
-/* Phone: no room for a rail either. The rail stays (it is the only
- * nav) but the content gutter tightens and the topbar drops so a
- * data table gets the vertical room instead. */
+/* Phone: reclaim the full viewport width. The left rail hides and
+ * AppShell renders a fixed bottom nav bar + topbar menu drawer. */
 @media (max-width: 640px) {
   :root {
+    --boop-sidebar-width: 0px;
     --boop-gutter: 14px;
-    --boop-topbar-height: 54px;
+    --boop-topbar-height: 52px;
+  }
+  [data-boop-shell] > aside {
+    display: none !important;
   }
 }
 
 /* Structural rules the tokens cannot express. */
+
+html,
+body {
+  overscroll-behavior-y: contain;
+}
+
+/* Smooth horizontal scrolling for dense tab bars and secondary nav
+ * strips on narrow viewports without showing a heavy scrollbar. */
+[data-boop-tabs-scroll] {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+[data-boop-tabs-scroll]::-webkit-scrollbar {
+  display: none;
+}
 
 @media (max-width: 900px) {
   /* Rail mode: hide every text label in the sidebar. Elements are
@@ -429,13 +462,23 @@
  * a 28px target is correct for a dense admin tool. */
 @media (pointer: coarse) {
   [data-boop-touch] {
-    min-height: 40px !important;
-    min-width: 40px !important;
+    min-height: 44px !important;
+    min-width: 44px !important;
   }
   [data-boop-scroll-x] {
     /* Room for a scrollbar-less flick gesture without a sticky
      * hover state catching the wrong row. */
     scroll-snap-type: x proximity;
+  }
+}
+
+/* Prevent iOS Safari from auto-zooming focused form fields without
+ * disabling pinch-zoom (WCAG 1.4.4). */
+@media (max-width: 640px) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
   }
 }
 

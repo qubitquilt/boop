@@ -23,7 +23,10 @@ runs, findings, and summaries.
    multi-expert review runs in a sandboxed Job. It posts a status
    comment, one summary, and up to eight inline comments. Behind the
    tenant `auto_fix` flag, the fixer commits a bounded patch instead,
-   and the fix push triggers one depth-of-one re-review. See
+   and the fix push triggers one depth-of-one re-review. Auto-fix is
+   also a tier property (#465): only paid tiers (Team and up) may
+   dispatch the write profile - a Free tenant's `auto_fix` flag is
+   stripped at submit and the run goes out as a plain review. See
    [Triggers](#triggers) and
    [What the author sees on the PR](#what-the-author-sees-on-the-pr).
 2. **Cross-PR persistence.** Each finding lands in a ledger

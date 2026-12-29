@@ -5,7 +5,13 @@ import {
   type ReactTestInstance,
   type ReactTestRenderer,
 } from "react-test-renderer";
-import type { Goal, Initiative, Plan, Ticket } from "@boop/api-client/tenant";
+import type {
+  AcceptanceResult,
+  Goal,
+  Initiative,
+  Plan,
+  Ticket,
+} from "@boop/api-client/tenant";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -338,6 +344,80 @@ test("Plan tab renders honest EmptyState when initialPlan is null with no error"
   const text = textOf(renderer);
   expect(text).toContain("No plan recorded yet");
   expect(text).not.toContain("Work in flight");
+
+  await act(async () => {
+    renderer.unmount();
+  });
+});
+
+test("acceptance results drive goal progress, Blocked reading, and the strip (BOOP-556)", async () => {
+  resetFakeServer();
+  const results: AcceptanceResult[] = [
+    {
+      run_id: "run-1",
+      attempt: 1,
+      dimension: "ticket-completion",
+      question: "Does the change deliver what the ticket asked for?",
+      threshold: 0.8,
+      answer: "Delivered",
+      confidence: 0.91,
+      met: true,
+      evidence: ["Delivered"],
+      recorded_at: NOW,
+    },
+    {
+      run_id: "run-1",
+      attempt: 1,
+      dimension: "code-correctness",
+      question: "Is the change correct and safe to merge?",
+      threshold: 0.8,
+      answer: "Two findings block the change.",
+      confidence: 0.62,
+      met: false,
+      evidence: ["Two findings block the change.", "Nil pointer dereference"],
+      recorded_at: NOW,
+    },
+  ];
+  const goal: Goal = {
+    ...SAMPLE_GOAL,
+    criteria: [
+      ...SAMPLE_GOAL.criteria,
+      {
+        id: "crit-2",
+        dimension: "code-correctness",
+        question: "Is the change correct and safe to merge?",
+        threshold: 0.8,
+        position: 1,
+        created_at: NOW,
+        updated_at: NOW,
+      },
+    ],
+  };
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      <GoalDetailClient
+        slug="acme"
+        initialGoal={goal}
+        initiatives={SAMPLE_INITIATIVES}
+        tickets={[]}
+        initialPlan={null}
+        initialPlanError={null}
+        initialAcceptanceResults={results}
+      />,
+    );
+  });
+
+  const text = textOf(renderer);
+  expect(text).toContain("1 of 2 criteria");
+  expect(text).toContain("Blocked");
+  const progressbar = renderer.root.findByProps({ role: "progressbar" });
+  expect(progressbar.props["aria-valuenow"]).toBe(1);
+  expect(renderer.root.findByProps({ "data-testid": "acceptance-strip" })).toBeDefined();
+  expect(text).toContain("confidence 91% measured against a threshold of 80%");
+  expect(text).toContain("confidence 62% measured against a threshold of 80%");
+  expect(text).toContain("Nil pointer dereference");
+  expect(text).not.toContain("0.91");
 
   await act(async () => {
     renderer.unmount();

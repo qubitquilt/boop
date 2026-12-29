@@ -125,6 +125,13 @@ The issue itself carries a matching label set: `status:<column>`,
 is what the issue list and `gh issue list --label` see, the field is
 what the board groups by.
 
+One exception: the automated weekly drift report (#876,
+`.github/workflows/board-drift-guard.yaml`) carries only
+`kind/drift-report`. It is a generated standing report, not a planned
+board ticket, so it is deliberately exempt from the `status:*`,
+`priority:*` and `area/*` label set and from the board fields; the
+guard finds it by that label and replaces its body in place.
+
 **The field and the label are two copies of one fact, and GitHub does
 not keep them in step.** Setting the field leaves the label alone;
 closing an issue moves the field to `Done` and leaves the label alone.

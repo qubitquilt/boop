@@ -1,7 +1,38 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { ThemeProvider as NextThemesProvider } from "next-themes";
+import { useEffect, type ReactNode } from "react";
+import { ThemeProvider as NextThemesProvider, useTheme } from "next-themes";
+
+import { colors } from "./tokens.source";
+
+/**
+ * Keeps `<meta name="theme-color">` aligned with the active in-app theme
+ * so mobile browser chrome and standalone PWA title bars follow user
+ * theme toggles instead of only OS `prefers-color-scheme`.
+ */
+function ThemeColorSync() {
+  const { resolvedTheme } = useTheme();
+
+  useEffect(() => {
+    const color =
+      resolvedTheme === "light" ? colors.light.background : colors.dark.background;
+    const metas = document.querySelectorAll('meta[name="theme-color"]');
+    if (metas.length === 0) {
+      const meta = document.createElement("meta");
+      meta.setAttribute("name", "theme-color");
+      meta.setAttribute("content", color);
+      meta.setAttribute("data-boop-theme-color", "true");
+      document.head.appendChild(meta);
+      return;
+    }
+    for (const meta of metas) {
+      meta.setAttribute("content", color);
+      meta.removeAttribute("media");
+    }
+  }, [resolvedTheme]);
+
+  return null;
+}
 
 /**
  * The theme provider.
@@ -33,6 +64,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       defaultTheme="dark"
       disableTransitionOnChange
     >
+      <ThemeColorSync />
       {children}
     </NextThemesProvider>
   );

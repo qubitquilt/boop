@@ -19,6 +19,7 @@
   "devDependencies": {
     "@codeceptjs/helper": "^2.0.4",
     "@openrouter/ai-sdk-provider": "^3.1.0",
+    "axe-core": "4.14.1",
     "codeceptjs": "4.2.12",
     "eslint": "^8.57.1",
     "jose": "^6.3.1",

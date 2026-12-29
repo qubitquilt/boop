@@ -93,7 +93,11 @@ type recordingOpts struct {
 	prBaseRef    string
 	senderLogin  string // for issue_comment AppBotLogin / sender matching
 	priorReviews int
-	commentID    int64
+	// BOOP-1128: explicit prior summary bodies, for anchor tests that
+	// need specific boop-head-sha / degraded markers. When nil the
+	// generic priorReviewComments(priorReviews) fixture is used.
+	commentBodies []string
+	commentID     int64
 	// BOOP-303: make the current-head read fail so the fallback path
 	// is testable.
 	pullsErr bool
@@ -117,6 +121,14 @@ func newRecordingHandler(opts recordingOpts) *recordingRoundTripper {
 				"base": {"ref": %q}
 			}`, opts.prNumber, opts.prHeadSHA, opts.prBaseRef)), nil
 		case req.URL.Path == fmt.Sprintf("/repos/%s/%s/issues/%d/comments", opts.prOwner, opts.prRepo, opts.prNumber):
+			if opts.commentBodies != nil {
+				items := make([]string, 0, len(opts.commentBodies))
+				for _, body := range opts.commentBodies {
+					b, _ := json.Marshal(map[string]string{"body": body})
+					items = append(items, string(b))
+				}
+				return jsonResp(200, "["+strings.Join(items, ",")+"]"), nil
+			}
 			return jsonResp(200, priorReviewComments(opts.priorReviews)), nil
 		case strings.HasPrefix(req.URL.Path, fmt.Sprintf("/repos/%s/%s/issues/comments/", opts.prOwner, opts.prRepo)) && strings.HasSuffix(req.URL.Path, "/reactions"):
 			return jsonResp(200, `{"id":1,"content":"eyes"}`), nil

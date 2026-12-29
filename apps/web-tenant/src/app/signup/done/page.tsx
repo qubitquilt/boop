@@ -111,7 +111,7 @@ function DoneInner() {
   }, [retryCount]);
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-background p-6">
+    <div className="flex min-h-dvh flex-col items-center justify-center bg-background p-6">
       <CornerThemeToggle />
       <Surface className="w-full max-w-[440px] text-center" padding="var(--boop-spacing-lg)">
         <div className="flex flex-col items-center gap-4">
@@ -192,7 +192,7 @@ export default function SignupDonePage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-background p-6 text-sm text-muted-foreground">
+        <div className="flex min-h-dvh items-center justify-center bg-background p-6 text-sm text-muted-foreground">
           Loading…
         </div>
       }

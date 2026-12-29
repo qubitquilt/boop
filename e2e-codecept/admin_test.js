@@ -423,15 +423,10 @@ Scenario("the home page shows real numbers instead of dashes", async ({ I }) => 
 
 Feature("Admin responsive");
 
-Scenario("the sidebar collapses to an icon rail on a phone", async ({ I }) => {
-  // Navigate first, then resize. The reverse (resize on the fresh
-  // about:blank page, then navigate) is what stalled in CI: the same
-  // admin root navigated in 4s in the test just above, while this one
-  // burned its whole navigation budget. The media query applies on
-  // resize either way.
+Scenario("the sidebar collapses to an icon rail on tablet", async ({ I }) => {
   await openAdmin(I, "/");
   I.waitForElement("[data-boop-shell] aside", 30);
-  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+  I.resizeWindow(VIEWPORTS.tablet.width, VIEWPORTS.tablet.height);
   await I.usePlaywrightTo("read the rail width", async ({ page }) => {
     const width = await page
       .locator("[data-boop-shell] aside")
@@ -440,6 +435,21 @@ Scenario("the sidebar collapses to an icon rail on a phone", async ({ I }) => {
     if (width !== "60px") throw new Error(`rail width is ${width}`);
   });
   I.dontSeeElement("[data-boop-shell] [data-boop-rail-hide]");
+});
+
+Scenario("phone switches to bottom nav and topbar menu trigger", async ({ I }) => {
+  await openAdmin(I, "/");
+  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+  I.dontSeeElement("[data-boop-shell] > aside");
+  await seeElementVisible(I, '[data-testid="boop-bottom-nav"]');
+  await seeElementVisible(I, '[data-testid="boop-topbar-menu-trigger"]');
+  await I.usePlaywrightTo("check overflow", async ({ page }) => {
+    const overflow = await page.evaluate(() => {
+      const de = document.documentElement;
+      return de.scrollWidth - de.clientWidth;
+    });
+    if (overflow > 1) throw new Error(`page scrolls ${overflow}px sideways`);
+  });
 });
 
 Feature("Admin keyboard and page identity");

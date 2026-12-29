@@ -161,12 +161,11 @@ badge, the filter, and the run detail all read the same module
 - **Colour never carries a state alone.** Every badge is an icon plus a
   word. Queued reuses the pending palette and parked has its own slate;
   the word and the icon are what separate them.
-- **One exception ships today.** The Reviews table on the pull request
-  hub renders `RunStatusBadge` with the default operator audience, so its
-  rows read Pending, Queued, Parked, Completed. The latest-review card
-  above it, the runs feed, the run detail, the History tab, and the home
-  recent runs all pass `audience="tenant"`. The operator vocabulary in
-  that one tenant table is a recorded code gap, not the intended model.
+- **Tenant surfaces pass `audience="tenant"`.** The Reviews table on
+  the pull request hub joined the latest-review card, runs feed, run
+  detail, History tab, and home recent runs (#836); all tenant status
+  badges read Starting, Waiting (with subline), Running, Completed,
+  Failed, Canceled. Wire-status words stay in operator surfaces only.
 
 ## `/t/<slug>/runs`
 

@@ -66,12 +66,15 @@ export function ThemeList({
   onConfirm,
   onRenameAndConfirm,
   onArchive,
+  themeHref,
   className,
 }: {
   themes: ThemeSummary[];
   onConfirm?: (themeId: string) => void;
   onRenameAndConfirm?: (themeId: string, title: string) => void;
   onArchive?: (themeId: string) => void;
+  /** When set, each confirmed theme's title links to its detail page. */
+  themeHref?: (themeId: string) => string;
   className?: string;
 }) {
   const proposals = useMemo(
@@ -157,8 +160,18 @@ export function ThemeList({
                 data-testid={`theme-${theme.id}`}
                 className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-2 last:border-b-0 last:pb-0"
               >
-                <span className="flex flex-col gap-1">
-                  <span className="text-sm text-foreground">{theme.title}</span>
+                <span className="flex min-w-0 flex-col gap-1">
+                  {themeHref ? (
+                    <a
+                      href={themeHref(theme.id)}
+                      data-testid={`theme-link-${theme.id}`}
+                      className="break-words text-sm font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
+                    >
+                      {theme.title}
+                    </a>
+                  ) : (
+                    <span className="text-sm text-foreground">{theme.title}</span>
+                  )}
                   {theme.description ? (
                     <span className="text-xs text-muted-foreground">{theme.description}</span>
                   ) : null}

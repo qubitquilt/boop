@@ -88,7 +88,7 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Webhook                         | POST           | `/webhook/legacy`                                                                                                                                                                                                                                                                                                                                                                          | Legacy single-App path for the migration window (`BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1`). A bare `/webhook` is a 404 (main.go:344-356).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Health                          | GET            | `/health`                                                                                                                                                                                                                                                                                                                                                                                  | Liveness/readiness. Returns `200 ok`. Used by the K8s probes. `?deep=1` runs the store's deep check and reports the durable orchestrator's system database as `disabled`, `reachable` or `unreachable` (BOOP-523); an unreachable system database answers 503, because a receiver that cannot reach it cannot orchestrate a review.                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Version                         | GET            | `/api/version`                                                                                                                                                                                                                                                                                                                                                                             | Unauthenticated (no session middleware, like `/health`): the receiver's own build stamp `{version, commit}` — the stamped version and the full commit SHA. Reports only the receiver surface; the runner, CLI, and web surfaces stamp their own.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| Health                          | GET            | `/metrics`                                                                                                                                                                                                                                                                                                                                                                                 | Prometheus metrics.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Health                          | GET            | `/metrics`                                                                                                                                                                                                                                                                                                                                                                                 | Prometheus metrics, including the #872 SLO counters documented in [operations.md](./operations.md#receiver-slo-metrics-and-alerts-872) (review success by tenant, submission failures, telemetry 4xx, active-deadline deaths).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Auth (BOOP-24/BOOP-86)          | GET            | `/auth/tenant/{slug}/login`, `/auth/callback`                                                                                                                                                                                                                                                                                                                                              | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. The callback path is **static** — the tenant rides the `boop_oauth_tenant` cookie Login seeds, so one registered callback URL serves every tenant and a new tenant needs no new registration. `login?cli=1&client_id=&state=&port=` starts the CLI loopback flow (BOOP-46): the callback 302s to `http://127.0.0.1:<port>/callback` with a one-time code instead of a cookie.                                                                                                                                                                                                                                                                                                       |
 | Auth (BOOP-46)                  | POST           | `/auth/tenant/{slug}/cli-callback`                                                                                                                                                                                                                                                                                                                                                         | Trades the loopback exchange code (`{code, state}`) for `{session_jwt, tenant_id, role, expires_at}`. Single-use, 2 min TTL; re-checks the tenant's `allowed_cli_client_ids`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Skills (BOOP-49)                | GET            | `/api/tenants/{id}/skills`                                                                                                                                                                                                                                                                                                                                                                 | The settings page's resolved skill list — tier-filtered, allow-listed, packet-ceiling-stamped (member gated).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -139,7 +139,7 @@ place.
 | Onboarding | POST | `/api/admin/tenants/{id}/repos` (BOOP-14) | BOOP-14 provisioning. Platform-admin gated (session + `platform_admin` claim, BOOP-75). |
 | Onboarding | POST | `/api/internal/onboarding/{tenant}/{owner}/{name}/complete` | The init Job's completion callback. Per-Job token gated (BOOP-13) — machine caller, so it stays at `/api/internal/`. |
 | Legacy reads | GET | `/api/reviews`, `/api/installations`, `/api/runs`, `/api/runs/{id}`, `/api/stats` | Data-layer reads (Accept: application/json enforced). **Platform-admin gated since BOOP-144** (session + `platform_admin` claim) — these URLs are aliases of the BOOP-132 admin surface's auth model. |
-| Runner instrumentation | POST | `/api/runs/{id}/{telemetry,status,stages,heartbeat,lens_telemetry,findings,reactions,bot_findings}`, `/api/runs/{id}/stats` (BOOP-134: the end-of-run analysis-conditions report), `/api/runs/{id}/artifacts/{presign,index}`, `GET /api/runs/{id}/artifacts/presign-get` | Per-Job HMAC token (`X-BOOP-Runner-Token`). The stage POST also carries BOOP-372's `scope`, `status`, and `attempts`; the artifact index POST carries the `scope` and `stage` the artifact belongs to; the lens telemetry POST carries the `stage` each row belongs to. |
+| Runner instrumentation | POST | `/api/runs/{id}/{telemetry,status,stages,heartbeat,lens_telemetry,findings,reactions,bot_findings}`, `/api/runs/{id}/stats` (BOOP-134: the end-of-run analysis-conditions report), `/api/runs/{id}/artifacts/{presign,index}`, `GET /api/runs/{id}/artifacts/presign-get` | Per-Job HMAC token (`X-BOOP-Runner-Token`). The stage POST also carries BOOP-372's `scope`, `status`, and `attempts`; the artifact index POST carries the `scope` and `stage` the artifact belongs to; the lens telemetry POST carries the `stage` each row belongs to. Every telemetry-class 4xx/5xx logs `telemetry ingestion rejected` with the run id, endpoint, status, reason, and a value-free payload shape (#1129). |
 | Freeze manifests and call ledgers (#1003) | POST | `/api/runs/{id}/manifests`, `/api/runs/{id}/model-calls`, `/api/runs/{id}/tool-calls` | Per-Job HMAC token. The manifest POST records one `input` or `configuration` manifest: its SHA-256, object key, size, entry count, and the runner's read-back `verified`/`missing` result. The ledgers store one row per model call (request/response digests and per-half missing flags) and per tool call (args/output digests and `missing_bytes`), keyed by `(run_id, call_id)` so a retry upserts. The three lists ride the run-detail aggregation; there is no separate read route. |
 | Execution events | POST/GET | `/api/runs/{id}/events`, `/api/admin/runs/{id}/events`, `/api/tenants/{id}/runs/{runID}/events`, `/api/tenants/{id}/runs/{runID}/events/{spanID}/detail` | Runner writes use the per-Job token. Reads require platform-admin or tenant-member access, and tenant reads verify the run belongs to that tenant. Events contain bounded metadata and artifact identifiers, not prompt or tool contents. Reads use `after` and `limit` cursors. The tenant projection drops the artifact identifiers; the detail route resolves one span's allowlisted content. |
 | Run lifecycle (#1056) | GET | `/api/admin/runs/{id}/lifecycle`, `/api/tenants/{id}/runs/{runID}/lifecycle` | Chronological lifecycle waypoints (`received`, `routed`, `enqueued`, `job_submitted`, `running`, `parked`, `completed`/`failed`/`canceled`) assembled from `runs`, `run_stages`, and matching `webhook_events` metadata. Admin reads require platform-admin session auth and include per-waypoint diagnostic `payload` objects; tenant reads require tenant-member session auth, fail closed with 404 on unknown or cross-tenant runs, and omit admin payloads. |
@@ -154,6 +154,7 @@ place.
 | Risk areas (BOOP-326) | GET/POST | `/api/runs/{id}/risk-areas`, `/api/runs/{id}/risk-areas/repo`, `/api/runs/{id}/risk-areas/tenant`, `/api/runs/{id}/risk-areas/find` | Code locations where bugs were fixed (`risk_areas`). Per-Job token gated. POST creates a risk area; the three GETs answer with a **bare JSON array**. `find` takes `?owner=&repo=&path=&line_start=&line_end=` and returns the areas whose range **overlaps** the given range — overlap, not path equality, so an area at lines 10-14 does not fire for an edit at line 200 of the same file. `bug_kind` and `severity_at_fix` are closed vocabularies enforced by CHECK constraints. The admin reads live at `/api/admin/tenants/{tenantId}/risk-areas/{repo,tenant,find}`, platform-admin gated. |
 | Runner instrumentation | GET/POST | `/api/runs/{id}/rerun-preview` (GET), `/api/runs/{id}/rerun` (POST) | Re-run lineage. **Platform-admin gated since BOOP-144** (session + `platform_admin` claim); both URLs are aliases of `/api/admin/runs/{id}/rerun[-preview]`. The legacy aliases keep the plain-text not-terminal 409 (the wire shape callers built against); the admin pair speaks the JSON `{reason, status}` conflict. The legacy `RUNNER_TOKEN` gate is gone. |
 | Re-run retrigger (BOOP-368, BOOP-369) | POST | `/api/runs/{id}/rerun` with `{confirm, reason, stage, scope}` | The retrigger: the stage to run again, and the scope it lives in (empty for a macro stage, the macro stage's id for a sub-stage). A re-run with a stage re-runs that stage and every stage after it; a re-run without one keeps the behavior it had. The receiver does **not** know the runner's stage list, so the name rides through untouched — the runner owns the vocabulary. A stage or a scope the runner does not know **fails the run** with that name in the reason: reading the request as "no retrigger" would resume the run instead of saying what was wrong. A re-run **with** a stage inherits the prior run's passed list, so the stages before the retrigger point stay passed and the cascade has a baseline; a re-run **without** one is a fresh review and inherits nothing — the runner reads the new run's own state on start, and a prior run's passed stage would make it refuse to review. The attempt counts are not copied: the budget is per stage and per run, so the new run starts with a fresh budget. A `scope` without a `stage` names nothing and is a **400**. |
+| Tenant review context | GET | `/api/tenants/{id}/review-context` | Member gated; optional `?owner=<owner>&repo=<repo>` query params. Returns resolved non-secret review context for local CLI reviews (`persona_*`, `skills_*`, `custom_skills_json`, `packet_set_json`, `models_json`, `model_routing_json`, `pr_type_experts_json`, `feature_flags_json`, `approved_mined_rules`, and optional `repo_learnings`). Reuses the same resolvers as `submitIntent` and never exposes secrets, BYOK keys, tokens, or DSNs. |
 | Agent fix prompt (BOOP-481) | GET | `/api/tenants/{id}/runs/{runID}/fix-prompt`, `/api/tenants/{id}/prs/{owner}/{repo}/{number}/fix-prompt` | Member gated; the run scopes via `assertRunInTenant`, the PR via the detail view's tenant-keyed `GetPR` (cross-tenant ids are 404, never 403). Renders a concise coding-agent prompt (`fix_prompt.go`, one pure renderer for both scopes): a compact header (scope, head SHA, verdict, filter, coverage), the `pr_summaries` narrative when present, findings ordered blocking → follow-up → optional → info with compact per-finding details, and short instructions to verify, fix or skip, and report each finding id. Untrusted text uses `wrapUntrusted` — one marker pair shared by every block, chosen so no dynamic string the prompt carries can contain it; the data-not-instructions text stays byte-identical to `apps/runner/src/lib/prompt_parts.ts`. Run scope reads the per-run `findings` table with `?include=actionable\|posted\|all` (default **actionable**: survived the kill filter and the validator, whether or not posted inline; `all` keeps the rejected rows, each labeled with its drop reason, in a trailing context-only section). Verified non-issue rows (`kind=non-issue`) are not findings and never render on either scope. PR scope reads `pr_findings` (BOOP-301 stores the snippets there) with `?state=open\|resolved\|not-verifiable\|all` (default **open**) and `?severity=` a comma-separated subset of `blocking,follow-up,optional,info` (default every severity; the echo comes back in canonical order) — both filters apply in the query, and the fetch carries at most the 200 newest-seen matching rows: `truncated` is true when the PR has more matching findings than the prompt names. Unknown filter values are 400s naming the field (`{field, message}`, BOOP-76). The response echoes the applied filter and coverage counts (`counts.total/included/excluded` against the scope's full row set) and carries the rendered prompt as `prompt`; the `boop` CLI's `runs prompt` / `prs prompt` print that text bare. |
 
 Note: the `/api/admin/` prefix spans one auth model —
@@ -286,7 +287,7 @@ Schema v16 (auto-migrated on open). 19 tables:
 | `run_stage_events`         | #1005: the append-only stage-event stream. Every status change and every spent attempt a stage reports is appended with the `attempt` that produced it and a caller-supplied `event_id`, so an at-least-once retry is idempotent. `run_stage_state` below is its projection: a terminal outcome is never erased by a later `running` event and a stage's attempt count never goes backwards. An event that changes neither is not appended.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `run_stage_state`          | BOOP-370: the durable workflow stage state. One row per (run, scope, stage) recording the stage's outcome and the retry budget it has spent. `scope` is empty for a macro stage and names the macro stage for a sub-stage, so the row shape maps one-to-one onto the status marker's `{passed, sub}` shape. `status` is `passed`, `failed`, or `running` — the last one carries the attempt count of a stage that has not passed yet, which is the retry budget a pod death must not reset. The source of truth the runner reads back on resume; the GitHub status comment keeps the same state as a user-visible mirror. Since #1005 this table is the projection of `run_stage_events` rather than a second truth written beside it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `refunds`                  | Cost rollback records for failed billed runs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `lens_telemetry`           | Per-lens rows (the "lens is the row grain" rule). The runner posts the run's whole batch in one request; the receiver replaces the run's rows on every delivery, so a split batch would leave only the last standing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `lens_telemetry`           | Per-lens rows (the "lens is the row grain" rule). The runner posts the run's whole batch in one request; the receiver replaces the run's rows on every delivery, so a split batch would leave only the last standing. Batch rows upsert on `(run_id, lens, stage)` (`ON CONFLICT ... DO UPDATE`), so two rows with the same lens and stage — e.g. repeated `decisions:<name>` rows carrying no stage — cannot hit SQLSTATE 23505 and turn the POST into a 500 (#1129). On conflict, cost, all five token counts, and `step_count` sum so per-lens totals reconcile with aggregate telemetry; `model`, `provider`, and `recorded_at` take the latest non-empty value.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `audit_events`             | BOOP-25/QUB-113 audit ledger (HMAC pass/fail, admin actions, reruns).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `findings`                 | Per-finding telemetry for precision@k. BOOP-317 carries the adversary pass's verdict and reason (`adversary_verdict` / `adversary_reason`) when the second opinion dropped or downgraded a finding.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `reactions`                | Per-finding author reactions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -326,14 +327,14 @@ its `BOOP_DASHBOARD_TOKEN` receiver env are gone — the old
 dashboard* file names in `internal/webhook/` are now
 `jobtoken.go` / `runs_get.go` / `runs_post.go` / `loops.go`.
 
-| Endpoint                        | Purpose                                                                                                                                                                                                                                                                                                                                                               |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/installations`        | One row per App installation: `id`, `account_login`, `account_type`, `repository_selection`, `installed_at`. Cached for 5 min; refreshed by a background poller so the GET is a cheap table read.                                                                                                                                                                     |
-| `GET /api/runs`                 | Paginated list of runs. Query string: `owner`, `repo`, `status`, `installation`, `from` (RFC3339), `to` (RFC3339), `cursor`, `limit` (clamped 1..200). Newest-first by `COALESCE(started_at, enqueued_at)` so a queued run stays in view. Each row carries its telemetry (if recorded) inline so the runs page is a single fetch.                                     |
-| `GET /api/runs/{id}`            | Single run by id. Returns the same `RunWithTelemetry` shape as each row in the list endpoint. 404 if the run does not exist.                                                                                                                                                                                                                                          |
-| `GET /api/stats`                | Aggregations: `summary` (totals + p50/p95 duration + unique repos/installs), `buckets` (time series, day/hour/week), `by_repo` (leaderboard, top 50 by run count), `by_model` (cost + token breakdown). Query: `from`, `to`, `bucket`.                                                                                                                                |
-| `POST /api/runs/{id}/telemetry` | Body: `{model, provider, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd, step_count}`. Idempotent (REPLACE on conflict). 404 if the run does not exist.                                                                                                                                                               |
-| `POST /api/runs/{id}/status`    | Body: `{stage: "running" \| "succeeded" \| "done" \| "failed", ended_at?, duration_ms?, error?, latest_head_sha?}`. 202 (not 404) if the run does not exist yet — the runner will retry on the next stage transition. `latest_head_sha` is the BOOP-303 mid-run signal: on a terminal stage it records one coalesced follow-up when the PR head moved after checkout. |
+| Endpoint                        | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/installations`        | One row per App installation: `id`, `account_login`, `account_type`, `repository_selection`, `installed_at`. Cached for 5 min; refreshed by a background poller so the GET is a cheap table read.                                                                                                                                                                                                                                                                                                                                                                      |
+| `GET /api/runs`                 | Paginated list of runs. Query string: `owner`, `repo`, `status`, `installation`, `from` (RFC3339), `to` (RFC3339), `cursor`, `limit` (clamped 1..200). Newest-first by `COALESCE(started_at, enqueued_at)` so a queued run stays in view. Each row carries its telemetry (if recorded) inline so the runs page is a single fetch.                                                                                                                                                                                                                                      |
+| `GET /api/runs/{id}`            | Single run by id. Returns the same `RunWithTelemetry` shape as each row in the list endpoint. 404 if the run does not exist.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `GET /api/stats`                | Aggregations: `summary` (totals + p50/p95 duration + unique repos/installs), `buckets` (time series, day/hour/week), `by_repo` (leaderboard, top 50 by run count), `by_model` (cost + token breakdown). Query: `from`, `to`, `bucket`.                                                                                                                                                                                                                                                                                                                                 |
+| `POST /api/runs/{id}/telemetry` | Body: `{model, provider, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd, step_count}`. Idempotent (REPLACE on conflict). 400 with `model is required` when `model` is empty (the accept-vs-reject policy for degraded runs remains a maintainer decision). Every telemetry-class 4xx/5xx logs `telemetry ingestion rejected` with the run id, endpoint, status, reason, and payload shape (`decoded`, `model_empty`, `has_error`, `lens_rows`, `empty_lenses`, `empty_models`, `stage`), never payload values (#1129). |
+| `POST /api/runs/{id}/status`    | Body: `{stage: "running" \| "succeeded" \| "done" \| "failed", ended_at?, duration_ms?, error?, latest_head_sha?}`. 202 (not 404) if the run does not exist yet — the runner will retry on the next stage transition. `latest_head_sha` is the BOOP-303 mid-run signal: on a terminal stage it records one coalesced follow-up when the PR head moved after checkout.                                                                                                                                                                                                  |
 
 The data layer is enabled when `DB_PATH` is set and the file
 opens cleanly. When disabled, the new endpoints return 503; the
@@ -399,12 +400,14 @@ retries are deliberately not queued — their `-r{N}` name and
 parent-run identity cannot be reconstructed from a PR-keyed row, so
 they keep the old 500 + GitHub-redelivery path.
 
-When `BOOP_ORCHESTRATOR_DBOS=1`, per-repo serialization moves to the
+When `BOOP_ORCHESTRATOR_DBOS=1`, per-repo concurrency is bounded by the
 durable partitioned DBOS queue (`workflow.ReviewQueue`, partition key
-`{tenant_id}/{owner}/{repo}`, concurrency 1) and all six ingress paths
-ack HTTP `202` after enqueuing the workflow rather than contending on
-the Lease inside the HTTP request. The reconciler does not drain
-`pr_pending_reviews` into new Jobs while `BOOP_ORCHESTRATOR_DBOS=1`
+`{tenant_id}/{owner}/{repo}`): concurrency 1 in shared mode, matching
+the per-repo Lease, and `workflow.ReviewPartitionConcurrency` (10) in
+isolated mode. All six ingress paths ack HTTP `202` after enqueuing the
+workflow rather than contending on the Lease inside the HTTP request.
+The reconciler does not drain `pr_pending_reviews` into new Jobs while
+`BOOP_ORCHESTRATOR_DBOS=1`
 (see [The durable orchestrator](#the-durable-orchestrator-boop-523boop-530)
 below).
 
@@ -422,11 +425,14 @@ whose Lease another holder has starts the review instead of parking
 it. `apps/receiver/internal/webhook/repo_mode.go` is the canonical
 statement of the mode; this section restates it.
 
-The mode ships off. A receiver that has never heard of the flag keeps
-the behaviour every existing review was written against, and an
-operator who wants the isolated mode flips one env var. In the isolated mode the per-repo Lease leaves the review path
-entirely, and the tenant's **concurrency budget** becomes the
-admission control. `tenants.max_concurrent_reviews` is how many
+The deployed `boop-config` sets `BOOP_REPO_MODE=isolated`
+(`apps/k8s/base/config.yaml`), so up to ten reviews of one repository
+can run at once, bounded further by each tenant's concurrency budget.
+The code default remains `shared` for a receiver that has never heard
+of the flag; an operator who needs the legacy shared working tree
+flips the ConfigMap key. In the isolated mode the per-repo Lease leaves
+the review path entirely, and the tenant's **concurrency budget**
+becomes the admission control. `tenants.max_concurrent_reviews` is how many
 reviews a tenant may have in flight at once; 0 reads as the plan's
 default (solo 1, power solo 3, team 6, enterprise 12). A submission
 that would exceed the budget is parked in the same
@@ -913,9 +919,12 @@ it (`ADR-WORKFLOW-B-02`).
 
 **The review workflow and status projection (BOOP-525, BOOP-529).** The
 receiver registers one durable workflow (`review`) on the partitioned
-`review` queue (`workflow.ReviewQueue`, `dbos.WithPartitionConcurrency(1)`,
-partition key `{tenant_id}/{owner}/{repo}`). Its deterministic
-`workflow_id` is `review:{run_id}` (`intent.WorkflowID()`), distinct
+`review` queue (`workflow.ReviewQueue`, partition key
+`{tenant_id}/{owner}/{repo}`), with partition concurrency 1 in shared
+mode and `dbos.WithPartitionConcurrency(workflow.ReviewPartitionConcurrency)`
+= 10 in isolated mode (see the doc on `ReviewPartitionConcurrency`).
+Its deterministic `workflow_id` is `review:{run_id}`
+(`intent.WorkflowID()`), distinct
 from the run ID (`boop-{facet}-{owner[:10]}-{repo[:10]}-{d10}`) and
 stored on `runs.workflow_id` at enqueue time. It takes a `ReviewIntent`
 and owns a run across its lifecycle:
@@ -929,7 +938,11 @@ and owns a run across its lifecycle:
    while the workflow is active (`ctx.Err() == nil`), a
    `project-submit-failure` step marks `runs.status = failed` with
    `ended_at` and the error message while leaving `pr_pending_reviews`
-   intact so a coalesced push is not lost.
+   intact so a coalesced push is not lost. A contended submit parks the
+   review (`webhook.ErrSubmissionParked`, from a held Lease, the tenant
+   budget, or same-stack denial): step 1 ends the workflow cleanly
+   without a receive and without projecting failure, leaving
+   `pr_pending_reviews` intact.
 2. **Project running (`project-running`).** Immediately after Job
    acceptance, projects `runs.status = running` via `UpdateRunStatus` in
    its own step so a transient store error never fails step 1 or triggers
@@ -958,14 +971,17 @@ and owns a run across its lifecycle:
    that clear; a failed submit never reaches this step, so the pending
    row stays in place.
 
-**Cancel frees the partition slot (#1602).** A canceled run's workflow
-is still parked on its terminal receive, and the queue runs one review
-per tenant/repo partition, so the workflow holds the slot until it is
-canceled or the receive times out (35 minutes for a first review, 50 for
-a re-review). `POST /api/admin/runs/{id}/cancel` therefore cancels the
+**Cancel frees a partition slot (#1602).** A canceled run's workflow
+is still parked on its terminal receive, and the queue runs up to its
+mode's partition concurrency (1 in shared mode,
+`ReviewPartitionConcurrency` = 10 in isolated mode) per tenant/repo
+partition, so the workflow holds one of those slots until it is
+canceled or the receive times out (35 minutes for a first review, 50
+for a re-review).
+`POST /api/admin/runs/{id}/cancel` therefore cancels the
 workflow (`dbos.CancelWorkflow`, through the `ReviewEnqueuer` seam)
 before it releases the repository Lease and drains the queue, so the
-next queued review takes the slot as soon as the drain runs. The cancel
+next queued review takes the freed slot as soon as the drain runs. The cancel
 addresses `runs.workflow_id` when it is set and falls back to
 `review:{run_id}` otherwise. It is best-effort: a workflow that already
 completed returns an error that is logged, and the run cancel still
@@ -1010,29 +1026,30 @@ marking orphans so it never races a parked workflow:
   orphaned Leases (`reapOrphanedLeases`). With `BOOP_ORCHESTRATOR_DBOS`
   off, legacy reconciler behavior is unchanged.
 
-**Serialization contract under `BOOP_ORCHESTRATOR_DBOS=1`.** Exactly one
-layer serializes per-repo reviews when the durable orchestrator is on:
-DBOS queue partitioning (`dbos.WithPartitionConcurrency(1)` on
-`workflow.ReviewQueue`, partitioned by `{tenant_id}/{owner}/{repo}`).
+**Concurrency contract under `BOOP_ORCHESTRATOR_DBOS=1`.** DBOS queue
+partitioning (`workflow.ReviewQueue`, partitioned by
+`{tenant_id}/{owner}/{repo}`) bounds per-repo review workflows; the
+registered partition concurrency is chosen from `BOOP_REPO_MODE` by
+`workflow.ReviewOptions`.
 
-- **Shared mode (`BOOP_REPO_MODE=shared`, default).** DBOS queue
-  partitioning serializes workflows per repository from enqueue through
-  terminal reconciliation. The per-repo K8s Lease
-  (`boop-<tenant>-<owner>-<repo>-lock`) is retained inside
-  `submitIntent` solely as a Job-creation guard over the shared PVC
-  working tree (protecting against a stray Job during crash recovery),
-  and is released once on terminal Job completion or via
-  `reapOrphanedLeases` with holder-identity CAS. The reconciler never
-  drains Lease-contended rows into new Jobs under the flag.
-- **Isolated mode (`BOOP_REPO_MODE=isolated`).** Each review uses its
-  own emptyDir working tree, so `submitIntent` takes no per-repo Lease.
-  DBOS queue partitioning (`ReviewQueue`, concurrency 1 per
-  `{tenant_id}/{owner}/{repo}`) still serializes reviews within a single
-  repository, while the per-tenant concurrency budget
+- **Shared mode (`BOOP_REPO_MODE=shared`, code default).** The queue
+  registers `dbos.WithPartitionConcurrency(1)`, so workflows serialize
+  per repository from enqueue through terminal reconciliation, matching
+  the per-repo K8s Lease (`boop-<tenant>-<owner>-<repo>-lock`) that
+  still serializes Job creation over the shared PVC working tree.
+  Contended submissions park in `pr_pending_reviews` and end the
+  workflow non-terminally (`webhook.ErrSubmissionParked`); the
+  reconciler never drains Lease-contended rows into new Jobs under the
+  flag. The Lease is released once on terminal Job completion or via
+  `reapOrphanedLeases` with holder-identity CAS.
+- **Isolated mode (`BOOP_REPO_MODE=isolated`, deployed).** Each review
+  uses its own emptyDir working tree, so `submitIntent` takes no
+  per-repo Lease and up to ten reviews of one repository run at once.
+  The per-tenant concurrency budget
   (`ReserveRunWithinBudgetWithReason` in `internal/store/concurrency.go`)
-  bounds concurrent reviews across a tenant's repositories (and
-  same-stack serialization via `stack_root_key`) without duplicating
-  per-repo serialization.
+  bounds concurrent reviews across all of a tenant's repositories (and
+  same-stack serialization via `stack_root_key`), so a tenant with a
+  smaller budget still runs fewer than ten at a time.
 
 ## Provider handoff
 
@@ -1061,7 +1078,8 @@ after that go through the issue_comment path (`@BoopPr review`).
 Subsequent pushes and reopens are deliberately not reviewable — a
 fresh review on every push would race with the in-flight one. The
 carve-out is the exception because the fix push arrives while the fix
-Job is still finishing: the Lease serializes the re-review behind it.
+Job is still finishing: in shared mode the Lease serializes the
+re-review behind it.
 The webhook's 8s wait ends in a 202 `queued` ack (see "Lease contention
 queue" below); the reconciler's terminal pass starts the re-review once
 the fix Job releases the Lease.
@@ -1291,6 +1309,34 @@ A foreman run reports each merge attempt at
 `done`; a `merge_refused_by_branch_protection` record halts the plan and
 blocks the item in the same transaction — the distinct outcome, never a
 generic failure.
+
+## Tenant acceptance results and merge record reads (BOOP-556, #1066)
+
+The runner stays the only publisher: `POST /api/runs/{id}/verdict` and
+`POST /api/runs/{id}/merge-record` write the durable rows. The tenant
+console reads a projection of those rows (`internal/store/acceptance.go`)
+over four session + `member`-gated endpoints:
+
+| Method | Path                                                               | Purpose                                                                   |
+| ------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| `GET`  | `/api/tenants/{id}/runs/{runID}/acceptance-results`                | Both verdict dimensions on one run's latest verdict; `[]` when no verdict |
+| `GET`  | `/api/tenants/{id}/prs/{owner}/{repo}/{number}/acceptance-results` | The newest recorded review verdict's results on a pull request            |
+| `GET`  | `/api/tenants/{id}/goals/{goalId}/acceptance-results`              | Latest result per goal criterion in criterion order                       |
+| `GET`  | `/api/tenants/{id}/prs/{owner}/{repo}/{number}/merge-records`      | Durable merge attempts for a pull request, oldest first                   |
+
+Each `AcceptanceResult` carries the criterion (dimension, question and
+threshold), the plain answer, the measured confidence, `met`, the evidence
+that decided it, its source, and `recorded_at`. Goal criteria supply the
+question and threshold when a run is linked to a planned goal; otherwise
+the platform defaults apply. `met` is derived solely from the confidence
+against the criterion's threshold, and `evidence` carries the verdict's
+missing findings (the plain answer is not repeated). A criterion with no
+recorded verdict has `confidence` omitted, `run_id` omitted, `attempt: 0`,
+and `met: false` — unmeasured is never met, and the goal's progress and
+"Blocked" reading are derived from these results in the console without
+mutating the tenant-controlled `goals.state`. An in-flight review run with
+no verdict never hides an earlier recorded verdict on the same pull
+request. Unknown or cross-tenant runs, goals, or pull requests return `404`.
 
 ## Learning runs and knowledge entries (BOOP-575)
 
@@ -1733,10 +1779,27 @@ flow:
     `issue_comment`.
 - `PostIssueComment`, `UpdateIssueComment`, `AddCommentReaction` —
   surface used by the status thread.
-- `CountPriorReviews(ctx, owner, repo, n)` — paginates issue comments,
-  counts those whose body matches the review-header regex. Used to
-  compute the next review number. Falls back to 1 on GitHub API errors
-  so a transient hiccup never blocks a review.
+- `CountPriorReviews(ctx, owner, repo, n, headSHA)` — paginates issue
+  comments, counts those whose body matches the review-header regex.
+  Used to compute the next review number (`count + 1`; falls back to 1
+  on GitHub API errors so a transient hiccup never blocks a review)
+  and the previous-head delta anchor (`PR_PREVIOUS_HEAD_SHA`). Pass
+  `NoHeadSHAFilter` (the named empty sentinel) when a caller has no
+  incoming head SHA to compare and only needs the count; the anchor is
+  then left untouched by the same-SHA rule. The count includes every
+  prior summary, including degraded ones, but two skip rules (#1128)
+  gate the anchor: when `headSHA` is set, the guard compares only the
+  MOST RECENT prior summary's `boop-head-sha` marker and leaves the
+  anchor empty if it equals `headSHA`, so a same-SHA re-review walks
+  the full `base...head` range instead of an empty diff; and a
+  degraded summary cannot anchor (nor fall back to an older anchor) so
+  a push after an incomplete review covers everything it never
+  reviewed. Known limitation of the newest-only guard: a PR reviewed
+  at A -> B -> A returns B as the anchor on the second review of A.
+  Completeness is signalled by the runner's
+  `<!-- boop-review-degraded: <reason> -->` marker beside
+  `boop-head-sha`; for summaries already on disk without the marker,
+  the legacy "could not run to completion" placeholder text is used.
 
 ### Review header regex (must stay in lockstep with the runner)
 
@@ -1900,6 +1963,48 @@ drift is corrected by delete + recreate.
   signup queue. An install webhook never moves the paused state of a
   tenant that already exists (BOOP-113 keeps `paused` writable only
   through `PauseTenant`), and pausing does not deprovision.
+
+### `POST /api/admin/tenants/{id}/resume` contract (#1140 observability pass)
+
+The endpoint answers `200 {"tenant_id", "paused": false}` once the
+provisioning **submission** for every not-ready `tenant_repos` row
+has succeeded and `PauseTenant` has cleared the flag. On a store
+error or a failed PVC / Lease / init-Job submission it answers
+`500` and leaves the tenant paused; on an unknown tenant it answers
+`404`. Response semantics are unchanged by #1140 — the sync-vs-async
+decision is still open with the maintainer.
+
+What resume does **not** wait for: the init Job's clone and LFS pull.
+`OnboardTenantRepo` writes the `tenant_repos` row in
+`onboarding_state='provisioning'` and submits the init Job; the Job's
+completion callback later flips it to `ready`, and the onboarding
+reconciler marks it `failed` when the Job is terminal or vanishes
+past its grace. So a `200` from resume means "submitted", not
+"clone succeeded" — the first review can still fail until the Job
+finishes.
+
+Operator visibility without `kubectl`:
+
+- Every repo's submission writes a `provision.resume.repo.ok` audit row
+  (actor = the admin session, `target_id` = tenant id, details =
+  owner, name, PVC, Lease, init Job name); a failed submission writes
+  `provision.resume.<step>.failed` (step ∈ `pvc`, `lease`, `init_job`,
+  `token`, `tenant`, `repo`) with the owner, name, and error, and
+  marks that `tenant_repos` row `onboarding_state='failed'` so the
+  admin tenant detail repos tab shows the problem immediately. A
+  repo-listing failure writes `provision.resume.repos.failed`. The
+  `provision.resume.*` prefix is deliberately disjoint from the
+  reconciler's `provision.init_job.failed` verdict action.
+- When the reconciler later finds a terminal or vanished init Job,
+  it marks the row `failed` and writes `provision.init_job.failed`
+  with actor `system:onboarding-reconciler` and the failure reason in
+  details. All `provision.*` rows target the tenant, so they appear
+  in the admin tenant detail audit tab and the platform audit feed.
+- `GET /api/admin/system/health` reports
+  `now.failed_provisioning_tenants`: the count of distinct tenants
+  with at least one `tenant_repos` row in `onboarding_state='failed'`.
+  A failed provisioning pass is not a run and does not enter any run
+  status or failure-class count.
 
 ## Session auth (BOOP-24)
 

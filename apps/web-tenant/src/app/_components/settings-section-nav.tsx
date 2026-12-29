@@ -40,11 +40,12 @@ export function SettingsSectionNav({ slug }: { slug: string }) {
   return (
     <nav
       aria-label="Workspace settings sections"
-      className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-border px-[var(--boop-gutter)] py-2.5"
+      data-boop-tabs-scroll=""
+      className="flex flex-nowrap items-center gap-x-5 gap-y-2 overflow-x-auto border-b border-border px-[var(--boop-gutter)] py-2.5 sm:flex-wrap"
     >
       {GROUPS.map((group) => (
-        <div key={group.label} className="flex flex-wrap items-center gap-1">
-          <span className="mr-1 text-[length:var(--boop-font-size-2xs)] font-semibold uppercase tracking-[0.07em] text-muted-foreground">
+        <div key={group.label} className="flex shrink-0 flex-nowrap items-center gap-1 sm:flex-wrap">
+          <span className="mr-1 text-[length:var(--boop-font-size-2xs)] font-semibold uppercase tracking-[0.07em] whitespace-nowrap text-muted-foreground">
             {group.label}
           </span>
           {group.items.map(([key, label]) => {
@@ -55,8 +56,9 @@ export function SettingsSectionNav({ slug }: { slug: string }) {
                 key={key}
                 href={href}
                 aria-current={active ? "page" : undefined}
+                data-boop-touch=""
                 className={cn(
-                  "inline-flex min-h-8 items-center rounded-sm px-2 text-sm transition-colors",
+                  "inline-flex min-h-8 shrink-0 items-center rounded-sm px-2 text-sm whitespace-nowrap transition-colors",
                   active
                     ? "bg-accent font-medium text-accent-foreground"
                     : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",

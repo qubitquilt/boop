@@ -45,6 +45,7 @@ import {
   assertSafeScript,
   VERIFICATION_SCRIPT_MAX_CHARS,
 } from "./tools.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 const { assertSafeCommand, resolveInsideRepo } = _INTERNAL;
 
@@ -453,7 +454,7 @@ test("read_learnings takes no path argument (BOOP-299 security claim)", () => {
     ctx: { diffRange: "main...abc", learningsFile: file, learningsAvailable: true },
   });
   const shape = findTool(tools, "read_learnings").inputSchema.shape;
-  assert.deepEqual(Object.keys(shape).sort(), ["from", "to"]);
+  assert.deepEqual(Object.keys(shape).sort(compareCodeUnit), ["from", "to"]);
   assert.equal(shape.path, undefined);
 });
 
@@ -2086,7 +2087,7 @@ test("read_file and git_diff mark the run's read coverage", async () => {
   await findTool(tools, "read_file").execute({ path: "src/a.ts" });
   assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
   await findTool(tools, "git_diff").execute({ path: "src/b.ts" });
-  assert.deepEqual([...coverage.readFiles].sort(), ["src/a.ts", "src/b.ts"]);
+  assert.deepEqual([...coverage.readFiles].sort(compareCodeUnit), ["src/a.ts", "src/b.ts"]);
   await findTool(tools, "git_diff").execute({});
   assert.equal(coverage.readAll, true);
 });

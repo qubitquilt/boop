@@ -515,6 +515,19 @@ export const NON_PROMPT_ENV: readonly NonPromptEnv[] = [
   },
   {
     ids: [
+      "BOOP_OFFLINE",
+      "BOOP_API_URL",
+      "BOOP_SESSION_FILE",
+      "BOOP_USE_KEYCHAIN",
+      "BOOP_RULES_DIR",
+      "BOOP_LOCAL_LEARNINGS_JSON",
+      "BOOP_LOCAL_MINED_RULES_JSON",
+    ],
+    reason:
+      "Unified boop CLI configuration, session/transport plumbing, and local preload envelopes for hosted review context.",
+  },
+  {
+    ids: [
       "GOCACHE",
       "GOPATH",
       "CARGO_HOME",

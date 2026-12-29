@@ -356,7 +356,7 @@ func newRBACFixture(t *testing.T) (*Handler, *SessionManager, *store.Store) {
 		{"acme", "Acme Corp"},
 		{"other", "Other Inc"},
 	} {
-		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: tc.id, DisplayName: tc.name, Plan: store.PlanSolo}); err != nil {
+		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: tc.id, DisplayName: tc.name, Plan: store.PlanFree}); err != nil {
 			t.Fatalf("seed tenant %s: %v", tc.id, err)
 		}
 	}

@@ -2,8 +2,10 @@ import { notFound } from "next/navigation";
 import { ServerApiError, serverGet } from "@/lib/server-api";
 import { tenantServerError } from "@/lib/action-error";
 import type {
+  AcceptanceResult,
   Goal,
   Plan,
+  TenantAcceptanceResultsResponse,
   TenantGoalPlanResponse,
   TenantInitiativesResponse,
   TenantTicketsResponse,
@@ -53,19 +55,31 @@ export default async function TenantGoalDetailPage(props: {
     }),
   );
 
+  const acceptancePromise = serverGet<TenantAcceptanceResultsResponse>(
+    `/api/tenants/${encodeURIComponent(slug)}/goals/${encodeURIComponent(goalId)}/acceptance-results`,
+  )
+    .then((body) => body.results)
+    .catch((err: unknown) => {
+      if (err instanceof ServerApiError && err.status === 404) return [];
+      throw err;
+    });
+
   let goal: Goal;
   let initiatives: TenantInitiativesResponse["initiatives"];
   let tickets: TenantTicketsResponse["tickets"];
   let planResult: { plan: Plan | null; error: string | null };
+  let acceptanceResults: AcceptanceResult[];
   try {
-    [goal, initiatives, tickets, planResult] = await Promise.all([
-      serverGet<Goal>(
-        `/api/tenants/${encodeURIComponent(slug)}/goals/${encodeURIComponent(goalId)}`,
-      ),
-      initiativesPromise,
-      ticketsPromise,
-      planPromise,
-    ]);
+    [goal, initiatives, tickets, planResult, acceptanceResults] =
+      await Promise.all([
+        serverGet<Goal>(
+          `/api/tenants/${encodeURIComponent(slug)}/goals/${encodeURIComponent(goalId)}`,
+        ),
+        initiativesPromise,
+        ticketsPromise,
+        planPromise,
+        acceptancePromise,
+      ]);
   } catch (err) {
     if (
       err instanceof ServerApiError &&
@@ -84,6 +98,7 @@ export default async function TenantGoalDetailPage(props: {
       tickets={tickets}
       initialPlan={planResult.plan}
       initialPlanError={planResult.error}
+      initialAcceptanceResults={acceptanceResults}
     />
   );
 }

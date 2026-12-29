@@ -23,7 +23,7 @@ export const metadata = { title: "Sign in" };
 // from the card inside it, so the card's max-width: 100% would resolve
 // against an indefinite box and do nothing — a 420px card stayed 420px
 // wide on a 390px phone.
-const PAGE = "grid min-h-screen grid-cols-[minmax(0,1fr)] place-items-center bg-background p-[var(--boop-gutter)]";
+const PAGE = "grid min-h-dvh grid-cols-[minmax(0,1fr)] place-items-center bg-background p-[var(--boop-gutter)]";
 
 export default async function LoginPage(
   props: {

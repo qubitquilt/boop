@@ -145,3 +145,149 @@ func TestBOOP1602_CancelReviewNotFoundIsSentinel(t *testing.T) {
 		t.Errorf("CancelReview error = %v, want ErrReviewWorkflowNotFound", err)
 	}
 }
+
+// TestReviewPartitionConcurrency_AllowsTenReviewsPerRepo pins the
+// per-repo concurrency cap against a real DBOS instance through the
+// production ReviewOptions wiring: ten workflows on one
+// {tenant}/{owner}/{repo} partition submit concurrently while the
+// eleventh stays ENQUEUED, and starts once one of the ten finishes.
+// The cap is asserted as a literal so changing the registration (or the
+// constant) to 1 fails this test.
+func TestReviewPartitionConcurrency_AllowsTenReviewsPerRepo(t *testing.T) {
+	const wantIsolatedCap = 10
+	dsn := pgtest.Fresh(t, func(ctx context.Context, dsn string) error { return nil })
+	submit := newFakeSubmitEdge(1800)
+	rec := newRecordingStore()
+	// ReviewOptions is the production wiring; the extra queue option
+	// only shortens the polling interval so eleven workflows drain
+	// within seconds, not minutes.
+	orchestrator, err := New(context.Background(),
+		FromEnv(dsn, "boop-receiver-test", DefaultApplicationVersion), quietLogger(),
+		ReviewOptions(submit, rec, webhook.RepoModeIsolated,
+			dbos.WithQueueBasePollingInterval(50*time.Millisecond))...,
+	)
+	if err != nil {
+		t.Fatalf("create the review orchestrator: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = orchestrator.Shutdown(ctx, 5*time.Second)
+	})
+
+	intents := make([]webhook.ReviewIntent, wantIsolatedCap+1)
+	for i := range intents {
+		intent := reviewIntentForTest()
+		intent.PRNumber = 100 + i
+		intents[i] = intent
+		enqueueReview(t, orchestrator, intent.WorkflowID(), intent)
+	}
+
+	waitForSubmit(t, submit, wantIsolatedCap)
+	submit.mu.Lock()
+	submitCalls := submit.calls
+	submit.mu.Unlock()
+	if submitCalls != wantIsolatedCap {
+		t.Fatalf("submit calls = %d, want %d", submitCalls, wantIsolatedCap)
+	}
+	eleventhIntent := intents[ReviewPartitionConcurrency]
+	eleventhWorkflowID := eleventhIntent.WorkflowID()
+	handle, err := dbos.RetrieveWorkflow[TerminalOutcome](orchestrator.DBOS(), eleventhWorkflowID)
+	if err != nil {
+		t.Fatalf("RetrieveWorkflow(%s): %v", eleventhWorkflowID, err)
+	}
+	status, err := handle.GetStatus()
+	if err != nil {
+		t.Fatalf("GetStatus(%s): %v", eleventhWorkflowID, err)
+	}
+	if status.Status != dbos.WorkflowStatusEnqueued {
+		t.Errorf("eleventh workflow status = %q, want %q", status.Status, dbos.WorkflowStatusEnqueued)
+	}
+
+	for _, intent := range intents[:wantIsolatedCap] {
+		if err := dbos.Send(orchestrator.DBOS(), intent.WorkflowID(), string(store.StatusSucceeded), TerminalTopic(intent.JobName())); err != nil {
+			t.Fatalf("dbos.Send terminal for %s: %v", intent.JobName(), err)
+		}
+	}
+	waitForSubmit(t, submit, len(intents))
+	if err := dbos.Send(orchestrator.DBOS(), eleventhWorkflowID, string(store.StatusSucceeded), TerminalTopic(eleventhIntent.JobName())); err != nil {
+		t.Fatalf("dbos.Send terminal for eleventh: %v", err)
+	}
+	outcome, err := handle.GetResult(dbos.WithHandleTimeout(30 * time.Second))
+	if err != nil {
+		t.Fatalf("eleventh workflow result: %v", err)
+	}
+	if outcome.RunID != eleventhIntent.JobName() || outcome.Status != string(store.StatusSucceeded) {
+		t.Errorf("eleventh outcome = %+v, want {RunID:%s Status:succeeded}", outcome, eleventhIntent.JobName())
+	}
+}
+
+// TestReviewPartitionConcurrency_SharedModeCapsAtOne pins the other half
+// of the mode-aware registration through ReviewOptions: shared working
+// trees register concurrency 1, so a second workflow on the same
+// partition stays ENQUEUED until the first completes rather than racing
+// the per-repo Lease.
+func TestReviewPartitionConcurrency_SharedModeCapsAtOne(t *testing.T) {
+	const wantSharedCap = 1
+	dsn := pgtest.Fresh(t, func(ctx context.Context, dsn string) error { return nil })
+	submit := newFakeSubmitEdge(1800)
+	rec := newRecordingStore()
+	orchestrator, err := New(context.Background(),
+		FromEnv(dsn, "boop-receiver-test", DefaultApplicationVersion), quietLogger(),
+		ReviewOptions(submit, rec, webhook.RepoModeShared,
+			dbos.WithQueueBasePollingInterval(50*time.Millisecond))...,
+	)
+	if err != nil {
+		t.Fatalf("create the review orchestrator: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = orchestrator.Shutdown(ctx, 5*time.Second)
+	})
+
+	intents := make([]webhook.ReviewIntent, wantSharedCap+1)
+	for i := range intents {
+		intent := reviewIntentForTest()
+		intent.PRNumber = 100 + i
+		intents[i] = intent
+		enqueueReview(t, orchestrator, intent.WorkflowID(), intent)
+	}
+
+	waitForSubmit(t, submit, wantSharedCap)
+	submit.mu.Lock()
+	submitCalls := submit.calls
+	submit.mu.Unlock()
+	if submitCalls != wantSharedCap {
+		t.Fatalf("submit calls = %d, want %d", submitCalls, wantSharedCap)
+	}
+	secondIntent := intents[wantSharedCap]
+	secondWorkflowID := secondIntent.WorkflowID()
+	handle, err := dbos.RetrieveWorkflow[TerminalOutcome](orchestrator.DBOS(), secondWorkflowID)
+	if err != nil {
+		t.Fatalf("RetrieveWorkflow(%s): %v", secondWorkflowID, err)
+	}
+	status, err := handle.GetStatus()
+	if err != nil {
+		t.Fatalf("GetStatus(%s): %v", secondWorkflowID, err)
+	}
+	if status.Status != dbos.WorkflowStatusEnqueued {
+		t.Errorf("second workflow status = %q, want %q", status.Status, dbos.WorkflowStatusEnqueued)
+	}
+
+	firstIntent := intents[0]
+	if err := dbos.Send(orchestrator.DBOS(), firstIntent.WorkflowID(), string(store.StatusSucceeded), TerminalTopic(firstIntent.JobName())); err != nil {
+		t.Fatalf("dbos.Send terminal for first: %v", err)
+	}
+	waitForSubmit(t, submit, len(intents))
+	if err := dbos.Send(orchestrator.DBOS(), secondWorkflowID, string(store.StatusSucceeded), TerminalTopic(secondIntent.JobName())); err != nil {
+		t.Fatalf("dbos.Send terminal for second: %v", err)
+	}
+	outcome, err := handle.GetResult(dbos.WithHandleTimeout(30 * time.Second))
+	if err != nil {
+		t.Fatalf("second workflow result: %v", err)
+	}
+	if outcome.RunID != secondIntent.JobName() || outcome.Status != string(store.StatusSucceeded) {
+		t.Errorf("second outcome = %+v, want {RunID:%s Status:succeeded}", outcome, secondIntent.JobName())
+	}
+}

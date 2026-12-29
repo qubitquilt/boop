@@ -65,7 +65,7 @@ func TestReserveRunWithinBudget_WaitsForTheTenantsLock(t *testing.T) {
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
-		VALUES ('acme', 'acme', 'solo', 1, now(), now())
+		VALUES ('acme', 'acme', 'free', 1, now(), now())
 	`); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -150,7 +150,7 @@ func TestReserveRunWithinBudget_ExcludesItsOwnRow(t *testing.T) {
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
-		VALUES ('acme', 'acme', 'solo', 1, now(), now())
+		VALUES ('acme', 'acme', 'free', 1, now(), now())
 	`); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -199,7 +199,7 @@ func TestGetTenantQueueState_TheBudgetNeverResolvesToZero(t *testing.T) {
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
-		VALUES ('acme', 'acme', 'solo', 0, now(), now())
+		VALUES ('acme', 'acme', 'free', 0, now(), now())
 	`); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -211,8 +211,8 @@ func TestGetTenantQueueState_TheBudgetNeverResolvesToZero(t *testing.T) {
 	if state.Budget == 0 {
 		t.Errorf("the resolved budget is zero, which means two things at once")
 	}
-	if state.Budget != PlanSpecFor(PlanSolo).MaxConcurrentReviews {
-		t.Errorf("budget = %d, want the solo plan's %d", state.Budget, PlanSpecFor(PlanSolo).MaxConcurrentReviews)
+	if state.Budget != PlanSpecFor(PlanFree).MaxConcurrentReviews {
+		t.Errorf("budget = %d, want the free plan's %d", state.Budget, PlanSpecFor(PlanFree).MaxConcurrentReviews)
 	}
 
 	// A tenant that cannot be read is unknown and says so.
@@ -238,7 +238,7 @@ func TestGetTenantQueueState_OneCallAnswersAllThree(t *testing.T) {
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
-		VALUES ('acme', 'acme', 'solo', 3, now(), now())
+		VALUES ('acme', 'acme', 'free', 3, now(), now())
 	`); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -288,7 +288,7 @@ func TestGetTenantQueueState_TheBudgetResolvesWithoutQueuedWork(t *testing.T) {
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
-		VALUES ('acme', 'acme', 'solo', 0, now(), now())
+		VALUES ('acme', 'acme', 'free', 0, now(), now())
 	`); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -300,8 +300,8 @@ func TestGetTenantQueueState_TheBudgetResolvesWithoutQueuedWork(t *testing.T) {
 	if len(state.Pending) != 0 {
 		t.Fatalf("the queue holds %d rows, want none", len(state.Pending))
 	}
-	if state.Budget != PlanSpecFor(PlanSolo).MaxConcurrentReviews {
-		t.Errorf("budget = %d, want the solo plan's %d", state.Budget, PlanSpecFor(PlanSolo).MaxConcurrentReviews)
+	if state.Budget != PlanSpecFor(PlanFree).MaxConcurrentReviews {
+		t.Errorf("budget = %d, want the free plan's %d", state.Budget, PlanSpecFor(PlanFree).MaxConcurrentReviews)
 	}
 }
 
@@ -320,7 +320,7 @@ func TestGetTenantQueueState_AMissingTenantIsUnknown(t *testing.T) {
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
-		VALUES ('acme', 'acme', 'solo', 3, now(), now())
+		VALUES ('acme', 'acme', 'free', 3, now(), now())
 	`); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -379,7 +379,7 @@ func TestSetMaxConcurrentReviews_AMissingTenantIsANoOp(t *testing.T) {
 
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
-		VALUES ('acme', 'acme', 'solo', 0, now(), now())
+		VALUES ('acme', 'acme', 'free', 0, now(), now())
 	`); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -407,7 +407,7 @@ func TestSetMaxConcurrentReviews_TheThreeValuesSurviveTheColumn(t *testing.T) {
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
-		VALUES ('acme', 'acme', 'solo', 0, now(), now())
+		VALUES ('acme', 'acme', 'free', 0, now(), now())
 	`); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -424,8 +424,8 @@ func TestSetMaxConcurrentReviews_TheThreeValuesSurviveTheColumn(t *testing.T) {
 	if _, err := s.SetMaxConcurrentReviews(ctx, "acme", 0); err != nil {
 		t.Fatalf("set 0: %v", err)
 	}
-	if got := budgetOf(t, s, "acme"); got != PlanSpecFor(PlanSolo).MaxConcurrentReviews {
-		t.Errorf("budget = %d, want the solo plan's %d", got, PlanSpecFor(PlanSolo).MaxConcurrentReviews)
+	if got := budgetOf(t, s, "acme"); got != PlanSpecFor(PlanFree).MaxConcurrentReviews {
+		t.Errorf("budget = %d, want the free plan's %d", got, PlanSpecFor(PlanFree).MaxConcurrentReviews)
 	}
 
 	// BudgetUnlimited is no limit at all, and it is STORED as such.
@@ -453,7 +453,7 @@ func TestSetMaxConcurrentReviews_ABelowTheSentinelIsRejected(t *testing.T) {
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
-		VALUES ('acme', 'acme', 'solo', 0, now(), now())
+		VALUES ('acme', 'acme', 'free', 0, now(), now())
 	`); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -461,7 +461,7 @@ func TestSetMaxConcurrentReviews_ABelowTheSentinelIsRejected(t *testing.T) {
 		t.Errorf("a value below the unlimited sentinel was accepted")
 	}
 	// The rejected write changed nothing.
-	if got := budgetOf(t, s, "acme"); got != PlanSpecFor(PlanSolo).MaxConcurrentReviews {
-		t.Errorf("budget = %d, want the plan's default %d", got, PlanSpecFor(PlanSolo).MaxConcurrentReviews)
+	if got := budgetOf(t, s, "acme"); got != PlanSpecFor(PlanFree).MaxConcurrentReviews {
+		t.Errorf("budget = %d, want the plan's default %d", got, PlanSpecFor(PlanFree).MaxConcurrentReviews)
 	}
 }

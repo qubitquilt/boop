@@ -83,7 +83,7 @@ func waitForRunStatus(t *testing.T, st *store.Store, runID string, want store.Ru
 func startOrchestratorWithRunner(t *testing.T, dsn string, runner *Runner) *Orchestrator {
 	t.Helper()
 	orchestrator, err := New(context.Background(), FromEnv(dsn, "boop-receiver-test", DefaultApplicationVersion), quietLogger(),
-		reviewOptionsWithRunner(runner)...)
+		reviewOptionsWithRunner(runner, webhook.RepoModeShared)...)
 	if err != nil {
 		t.Fatalf("create orchestrator: %v", err)
 	}

@@ -10,7 +10,7 @@ func seedBOOP318Tenant(t *testing.T, s *Store, tenant string) {
 	t.Helper()
 	installID := int64(12345)
 	if _, err := s.UpsertTenant(context.Background(), Tenant{
-		ID: tenant, DisplayName: tenant, Plan: PlanSolo,
+		ID: tenant, DisplayName: tenant, Plan: PlanFree,
 		GitHubAppID: &installID, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant %s: %v", tenant, err)

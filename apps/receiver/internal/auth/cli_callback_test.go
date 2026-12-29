@@ -28,7 +28,7 @@ func seedCLITenant(t *testing.T, st *store.Store, slug string, withCLI bool) {
 	if _, err := st.UpsertTenant(t.Context(), store.Tenant{
 		ID:                       slug,
 		DisplayName:              slug,
-		Plan:                     store.PlanSolo,
+		Plan:                     store.PlanFree,
 		GitHubAppClientID:        "Iv1.test123456",
 		GitHubAppClientSecretEnc: []byte("client-secret-plaintext"),
 		StorageQuotaGB:           10,

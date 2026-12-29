@@ -132,7 +132,7 @@ export function RunHeader({
         actions={actions}
       >
       <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-6 text-sm">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm sm:gap-x-6">
           <RunStatusBadge status={run.status} />
           <ProfileBadge profile={run.facet ?? "review"} />
           {run.tenant_id ? (
@@ -191,7 +191,7 @@ export function RunHeader({
           </div>
         )}
         {(run.parent_run_id || run.superseded_by_id) && (
-          <div className="flex items-center gap-2 text-xs">
+          <div data-boop-break="" className="flex flex-wrap items-center gap-2 text-xs">
             <span className="text-muted-foreground">Lineage:</span>
             {run.parent_run_id && (
               <MetaChip>

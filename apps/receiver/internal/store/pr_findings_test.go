@@ -18,7 +18,7 @@ import (
 func seedPRWithRun(t *testing.T, s *Store, tenantID, owner, repo string, prNumber int, runID string) {
 	t.Helper()
 	if _, err := s.UpsertTenant(context.Background(), Tenant{
-		ID: tenantID, DisplayName: tenantID, Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: tenantID, DisplayName: tenantID, Plan: PlanFree, StorageQuotaGB: 10,
 		CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)

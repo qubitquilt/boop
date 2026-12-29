@@ -26,6 +26,7 @@ import {
   pullLfsAll,
   LFS_PULL_CONCURRENCY,
 } from "./lfs.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 // --- isSafeLfsPath ------------------------------------------------------
 
@@ -238,7 +239,7 @@ test("pullLfsPaths runs `git lfs pull --include=<path>` for each path", async ()
   const includeArgs = execFile.calls.map((c) =>
     c.args.find((a) => a.startsWith("--include=")),
   );
-  assert.deepEqual(includeArgs.sort(), [
+  assert.deepEqual(includeArgs.sort(compareCodeUnit), [
     "--include=models/a.bin",
     "--include=models/b.bin",
   ]);

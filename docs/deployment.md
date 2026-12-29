@@ -302,8 +302,9 @@ tags only. When the wave settles, dispatch the digest sync once with
 every deployed surface at the one version; it resolves each
 `image:X.Y.Z` through the Packages API, verifies GHCR serves that
 digest, writes the pins, and opens the sync PR. Auto-merge arms
-only after `@qubit-quilt-agent` approves the pin's current head
-(#1618 gate, fail-loud when arming itself fails).
+only after `@qubit-quilt-agent` or the repository owner
+`@michaelruelas` approves the pin's current head (#1618 gate,
+fail-loud when arming itself fails).
 
 `:stable` is per-image and moves only when that image's release build
 publishes it, so cutting `v1.0.1` after `v1.1.0` moves every image's
@@ -374,8 +375,9 @@ bot-side SSH signing produced inconsistent signatures and was
 abandoned in favor of this flow. The `skip-review` label bypasses
 BoopPr's own review run; it does not bypass the CODEOWNERS gate:
 the sync workflow arms auto-merge only once `@qubit-quilt-agent`
-has approved the pin's current head (#1618), so the PR waits for
-that review or a manual merge.
+or the repository owner `@michaelruelas` has approved the pin's
+current head (#1618), so the PR waits for that review or a manual
+merge.
 
 ### Rollback
 

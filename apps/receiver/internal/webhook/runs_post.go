@@ -16,6 +16,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -40,6 +41,65 @@ type WorkflowNotifier interface {
 // HTTP server starts.
 func (h *Handler) SetWorkflowNotifier(n WorkflowNotifier) {
 	h.workflowNotifier = n
+}
+
+// telemetryPayloadShape is the value-free shape of a runner telemetry
+// POST, logged on every telemetry-class 4xx/5xx (#1129). It carries
+// presence/emptiness flags and counts only — no token numbers, model
+// ids, or error_body text — so a rejection is diagnosable from
+// receiver logs without leaking upstream response text. Decoded=false
+// means the request was rejected before its JSON body was read.
+type telemetryPayloadShape struct {
+	Decoded     bool
+	ModelEmpty  bool
+	HasError    bool
+	LensRows    int
+	EmptyLenses int
+	EmptyModels int
+	Stage       string
+}
+
+func (s telemetryPayloadShape) LogValue() slog.Value {
+	if !s.Decoded {
+		return slog.GroupValue(slog.Bool("decoded", false))
+	}
+	return slog.GroupValue(
+		slog.Bool("decoded", true),
+		slog.Bool("model_empty", s.ModelEmpty),
+		slog.Bool("has_error", s.HasError),
+		slog.Int("lens_rows", s.LensRows),
+		slog.Int("empty_lenses", s.EmptyLenses),
+		slog.Int("empty_models", s.EmptyModels),
+		slog.String("stage", s.Stage),
+	)
+}
+
+// telemetryReject logs every non-2xx from a runner telemetry POST
+// with the run id, endpoint, status, reason, and payload shape, then
+// writes the HTTP error (#1129). The 400 branches used to return
+// http.Error with no log line at all, so a run whose experts all
+// failed lost its cost/error telemetry without an operator-visible
+// cause. Every 4xx/5xx branch in the handlers below routes through
+// this one function.
+func (h *Handler) telemetryReject(w http.ResponseWriter, r *http.Request, status int, reason string, shape telemetryPayloadShape, err error) {
+	attrs := []any{
+		"run", r.PathValue("id"),
+		"endpoint", r.URL.Path,
+		"status", status,
+		"reason", reason,
+		"payload", shape,
+	}
+	if err != nil {
+		attrs = append(attrs, "err", err)
+	}
+	if h.logger != nil {
+		h.logger.Warn("telemetry ingestion rejected", attrs...)
+	}
+	// #872: every rejected runner telemetry POST lands here (#1129's log
+	// line), so the 4xx/5xx rate is counted at one closed funnel with
+	// bounded endpoint and status-class labels.
+	h.CounterAccess().IncTelemetryReject(telemetryMetricEndpoint(r.URL.Path), metricStatusClass(status))
+	http.Error(w, reason, status)
 }
 
 // telemetryRequest is the body of POST /api/runs/:id/telemetry.
@@ -89,12 +149,12 @@ type telemetryRequest struct {
 // URL is the Job name the token was minted for.
 func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
-		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		h.telemetryReject(w, r, http.StatusServiceUnavailable, "data layer disabled", telemetryPayloadShape{}, nil)
 		return
 	}
 	id := r.PathValue("id")
 	if id == "" {
-		http.Error(w, "missing run id", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "missing run id", telemetryPayloadShape{}, nil)
 		return
 	}
 	// BOOP-13: per-Job token gate. The id is the K8s Job
@@ -102,16 +162,25 @@ func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 	// for that exact jobName at submitJob time. A leaked
 	// token from one Job cannot impersonate another.
 	if !h.checkJobToken(r, id) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		h.telemetryReject(w, r, http.StatusUnauthorized, "unauthorized", telemetryPayloadShape{}, nil)
 		return
 	}
 	var body telemetryRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", telemetryPayloadShape{}, err)
 		return
 	}
+	shape := telemetryPayloadShape{
+		Decoded:    true,
+		ModelEmpty: body.Model == "",
+		HasError:   body.Error != nil && *body.Error != "",
+	}
+	// #1129: the empty-model 400 is preserved (the accept-vs-reject
+	// policy is a maintainer decision), but it now logs the run,
+	// endpoint, reason, and payload shape instead of dropping the
+	// failed-call telemetry silently.
 	if body.Model == "" {
-		http.Error(w, "model is required", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "model is required", shape, nil)
 		return
 	}
 	if err := h.store.RecordTelemetry(r.Context(), store.Telemetry{
@@ -150,8 +219,7 @@ func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
-		h.logger.Warn("record telemetry", "run", id, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
+		h.telemetryReject(w, r, http.StatusInternalServerError, "store error", shape, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -182,12 +250,12 @@ type statusRequest struct {
 // Auth is the same X-BOOP-Runner-Token shared with telemetry.
 func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
-		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		h.telemetryReject(w, r, http.StatusServiceUnavailable, "data layer disabled", telemetryPayloadShape{}, nil)
 		return
 	}
 	id := r.PathValue("id")
 	if id == "" {
-		http.Error(w, "missing run id", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "missing run id", telemetryPayloadShape{}, nil)
 		return
 	}
 	// BOOP-13: per-Job token gate. The id is the K8s Job
@@ -195,18 +263,35 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 	// for that exact jobName at submitJob time. A leaked
 	// token from one Job cannot impersonate another.
 	if !h.checkJobToken(r, id) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		h.telemetryReject(w, r, http.StatusUnauthorized, "unauthorized", telemetryPayloadShape{}, nil)
 		return
 	}
 	var body statusRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", telemetryPayloadShape{}, err)
 		return
+	}
+	shape := telemetryPayloadShape{
+		Decoded:  true,
+		HasError: body.Error != "",
+		Stage:    body.Stage,
 	}
 	st, ok := parseRunStage(body.Stage)
 	if !ok {
-		http.Error(w, "invalid stage", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "invalid stage", shape, nil)
 		return
+	}
+	// #872: only count a distinct terminal transition in the SLO
+	// counters. A retried terminal POST is absorbed by UpdateRunStatus's
+	// regression guard, so read the prior status first to keep retries
+	// from inflating the success-rate denominator. A failed lookup fails
+	// closed (no optimistic count).
+	terminalTransition := false
+	if st == store.StatusSucceeded || st == store.StatusFailed {
+		if prior, perr := h.store.GetRun(r.Context(), id); perr == nil {
+			terminalTransition = prior.Status != store.StatusSucceeded &&
+				prior.Status != store.StatusFailed && prior.Status != store.StatusCanceled
+		}
 	}
 	// The receiver's clock is authoritative for the run's end, the
 	// same rule the stage rows follow. The runner posts the terminal
@@ -230,8 +315,7 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
-		h.logger.Warn("record status", "run", id, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
+		h.telemetryReject(w, r, http.StatusInternalServerError, "store error", shape, err)
 		return
 	}
 	// Outcome counter (succeeded / failed). The "running"
@@ -249,6 +333,12 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 			h.logger.Warn("finish review attempt", "run", id, "err", err)
 		}
 		h.CounterAccess().IncRun("orchestrator", string(st))
+		if terminalTransition && run.Status == st {
+			h.CounterAccess().IncReviewTerminal(run.TenantID, st == store.StatusSucceeded)
+			if st == store.StatusFailed && isDeadlineExceededError(body.Error) {
+				h.CounterAccess().IncRunDeadlineExceeded()
+			}
+		}
 		// BOOP-303: fold the runner's end-of-run head observation into
 		// the pending row before waking the workflow or dispatching the
 		// follow-up, so a mid-run push observed by the runner is
@@ -338,13 +428,14 @@ type stageRequest struct {
 // Auth is the same X-BOOP-Runner-Token shared with the
 // other runner endpoints.
 func (h *Handler) RecordStage(w http.ResponseWriter, r *http.Request) {
+	shape := telemetryPayloadShape{}
 	if h.store == nil {
-		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		h.telemetryReject(w, r, http.StatusServiceUnavailable, "data layer disabled", shape, nil)
 		return
 	}
 	id := r.PathValue("id")
 	if id == "" {
-		http.Error(w, "missing run id", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "missing run id", shape, nil)
 		return
 	}
 	// BOOP-13: per-Job token gate. The id is the K8s Job
@@ -352,16 +443,17 @@ func (h *Handler) RecordStage(w http.ResponseWriter, r *http.Request) {
 	// for that exact jobName at submitJob time. A leaked
 	// token from one Job cannot impersonate another.
 	if !h.checkJobToken(r, id) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		h.telemetryReject(w, r, http.StatusUnauthorized, "unauthorized", shape, nil)
 		return
 	}
 	var body stageRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", shape, err)
 		return
 	}
+	shape = telemetryPayloadShape{Decoded: true, Stage: body.Stage}
 	if body.Stage == "" {
-		http.Error(w, "stage is required", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "stage is required", shape, nil)
 		return
 	}
 	now := time.Now().UTC()
@@ -380,7 +472,7 @@ func (h *Handler) RecordStage(w http.ResponseWriter, r *http.Request) {
 		case "unknown", "running", "passed", "failed", "retrying":
 			stage.Status = body.Status
 		default:
-			http.Error(w, "status must be unknown, running, passed, failed, or retrying", http.StatusBadRequest)
+			h.telemetryReject(w, r, http.StatusBadRequest, "status must be unknown, running, passed, failed, or retrying", shape, nil)
 			return
 		}
 	}
@@ -412,8 +504,7 @@ func (h *Handler) RecordStage(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
-		h.logger.Warn("record stage", "run", id, "stage", body.Stage, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
+		h.telemetryReject(w, r, http.StatusInternalServerError, "store error", shape, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -432,12 +523,12 @@ func (h *Handler) RecordStage(w http.ResponseWriter, r *http.Request) {
 // next tick. 204 on success.
 func (h *Handler) RecordHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
-		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		h.telemetryReject(w, r, http.StatusServiceUnavailable, "data layer disabled", telemetryPayloadShape{}, nil)
 		return
 	}
 	id := r.PathValue("id")
 	if id == "" {
-		http.Error(w, "missing run id", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "missing run id", telemetryPayloadShape{}, nil)
 		return
 	}
 	// BOOP-13: per-Job token gate. The id is the K8s Job
@@ -445,7 +536,7 @@ func (h *Handler) RecordHeartbeat(w http.ResponseWriter, r *http.Request) {
 	// for that exact jobName at submitJob time. A leaked
 	// token from one Job cannot impersonate another.
 	if !h.checkJobToken(r, id) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		h.telemetryReject(w, r, http.StatusUnauthorized, "unauthorized", telemetryPayloadShape{}, nil)
 		return
 	}
 	if err := h.store.TouchRunHeartbeat(r.Context(), id); err != nil {
@@ -453,8 +544,7 @@ func (h *Handler) RecordHeartbeat(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
-		h.logger.Warn("record heartbeat", "run", id, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
+		h.telemetryReject(w, r, http.StatusInternalServerError, "store error", telemetryPayloadShape{}, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -508,13 +598,14 @@ type lensTelemetryBatchRequest struct {
 //
 // Auth is the same X-BOOP-Runner-Token.
 func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
+	shape := telemetryPayloadShape{}
 	if h.store == nil {
-		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		h.telemetryReject(w, r, http.StatusServiceUnavailable, "data layer disabled", shape, nil)
 		return
 	}
 	id := r.PathValue("id")
 	if id == "" {
-		http.Error(w, "missing run id", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "missing run id", shape, nil)
 		return
 	}
 	// BOOP-13: per-Job token gate. The id is the K8s Job
@@ -522,18 +613,24 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 	// for that exact jobName at submitJob time. A leaked
 	// token from one Job cannot impersonate another.
 	if !h.checkJobToken(r, id) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		h.telemetryReject(w, r, http.StatusUnauthorized, "unauthorized", shape, nil)
 		return
 	}
 	var body lensTelemetryBatchRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", shape, err)
 		return
 	}
+	shape.Decoded = true
+	shape.LensRows = len(body.Lenses)
 	rows := make([]store.LensTelemetry, 0, len(body.Lenses))
 	for _, l := range body.Lenses {
+		if l.Model == "" {
+			shape.EmptyModels++
+		}
 		if l.Lens == "" {
-			http.Error(w, "lens is required", http.StatusBadRequest)
+			shape.EmptyLenses++
+			h.telemetryReject(w, r, http.StatusBadRequest, "lens is required", shape, nil)
 			return
 		}
 		rows = append(rows, store.LensTelemetry{
@@ -566,8 +663,7 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
-		h.logger.Warn("record lens telemetry", "run", id, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
+		h.telemetryReject(w, r, http.StatusInternalServerError, "store error", shape, err)
 		return
 	}
 	// Counter increments for cost + run outcome. The
@@ -579,6 +675,15 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 		h.CounterAccess().AddCost(l.Lens, l.CostUSD)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// isDeadlineExceededError reports whether a terminal Job condition
+// message or runner error names an active-deadline kill (K8s
+// DeadlineExceeded, BOOP-455). Used only to classify a counter — it
+// never enters a label.
+func isDeadlineExceededError(msg string) bool {
+	return strings.Contains(msg, "DeadlineExceeded") ||
+		strings.Contains(strings.ToLower(msg), "deadline exceeded")
 }
 
 // isForeignKeyError reports whether err is a foreign-key
@@ -633,13 +738,14 @@ type runStatsRequest struct {
 // upsert is idempotent — a re-run of the same job name
 // re-records onto the same row.
 func (h *Handler) RecordRunStats(w http.ResponseWriter, r *http.Request) {
+	shape := telemetryPayloadShape{}
 	if h.store == nil {
-		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		h.telemetryReject(w, r, http.StatusServiceUnavailable, "data layer disabled", shape, nil)
 		return
 	}
 	id := r.PathValue("id")
 	if id == "" {
-		http.Error(w, "missing run id", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "missing run id", shape, nil)
 		return
 	}
 	// BOOP-13: per-Job token gate. The id is the K8s Job
@@ -647,16 +753,17 @@ func (h *Handler) RecordRunStats(w http.ResponseWriter, r *http.Request) {
 	// for that exact jobName at submitJob time. A leaked
 	// token from one Job cannot impersonate another.
 	if !h.checkJobToken(r, id) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		h.telemetryReject(w, r, http.StatusUnauthorized, "unauthorized", shape, nil)
 		return
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 	dec.DisallowUnknownFields()
 	var body runStatsRequest
 	if err := dec.Decode(&body); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
+		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", shape, err)
 		return
 	}
+	shape = telemetryPayloadShape{Decoded: true}
 	// Non-negative integers only: a negative figure is a
 	// runner bug, and storing it would poison every median
 	// the system page computes. 400 names the field, first
@@ -677,7 +784,7 @@ func (h *Handler) RecordRunStats(w http.ResponseWriter, r *http.Request) {
 		{"codegraph_index_ms", body.CodeGraphIndexMS},
 	} {
 		if nv.value != nil && *nv.value < 0 {
-			http.Error(w, nv.name+" must be non-negative", http.StatusBadRequest)
+			h.telemetryReject(w, r, http.StatusBadRequest, nv.name+" must be non-negative", shape, nil)
 			return
 		}
 	}
@@ -688,7 +795,7 @@ func (h *Handler) RecordRunStats(w http.ResponseWriter, r *http.Request) {
 		switch store.ReviewDepth(*body.ReviewDepth) {
 		case store.ReviewDepthBase, store.ReviewDepthPlus, store.ReviewDepthApex:
 		default:
-			http.Error(w, "review_depth must be base, plus or apex", http.StatusBadRequest)
+			h.telemetryReject(w, r, http.StatusBadRequest, "review_depth must be base, plus or apex", shape, nil)
 			return
 		}
 	}
@@ -698,11 +805,10 @@ func (h *Handler) RecordRunStats(w http.ResponseWriter, r *http.Request) {
 			// the telemetry fast-start race — an unknown
 			// run here is a bad id (or a pruned run), and
 			// 404 says so instead of inviting a retry.
-			http.Error(w, "run not found", http.StatusNotFound)
+			h.telemetryReject(w, r, http.StatusNotFound, "run not found", shape, nil)
 			return
 		}
-		h.logger.Warn("record run stats pre-check", "run", id, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
+		h.telemetryReject(w, r, http.StatusInternalServerError, "store error", shape, err)
 		return
 	}
 	if _, err := h.store.UpsertRunStats(r.Context(), store.RunStats{
@@ -721,8 +827,7 @@ func (h *Handler) RecordRunStats(w http.ResponseWriter, r *http.Request) {
 		CodeGraphError:       stringPtrValue(body.CodeGraphError),
 		ReviewDepth:          body.ReviewDepth,
 	}); err != nil {
-		h.logger.Warn("record run stats", "run", id, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
+		h.telemetryReject(w, r, http.StatusInternalServerError, "store error", shape, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

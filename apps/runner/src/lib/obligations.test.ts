@@ -32,6 +32,7 @@ import { killFilter } from "./kill_filter.ts";
 import { buildAgentTools } from "./tools.ts";
 import { createReadCoverage, hasOpenedPath } from "./reading_coverage.ts";
 import type { Ctx, Deps } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 const TRIPLE = {
   where: "src/a.ts",
@@ -276,7 +277,7 @@ test("a path-scoped diff does not count as opening the file", async () => {
   const verdict = await verifyObligation(TRIPLE, CTX, deps);
   assert.ok(observed.hasGitDiff, "the verifier surface must register git_diff");
   assert.deepEqual(
-    observed.reads.sort(),
+    observed.reads.sort(compareCodeUnit),
     ["src/a.ts", "src/b.ts"],
     "the path-scoped diff is coverage (the nudge's rule)",
   );

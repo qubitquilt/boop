@@ -37,6 +37,7 @@
     "dist",
     "src/**/*.test.ts",
     "src/**/*_test_helpers.ts",
+    "src/cli/**",
     "scripts/**"
   ]
 }

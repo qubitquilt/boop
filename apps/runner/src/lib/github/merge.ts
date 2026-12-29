@@ -12,6 +12,7 @@
 // precedent, because OctokitLike carries pulls.get but no merge.
 import { fetchCurrentPRHead } from "./head.ts";
 import { makeOctokit } from "./auth.ts";
+import { stripTrailingChars } from "../strings.ts";
 import type { Deps, FetchLike, OctokitLike } from "../../types.ts";
 
 export type MergePullRequestDeps = {
@@ -96,7 +97,7 @@ export async function mergePullRequest(
   if (currentHeadSha !== req.reviewedHeadSha) {
     return { outcome: "stale_head", currentHeadSha };
   }
-  const base = (deps.githubBaseUrl || "https://api.github.com").replace(/\/+$/, "");
+  const base = stripTrailingChars(deps.githubBaseUrl || "https://api.github.com", "/");
   const res = await fetchImpl(
     `${base}/repos/${req.owner}/${req.repo}/pulls/${req.prNumber}/merge`,
     {

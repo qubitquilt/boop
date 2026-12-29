@@ -27,6 +27,7 @@ import {
   TableHeader,
   TableRow,
 } from "../components/ui/table";
+import { Skeleton } from "../components/ui/skeleton";
 
 export type DataTableColumn<T> = {
   key: string;
@@ -70,6 +71,13 @@ export type DataTableProps<T> = {
   defaultSortKey?: string;
   /** Initial direction for `defaultSortKey`. Defaults to "asc". */
   defaultSortDir?: "asc" | "desc";
+  /**
+   * Render skeleton rows inside the table frame while rows load, so a
+   * fetch does not swap the table for an empty-state message (#843).
+   * When rows are already present (e.g. `useApiData` keeping data across
+   * a reload), the existing rows stay visible behind `aria-busy`.
+   */
+  loading?: boolean;
 };
 
 function cellValue<T>(col: DataTableColumn<T>, row: T): string | number | null | undefined {
@@ -93,6 +101,7 @@ export function DataTable<T>({
   isRowSelected,
   defaultSortKey,
   defaultSortDir = "asc",
+  loading = false,
 }: DataTableProps<T>) {
   const [sortKey, setSortKey] = useState<string>(defaultSortKey ?? columns[0]?.key ?? "");
   const [sortDir, setSortDir] = useState<"asc" | "desc">(defaultSortDir);
@@ -133,6 +142,10 @@ export function DataTable<T>({
       return (av - bv) * dir;
     });
   }, [filtered, columns, sortKey, sortDir]);
+
+  // Skeletons are the initial-load state only. A reload that keeps
+  // previous data must not blank populated rows for five skeleton ticks.
+  const showSkeleton = loading && rows.length === 0;
 
   const pages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const current = Math.min(page, pages - 1);
@@ -229,13 +242,17 @@ export function DataTable<T>({
         <button
           type="button"
           onClick={exportCsv}
+          data-boop-touch=""
           className="cursor-pointer rounded-sm border border-input px-2.5 py-1 text-[length:var(--boop-font-size-xs)] text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none"
         >
           Export CSV
         </button>
       </div>
       <div data-boop-scroll-x className="overflow-x-auto">
-        <Table className="w-full text-[length:var(--boop-font-size)]">
+        <Table
+          className="w-full text-[length:var(--boop-font-size)]"
+          aria-busy={loading || undefined}
+        >
           <TableHeader>
             <TableRow className="bg-muted hover:bg-muted">
               {tableColumns.map((c) => (
@@ -287,34 +304,47 @@ export function DataTable<T>({
               ))}
             </TableRow>
           </TableHeader>
-          <TableBody>
-            {visible.map((row) => (
-              <TableRow
-                key={rowKey(row)}
-                onClick={onRowClick ? () => onRowClick(row) : undefined}
-                // A click-only row is invisible to the keyboard: the
-                // split view's core action ("click a row to inspect it")
-                // was mouse-only. Enter and Space activate the row, and
-                // the row joins the tab order only when it is clickable.
-                tabIndex={onRowClick ? 0 : undefined}
-                {...(onRowClick ? rowActivationProps(() => onRowClick(row)) : {})}
-                className={cn(
-                  onRowClick &&
-                    "cursor-pointer hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-                  isRowSelected?.(row) && "bg-accent",
-                )}
-              >
-                {tableColumns.map((c) => (
-                  <TableCell
-                    key={c.key}
-                    className={cn(c.align === "right" ? numericCell : cell)}
+          <TableBody data-testid={showSkeleton ? "data-table-loading" : undefined}>
+            {showSkeleton
+              ? Array.from({ length: 5 }, (_, index) => (
+                  <TableRow key={`loading-${index}`}>
+                    {tableColumns.map((c) => (
+                      <TableCell
+                        key={c.key}
+                        className={cn(c.align === "right" ? numericCell : cell)}
+                      >
+                        <Skeleton className="h-4 w-4/5" />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              : visible.map((row) => (
+                  <TableRow
+                    key={rowKey(row)}
+                    onClick={onRowClick ? () => onRowClick(row) : undefined}
+                    // A click-only row is invisible to the keyboard: the
+                    // split view's core action ("click a row to inspect it")
+                    // was mouse-only. Enter and Space activate the row, and
+                    // the row joins the tab order only when it is clickable.
+                    tabIndex={onRowClick ? 0 : undefined}
+                    {...(onRowClick ? rowActivationProps(() => onRowClick(row)) : {})}
+                    className={cn(
+                      onRowClick &&
+                        "cursor-pointer hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                      isRowSelected?.(row) && "bg-accent",
+                    )}
                   >
-                    {c.render ? c.render(row) : (cellValue(c, row) ?? "—")}
-                  </TableCell>
+                    {tableColumns.map((c) => (
+                      <TableCell
+                        key={c.key}
+                        className={cn(c.align === "right" ? numericCell : cell)}
+                      >
+                        {c.render ? c.render(row) : (cellValue(c, row) ?? "—")}
+                      </TableCell>
+                    ))}
+                  </TableRow>
                 ))}
-              </TableRow>
-            ))}
-            {visible.length === 0 ? (
+            {!loading && visible.length === 0 ? (
               <TableRow>
                 <TableCell
                   colSpan={tableColumns.length}
@@ -328,11 +358,12 @@ export function DataTable<T>({
         </Table>
       </div>
       {pages > 1 ? (
-        <div className="mt-2 flex items-center gap-2 px-inset text-[length:var(--boop-font-size-xs)] text-muted-foreground">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-inset pb-3 text-[length:var(--boop-font-size-xs)] text-muted-foreground">
           <button
             type="button"
             disabled={current === 0}
             onClick={() => setPage(current - 1)}
+            data-boop-touch=""
             className="cursor-pointer rounded-sm border border-input px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
           >
             Prev
@@ -344,6 +375,7 @@ export function DataTable<T>({
             type="button"
             disabled={current >= pages - 1}
             onClick={() => setPage(current + 1)}
+            data-boop-touch=""
             className="cursor-pointer rounded-sm border border-input px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
           >
             Next

@@ -519,8 +519,12 @@ export function buildFinalSummaryInput(params: {
   };
 }
 
-async function main(overrides: LocalRunOverrides = {}) {
-  const args = applyOverrides(parseArgs(commandLineArgs()), overrides);
+export async function main(
+  overrides: LocalRunOverrides = {},
+  argvOverride?: string[],
+  extraEnv?: Record<string, string>,
+) {
+  const args = applyOverrides(parseArgs(argvOverride ?? commandLineArgs()), overrides);
   if (args.help) {
     process.stdout.write(HELP);
     return;
@@ -1057,6 +1061,8 @@ async function main(overrides: LocalRunOverrides = {}) {
     // PR intent signal for the classifier + narrative prompts.
     PR_TITLE: ghJson.title || "",
     PR_BODY: ghJson.body || "",
+    // Preserve any remote review-context overrides passed by the unified `boop` CLI.
+    ...(extraEnv ?? {}),
     BOOP_REPO_DIR: repoDir,
     BOOP_CONFIG_SRC: configSrc,
     BOOP_LOCAL_REVIEW: "1",

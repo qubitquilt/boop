@@ -80,7 +80,7 @@ export function MixBars({
   return (
     <div className="flex flex-col gap-1.5">
       {rows.map((r) => (
-        <div key={r.label} className="grid grid-cols-[minmax(80px,220px)_1fr_auto] items-center gap-2">
+        <div key={r.label} className="grid grid-cols-1 gap-1 sm:grid-cols-[minmax(80px,220px)_1fr_auto] sm:items-center sm:gap-2">
           <span className="truncate">{r.label}</span>
           <div className="relative h-2.5 rounded-sm bg-border">
             <div className="absolute inset-0 rounded-sm bg-foreground opacity-80" style={{ width: `${(r.value / max) * 100}%` }} />

@@ -13,11 +13,14 @@
 //   - REVIEW_ID_MARKER_PREFIX   <!-- boop-review-id: <uuid> -->
 //     HEAD_SHA_MARKER_PREFIX    <!-- boop-head-sha: <sha> -->
 //     CHECKPOINT_MARKER_PREFIX  <!-- boop-checkpoint: <json> -->
+//     DEGRADED_MARKER_PREFIX    <!-- boop-review-degraded: <reason> -->
 //       Track the per-run summary comment, the head
 //       SHA the summary was generated against (QUB-103),
-//       and the facts a re-review may narrow from
-//       (BOOP-301). The head-SHA fallback keeps older
-//       summaries (pre-QUB-103) covered.
+//       the facts a re-review may narrow from
+//       (BOOP-301), and whether the summary is incomplete
+//       so it cannot anchor the next delta (BOOP-1128).
+//       The head-SHA fallback keeps older summaries
+//       (pre-QUB-103) covered.
 //
 //   - INLINE_KEY_MARKER_PREFIX  <!-- boop-inline: <path>:<line>:<hash> -->
 //       Per-inline dedup (also QUB-103). The body hash
@@ -52,6 +55,10 @@ export const HEAD_SHA_MARKER_PREFIX = "<!-- boop-head-sha:";
 // rides beside the head-SHA marker, never replaces it (older readers
 // still dedupe on the head marker).
 export const CHECKPOINT_MARKER_PREFIX = "<!-- boop-checkpoint:";
+// BOOP-1128: stamped beside boop-head-sha when a summary did not
+// complete. The receiver skips such summaries as delta anchors so the
+// next review covers everything the degraded run never reviewed.
+export const DEGRADED_MARKER_PREFIX = "<!-- boop-review-degraded:";
 
 export const HTML_COMMENT_CLOSE = "-->";
 
@@ -65,6 +72,17 @@ export function renderReviewIdMarker(reviewId: string): string {
 
 export function renderHeadShaMarker(headSha: string): string {
   return `${HEAD_SHA_MARKER_PREFIX} ${headSha} ${HTML_COMMENT_CLOSE}`;
+}
+
+// renderDegradedMarker emits the hidden completeness marker. The
+// reason is sanitized so it cannot break out of the HTML comment:
+// strip line breaks and `>` (the close-tag characters) and collapse
+// every run of two or more dashes to `- -`, since a single pass of
+// `/--/g` on `---` would leave a trailing `--` behind.
+export function renderDegradedMarker(reason: string): string {
+  const safeReason =
+    reason.replace(/[\r\n>]/g, " ").replace(/--+/g, "- -").trim() || "incomplete";
+  return `${DEGRADED_MARKER_PREFIX} ${safeReason} ${HTML_COMMENT_CLOSE}`;
 }
 
 // bodyNamesReview reports whether a comment body carries THIS run's

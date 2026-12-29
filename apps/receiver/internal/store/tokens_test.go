@@ -259,7 +259,7 @@ func TestRemoveTenant_CascadesToDashboardTokens(t *testing.T) {
 // before any token operation.
 func seedTenantForToken(t *testing.T, s *Store, ctx context.Context, id string) {
 	t.Helper()
-	if _, err := s.UpsertTenant(ctx, sampleTenant(id, id, PlanSolo)); err != nil {
+	if _, err := s.UpsertTenant(ctx, sampleTenant(id, id, PlanFree)); err != nil {
 		t.Fatalf("seed tenant %s: %v", id, err)
 	}
 }

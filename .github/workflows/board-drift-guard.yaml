@@ -1,0 +1,54 @@
+name: board-drift-guard
+
+# #876: a weekly guard that reports board-to-repo drift in one place.
+#
+# This is the repo half of #876. It checks:
+#   - remote branches whose ticket id maps to an issue that is Done
+#   - worktrees with uncommitted changes older than a day
+#   - prunable worktrees
+#   - merged PRs whose title or body references a ticket that is not Done
+#
+# Board-side checks (Project 3 status vs branches and open/merged PRs)
+# await the maintainer's route decision for board read access: a new
+# secret (Deployment, ExternalSecret, OpenBao, docs/secrets.md) versus a
+# nightly committed export. No new secret is introduced here.
+#
+# The worktree checks read `git worktree list --porcelain` from this
+# job's checkout. On the ephemeral boop-runner-set pod that only covers
+# worktrees registered in this checkout, not a workstation's private
+# worktrees; full workstation coverage needs the export route above.
+#
+# A clean run is silent: no issue is opened or updated. On findings,
+# one issue labelled kind/drift-report is opened or has its body
+# replaced in place. This workflow has no pull_request trigger so PR
+# code never runs with issues: write; the script is exercised on PRs by
+# script-check.yaml with stubbed gh inputs.
+
+on:
+  schedule:
+    # Monday 06:17 UTC, off-peak for the shared boop-runner-set.
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  guard:
+    name: report board/repo drift
+    runs-on: boop-runner-set
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check repo-side drift
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/scripts/ci-board-drift-guard.sh "${GH_REPO}"

@@ -331,7 +331,7 @@ export const ADMIN_PERSONAS = {
       id: "plain-spoken",
       display_name: "Plain spoken",
       description: "Short sentences. No jargon.",
-      tier_min: "solo",
+      tier_min: "free",
     },
     {
       id: "warm-mentor",

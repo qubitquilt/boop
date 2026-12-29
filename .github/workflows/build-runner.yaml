@@ -85,18 +85,18 @@ jobs:
       - name: Build
         working-directory: apps/runner
         run: bun run build
-      - name: Build local review CLI
+      - name: Build unified boop CLI
         working-directory: apps/runner
-        # Bun 1.4 adds the standalone asset support used by the local
+        # Bun 1.4 adds the standalone asset support used by the unified
         # CLI. The runner toolchain stays on its pinned 1.3 version.
-        run: bunx bun@1.4.2 scripts/build-local-cli.ts
-      - name: Smoke local review CLI
+        run: bunx bun@1.4.2 scripts/build-cli.ts
+      - name: Smoke unified boop CLI
         working-directory: apps/runner
         # The runner image ships no make, so the smoke runs through the
-        # package script the Makefile target calls too.
+        # compiled binary directly.
         run: |
-          ./bin/boop-local --version
-          ./bin/boop-local self-check
+          ./bin/boop --version
+          ./bin/boop self-check
           bun run smoke:tui
       - name: Test (node --test --experimental-strip-types)
         working-directory: apps/runner

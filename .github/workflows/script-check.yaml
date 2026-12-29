@@ -6,11 +6,16 @@ on:
       - 'apps/k8s/base/rustfs/bootstrap-bucket-job.yaml'
       - 'apps/k8s/base/rustfs/migration/**'
       - 'apps/k8s/base/rustfs/tests/**'
+      # #1607: install.sh is shellchecked and covered by the stub-curl
+      # contract test below; a change to it must rerun this workflow.
+      - 'apps/web-site/public/install.sh'
       # BOOP-378: watch this workflow itself. Without it, a change to
       # this file (a runner move, a shellcheck version bump) never ran
       # the job it edits — every other workflow here watches its own
       # file for the same reason.
       - '.github/workflows/script-check.yaml'
+      # #876: board-drift-guard.yaml carries the env wiring for the drift guard.
+      - '.github/workflows/board-drift-guard.yaml'
       # BOOP-378: release.yaml is the consumer of the release scripts;
       # a change to it should rerun their contract tests too.
       - '.github/workflows/release.yaml'
@@ -36,7 +41,9 @@ on:
       - 'apps/k8s/base/rustfs/bootstrap-bucket-job.yaml'
       - 'apps/k8s/base/rustfs/migration/**'
       - 'apps/k8s/base/rustfs/tests/**'
+      - 'apps/web-site/public/install.sh'
       - '.github/workflows/script-check.yaml'
+      - '.github/workflows/board-drift-guard.yaml'
       - '.github/workflows/release.yaml'
       - '.github/workflows/sync-image-digests.yaml'
       - '.github/workflows/sync-pin-review-arm.yaml'
@@ -93,12 +100,16 @@ jobs:
         run: bash .github/scripts/test-check-image-pins.sh
       - name: stranded-stack-guard contract test
         run: bash .github/scripts/test-ci-stranded-stack-guard.sh
+      - name: board drift guard contract test
+        run: bash .github/scripts/test-ci-board-drift-guard.sh
       - name: sonarqube-config contract test
         run: bash .github/scripts/test-sonarqube-config.sh
       - name: sonarqube-prereqs contract test
         run: bash .github/scripts/test-sonarqube-prereqs.sh
       - name: sonarqube-normalize-coverage contract test
         run: bash .github/scripts/test-sonarqube-normalize-coverage.sh
+      - name: sonarqube-gate-report contract test
+        run: bash .github/scripts/test-sonarqube-gate-report.sh
       - name: aee-gate-check contract test
         run: bash .github/scripts/test-aee-gate-check.sh
       - name: commit-digest-sync contract test
@@ -111,6 +122,8 @@ jobs:
         run: bash .github/scripts/test-digest-pin-review-gate.sh
       - name: release stamp contract test
         run: bash .github/scripts/test-release-stamp.sh
+      - name: install.sh contract test
+        run: bash .github/scripts/test-install-sh.sh
       - name: shellcheck
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
@@ -118,8 +131,10 @@ jobs:
           shellcheck .github/scripts/ci-workflow-guard.sh .github/scripts/test-ci-workflow-guard.sh
           shellcheck .github/scripts/verify-image-digest.sh .github/scripts/test-verify-image-digest.sh
           shellcheck .github/scripts/ci-stranded-stack-guard.sh .github/scripts/test-ci-stranded-stack-guard.sh
+          shellcheck .github/scripts/ci-board-drift-guard.sh .github/scripts/test-ci-board-drift-guard.sh
           shellcheck .github/scripts/sonarqube-config.sh .github/scripts/test-sonarqube-config.sh
           shellcheck .github/scripts/sonarqube-prereqs.sh .github/scripts/test-sonarqube-prereqs.sh
+          shellcheck .github/scripts/sonarqube-gate-report.sh .github/scripts/test-sonarqube-gate-report.sh
           shellcheck .github/scripts/sonarqube-normalize-coverage.sh .github/scripts/test-sonarqube-normalize-coverage.sh
           shellcheck .github/scripts/aee-gate-check.sh .github/scripts/test-aee-gate-check.sh
           shellcheck .github/scripts/commit-digest-sync.sh .github/scripts/test-commit-digest-sync.sh
@@ -127,4 +142,5 @@ jobs:
           shellcheck .github/scripts/test-sync-gate.sh
           shellcheck .github/scripts/digest-pin-review-gate.sh .github/scripts/test-digest-pin-review-gate.sh
           shellcheck .github/scripts/test-release-stamp.sh
+          shellcheck .github/scripts/test-install-sh.sh apps/web-site/public/install.sh
           shellcheck apps/k8s/base/rustfs/migration/copy-legacy-to-ec.sh

@@ -50,7 +50,14 @@ function Meter({ usage }: { usage: ReturnType<typeof budgetUsage> }) {
       : usage.state === "warning"
         ? "var(--boop-followup)"
         : "var(--boop-optional)";
-  return <SpendingBar value={usage.ratio ?? 0} color={color} height={8} />;
+  return (
+    <SpendingBar
+      value={usage.ratio ?? 0}
+      color={color}
+      height={8}
+      ariaLabel="Monthly budget usage"
+    />
+  );
 }
 
 export default async function TenantBillingPage(props: {
@@ -113,6 +120,60 @@ export default async function TenantBillingPage(props: {
             </div>
             <strong className="mt-1 block text-base font-medium text-foreground">
               {summary.plan_limits.monthly_review_limit}
+            </strong>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">Price</div>
+            <strong className="mt-1 block text-base font-medium text-foreground">
+              {(summary.plan_limits.monthly_price_usd ?? 0) > 0
+                ? `${fmtUSD(summary.plan_limits.monthly_price_usd ?? 0)}/mo`
+                : summary.plan === "free"
+                  ? "Free"
+                  : "Custom"}
+            </strong>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">Token billing</div>
+            <strong className="mt-1 block text-base font-medium text-foreground">
+              {summary.plan_limits.billing_mode === "byok"
+                ? "Bring your own key"
+                : "Platform tokens"}
+            </strong>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">
+              Platform token allowance
+            </div>
+            <strong className="mt-1 block text-base font-medium text-foreground">
+              {(summary.plan_limits.platform_token_budget_usd ?? 0) > 0
+                ? `${fmtUSD(summary.plan_limits.platform_token_budget_usd ?? 0)}/mo`
+                : summary.plan_limits.billing_mode === "byok"
+                  ? "Your own key"
+                  : "Per contract"}
+            </strong>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">Review depth</div>
+            <strong className="mt-1 block text-base font-medium text-foreground">
+              {titleCase(summary.plan_limits.max_review_depth ?? "") || "-"}
+            </strong>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">
+              Concurrent reviews
+            </div>
+            <strong className="mt-1 block text-base font-medium text-foreground">
+              {summary.plan_limits.max_concurrent_reviews ?? "-"}
+            </strong>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">
+              Intelligence retention
+            </div>
+            <strong className="mt-1 block text-base font-medium text-foreground">
+              {(summary.plan_limits.intelligence_retention_days ?? 0) > 0
+                ? `${summary.plan_limits.intelligence_retention_days} days`
+                : "Per contract"}
             </strong>
           </div>
         </div>

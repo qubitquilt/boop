@@ -6,7 +6,11 @@ import {
   type ReactTestRenderer,
 } from "react-test-renderer";
 import { BoopApiError } from "@boop/api-client";
-import type { Goal, Initiative } from "@boop/api-client/tenant";
+import type {
+  AcceptanceResult,
+  Goal,
+  Initiative,
+} from "@boop/api-client/tenant";
 import {
   CRITERION_REMOVE_CONFIRM_COPY,
   CRITERION_THRESHOLD_EXPLANATION_COPY,
@@ -198,6 +202,71 @@ test("zero-criteria goal reads '0 of 0 criteria' and renders no progress bar", a
   );
   expect(twoProgressBars).toHaveLength(1);
   expect(twoProgressBars[0]!.props["aria-valuemax"]).toBe(2);
+
+  await act(async () => {
+    renderer.unmount();
+  });
+});
+
+test("one failed acceptance criterion drops goal progress by one and reads Blocked (BOOP-556)", async () => {
+  resetFakeServer();
+  const results: AcceptanceResult[] = [
+    {
+      run_id: "run-1",
+      attempt: 1,
+      dimension: "ticket-completion",
+      question: "Does the change deliver what the ticket asked for?",
+      threshold: 0.8,
+      answer: "Delivered",
+      confidence: 0.91,
+      met: true,
+      evidence: ["Delivered"],
+      recorded_at: NOW,
+    },
+    {
+      run_id: "run-1",
+      attempt: 1,
+      dimension: "code-correctness",
+      question: "Is the change correct and safe to merge?",
+      threshold: 0.8,
+      answer: "Two findings block the change.",
+      confidence: 0.62,
+      met: false,
+      evidence: ["Two findings block the change."],
+      recorded_at: NOW,
+    },
+  ];
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      <GoalsView
+        slug="acme"
+        initialGoals={[TWO_CRITERIA_GOAL]}
+        initialInitiatives={SAMPLE_INITIATIVES}
+        initialAcceptanceResults={{ [TWO_CRITERIA_GOAL.id]: results }}
+        initialError={null}
+      />,
+    );
+  });
+
+  const row = renderer.root.findByProps({
+    "data-testid": `goal-row-${TWO_CRITERIA_GOAL.id}`,
+  });
+  const progressLabel = renderer.root.findByProps({
+    "data-testid": `goal-progress-label-${TWO_CRITERIA_GOAL.id}`,
+  });
+  expect(progressLabel.children.join(" ")).toContain("1 of 2 criteria");
+  const progressbar = row.findAll(
+    (node) => node.props?.role === "progressbar",
+    { deep: true },
+  )[0];
+  expect(progressbar?.props["aria-valuenow"]).toBe(1);
+  expect(
+    row.findAll(
+      (node) => node.type === "span" && node.children.includes("Blocked"),
+      { deep: true },
+    ),
+  ).toHaveLength(1);
 
   await act(async () => {
     renderer.unmount();

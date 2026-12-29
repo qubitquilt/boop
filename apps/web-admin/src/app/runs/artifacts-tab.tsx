@@ -107,10 +107,10 @@ export function ArtifactsTab({
       }
     >
       <Bleed>
-      <div className="grid min-h-[420px] grid-cols-[minmax(220px,300px)_1fr]">
+      <div className="grid min-h-[420px] grid-cols-1 md:grid-cols-[minmax(220px,300px)_1fr]">
         {/* File tree: one group per artifact kind, each row carries a
             download affordance. */}
-        <div className="max-h-[620px] overflow-y-auto border-r p-2">
+        <div className="max-h-[240px] overflow-y-auto border-b p-2 md:max-h-[620px] md:border-r md:border-b-0">
           {groups.map(([kind, list]) => (
             <div key={kind} className="mb-4">
               <div className="px-1.5 py-0.5 text-xs tracking-wider text-muted-foreground uppercase">
@@ -152,9 +152,9 @@ export function ArtifactsTab({
           {selected ? (
             <>
               <div
-                className="flex items-center justify-between gap-4 border-b px-4 py-2 text-xs text-muted-foreground"
+                className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-xs text-muted-foreground"
               >
-                <code className="overflow-hidden font-mono text-ellipsis">
+                <code data-boop-break="" className="min-w-0 font-mono">
                   {selected.s3_key}
                 </code>
                 <span className="whitespace-nowrap">

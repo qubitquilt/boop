@@ -45,6 +45,7 @@ import {
   inlineKeyForComment,
   listAllIssueComments,
   listExistingInlineComments,
+  renderDegradedMarker,
   renderHeadShaMarker,
   renderReviewIdMarker,
 } from "./markers.ts";
@@ -400,6 +401,12 @@ export type PostReviewOptions = {
   // runs and before the GitHub call, so the stage can put the findings
   // and any unrepairable gaps on State and the run artifact.
   onLintReport?: (report: SummaryLintReport) => void;
+  // BOOP-1128: why this run did not complete, when it did not. Stamps
+  // `<!-- boop-review-degraded: <reason> -->` beside boop-head-sha so
+  // the receiver never uses an incomplete summary as a delta anchor.
+  // Only null/undefined omit the marker; an empty reason gets the
+  // renderer's `incomplete` fallback.
+  degradedReason?: string | null;
 };
 
 // postReview returns the comment id the summary landed on. The
@@ -484,6 +491,13 @@ export async function postReview(
     ...(verdict ? [verdictBadge(verdict)] : []),
   ].join(" ");
   const headMarker = renderHeadShaMarker(ctx.prHeadSha);
+  // Gate on null/undefined only: an empty-string reason still means
+  // "not complete" and must emit a marker (with the renderer's
+  // `incomplete` fallback), never read as a complete summary.
+  const degradedMarker =
+    options?.degradedReason !== null && options?.degradedReason !== undefined
+      ? `\n${renderDegradedMarker(options.degradedReason)}`
+      : "";
   const reviewIdMarker = ctx.reviewId
     ? `\n${renderReviewIdMarker(ctx.reviewId)}`
     : "";
@@ -499,6 +513,7 @@ export async function postReview(
     (artifactsBlock ? `\n\n${artifactsBlock}` : "") +
     `\n\n${renderSummaryFooter(ctx, reviewNumber)}` +
     `\n${headMarker}` +
+    degradedMarker +
     (checkpointMarker ? `\n${checkpointMarker}` : "") +
     reviewIdMarker;
 

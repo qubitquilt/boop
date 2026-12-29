@@ -4,11 +4,17 @@
 # PR #1617 auto-merged six seconds after the @qubit-quilt-agent
 # CODEOWNERS review was requested, because branch protection requires
 # no approvals. The maintainer decision on #1618 holds the gate scoped
-# to pin PRs: auto-merge is armed only after @qubit-quilt-agent has
-# APPROVED the pin PR's current head commit. A review of an older head
-# does not count, because a later sync push changes the pins under
-# review; when the head is unapproved, any auto-merge an earlier
-# approval armed is disarmed again.
+# to pin PRs: auto-merge is armed only after a qualifying approver has
+# APPROVED the pin PR's current head commit. Qualifying approvers are
+# the @qubit-quilt-agent CODEOWNERS bot and the repository owner
+# @michaelruelas: the bot never submits reviews (proven live on the
+# v0.3.2 pin PR #1629, where the maintainer's approval was skipped by
+# the arm workflow and the PR waited for a manual merge), so a gate
+# that waits only for the bot would strand every pin PR. Every other
+# approver fails closed. A review of an older head does not count,
+# because a later sync push changes the pins under review; when the
+# head is unapproved, any auto-merge an earlier approval armed is
+# disarmed again.
 #
 # Both modes converge the PR's auto-merge state (they arm and disarm);
 # neither is a read-only probe. The names say which call site feeds
@@ -17,13 +23,13 @@
 # Usage:
 #   digest-pin-review-gate.sh check <owner/repo> <pr-number>
 #     Sync-workflow path: read the PR's reviews and arm auto-merge
-#     only when the code owner's latest review on the current head is
-#     an approval; otherwise warn and leave the PR open for review or
-#     a manual merge.
+#     only when a qualifying approver's latest review on the current
+#     head is an approval; otherwise warn and leave the PR open for
+#     review or a manual merge.
 #   digest-pin-review-gate.sh arm <owner/repo> <pr-number> <approved-commit-sha> <reviewer-login>
 #     Review-event path: arm auto-merge only when the approval's
-#     commit is still the PR head AND the reviewer is the code owner.
-#     A stale or non-code-owner approval disarms and warns.
+#     commit is still the PR head AND the reviewer is a qualifying
+#     approver. A stale or non-qualifying approval disarms and warns.
 #
 # Fails closed: an unreadable head SHA, a failed review lookup, or a
 # failed arm/disarms exits non-zero. Every fail-closed exit first
@@ -37,6 +43,25 @@
 set -euo pipefail
 
 CODEOWNER_LOGIN="qubit-quilt-agent"
+# The repository owner also qualifies: he is the maintainer who
+# actually reviews pin PRs, while the CODEOWNERS bot never reviews.
+REPO_OWNER_LOGIN="michaelruelas"
+APPROVER_LOGINS=("${CODEOWNER_LOGIN}" "${REPO_OWNER_LOGIN}")
+APPROVER_DISPLAY="@${CODEOWNER_LOGIN} or @${REPO_OWNER_LOGIN}"
+
+is_qualifying_approver() {
+  local login="$1" approver login_lower approver_lower
+  # GitHub logins are case-insensitive: compare lowercased so a
+  # casing variant cannot silently fall back to warn + exit 0.
+  login_lower="$(printf '%s' "${login}" | tr '[:upper:]' '[:lower:]')"
+  for approver in "${APPROVER_LOGINS[@]}"; do
+    approver_lower="$(printf '%s' "${approver}" | tr '[:upper:]' '[:lower:]')"
+    if [ "${login_lower}" = "${approver_lower}" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
 
 mode="${1:-}"
 repo="${2:-}"
@@ -138,9 +163,9 @@ if [ "${mode}" = "arm" ]; then
     echo "::warning::Approval @ ${approved_sha} does not cover current head ${head_sha} of PR #${pr}; stale approval, auto-merge not armed."
     exit 0
   fi
-  if [ "${reviewer_login}" != "${CODEOWNER_LOGIN}" ]; then
+  if ! is_qualifying_approver "${reviewer_login}"; then
     disarm_if_armed
-    echo "::warning::Approval by @${reviewer_login} on PR #${pr} is not from code owner @${CODEOWNER_LOGIN}; auto-merge not armed."
+    echo "::warning::Approval by @${reviewer_login} on PR #${pr} is not from a qualifying approver (${APPROVER_DISPLAY}); auto-merge not armed."
     exit 0
   fi
 else
@@ -148,16 +173,17 @@ else
     || fail_closed "Could not read reviews for PR #${pr} in ${repo}; auto-merge not armed."
   # Latest review per user wins: an approval followed by a
   # changes-requested review on the same commit must not arm.
-  approved_count="$(printf '%s' "${reviews_json}" | jq -s --arg login "${CODEOWNER_LOGIN}" --arg sha "${head_sha}" '
+  approvers_json="$(printf '%s\n' "${APPROVER_LOGINS[@]}" | tr '[:upper:]' '[:lower:]' | jq -R . | jq -sc .)"
+  approved_count="$(printf '%s' "${reviews_json}" | jq -s --argjson approvers "${approvers_json}" --arg sha "${head_sha}" '
     (add // [])
     | map(select(.user != null and .user.login != null))
-    | reduce .[] as $r ({}; .[$r.user.login] = $r)
-    | [.[] | select(.user.login == $login and .state == "APPROVED" and .commit_id == $sha)]
+    | reduce .[] as $r ({}; .[$r.user.login | ascii_downcase] = $r)
+    | [.[] | select(((.user.login | ascii_downcase) as $login | $approvers | index($login) != null) and .state == "APPROVED" and .commit_id == $sha)]
     | length
   ')"
   if [ "${approved_count}" = "0" ]; then
     disarm_if_armed
-    echo "::warning::Digest pin PR #${pr} is not auto-merge armed: waiting for @${CODEOWNER_LOGIN} CODEOWNERS approval on ${head_sha} (#1618 gate)."
+    echo "::warning::Digest pin PR #${pr} is not auto-merge armed: waiting for ${APPROVER_DISPLAY} approval on ${head_sha} (#1618 gate)."
     exit 0
   fi
 fi

@@ -336,7 +336,7 @@ func TestReconcileJobsOnce_ReleasesOnboardingLeaseInTargetNamespace(t *testing.T
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             "acme",
 		DisplayName:    "Acme",
-		Plan:           store.PlanSolo,
+		Plan:           store.PlanFree,
 		GitHubAppID:    &appID,
 		StorageQuotaGB: 5,
 	}); err != nil {

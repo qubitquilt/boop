@@ -243,7 +243,11 @@ Scenario("a missing tenant renders the load error, not a blank page", async ({ I
     });
   });
   await openAdmin(I, "/tenants/nope");
-  await seeTextLoose(I, "Failed to load");
+  await seeTextLoose(I, "Failed to load tenant summary");
+  // OverviewTab fetches /kpis (and /runs) client-side; wait for the client
+  // error to render so the response listener has observed the 404(s) before
+  // asserting on misses.
+  await seeTextLoose(I, "Failed to load KPIs");
   I.see("nope");
   await I.usePlaywrightTo("only the missing tenant endpoints 404", async () => {
     if (misses.size === 0) throw new Error("expected missing-tenant 404s");

@@ -53,7 +53,7 @@ func newPersonaStore(t *testing.T) *store.Store {
 // verbatim (no slots fired, no assembly outputs).
 func TestAssemble_DirectVerbatim(t *testing.T) {
 	s := newPersonaStore(t)
-	if _, err := s.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 1}); err != nil {
+	if _, err := s.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 1}); err != nil {
 		t.Fatal(err)
 	}
 	b, err := Assemble(context.Background(), s, "acme", "")
@@ -80,7 +80,7 @@ func TestAssemble_DirectVerbatim(t *testing.T) {
 // addendum_constraints; hard rules survive.
 func TestAssemble_LightheartedAddendum(t *testing.T) {
 	s := newPersonaStore(t)
-	if _, err := s.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 1}); err != nil {
+	if _, err := s.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 1}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,7 +128,7 @@ func TestAssemble_LightheartedAddendum(t *testing.T) {
 // Formal + naming convention lands in addendum_guidance.
 func TestAssemble_FormalNamingConvention(t *testing.T) {
 	s := newPersonaStore(t)
-	if _, err := s.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 1}); err != nil {
+	if _, err := s.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 1}); err != nil {
 		t.Fatal(err)
 	}
 	add, _ := json.Marshal(Addendum{NamingConventions: "use `service-name` not `svc`"})
@@ -160,7 +160,7 @@ func TestAssemble_FormalNamingConvention(t *testing.T) {
 // Slots gate the addendum: direct ignores tone sliders.
 func TestAssemble_SlotsGateAddendum(t *testing.T) {
 	s := newPersonaStore(t)
-	if _, err := s.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 1}); err != nil {
+	if _, err := s.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "acme", Plan: store.PlanFree, StorageQuotaGB: 1}); err != nil {
 		t.Fatal(err)
 	}
 	add, _ := json.Marshal(Addendum{ToneSliders: map[string]int{"humor": 2}, Notes: "always mention the linter"})

@@ -32,6 +32,7 @@ import {
   configureResolvedSkills,
   resolvedMenu,
 } from "./experts/registry.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 // --- pickExperts ------------------------------------------------------
 
@@ -1810,10 +1811,10 @@ test("runExperts writes the dispatch snapshot after each expert completes", asyn
   const raw = fsData[snapshotPath];
   assert.ok(raw, "snapshot file was written");
   const parsed = JSON.parse(raw);
-  assert.deepEqual(parsed.completed.sort(), ["snap-a", "snap-b"]);
+  assert.deepEqual(parsed.completed.sort(compareCodeUnit), ["snap-a", "snap-b"]);
   assert.equal(parsed.findings.length, 2);
   assert.deepEqual(
-    parsed.findings.map((f: { expert: string }) => f.expert).sort(),
+    parsed.findings.map((f: { expert: string }) => f.expert).sort(compareCodeUnit),
     ["snap-a", "snap-b"],
   );
 });
@@ -1926,7 +1927,7 @@ test("runExperts skips experts already in the snapshot (in-flight-budget retry)"
     assert.equal(snapBCalls, 1, "snap-b ran fresh");
     assert.equal(findings.length, 2);
     assert.deepEqual(
-      findings.map((f) => f.expert).sort(),
+      findings.map((f) => f.expert).sort(compareCodeUnit),
       ["snap-a", "snap-b"],
     );
   } finally {
@@ -2459,7 +2460,7 @@ test("selectSkills takes fewer than the ceiling when the ranked list is short", 
 
 test("configureResolvedSkills: the tier ceiling caps the dispatch panel", () => {
   const raw = JSON.stringify({
-    plan: "power_solo",
+    plan: "team",
     quota: 5,
     skills: SKILL_NAMES.map((n) => ({ name: n })),
   });
@@ -2496,7 +2497,7 @@ test("configureResolvedSkills: the allow-list narrows the menu", () => {
     skills: allow.map((n) => ({ name: n })),
   }));
   const panel = selectSkills([...SKILL_NAMES]);
-  assert.deepEqual([...panel].sort(), [...allow].sort());
+  assert.deepEqual([...panel].sort(compareCodeUnit), [...allow].sort(compareCodeUnit));
   configureResolvedSkills(null);
 });
 
@@ -2510,7 +2511,7 @@ test("configureResolvedSkills: BOOP_SKILL_QUOTA is the fallback when the doc omi
   // The second env is a cross-check: a malformed or absent quota in
   // BOOP_SKILLS_JSON must not silently flatten the ceiling to 3.
   const bound = configureResolvedSkills(
-    JSON.stringify({ plan: "power_solo", skills: [{ name: "api-surface" }] }),
+    JSON.stringify({ plan: "team", skills: [{ name: "api-surface" }] }),
     "5",
   );
   assert.ok(bound, "bind failed");
@@ -2531,7 +2532,7 @@ test("resolvedMenu: the bound order is preserved, the full catalog when unbound"
   assert.deepEqual(resolvedMenu(), [...SKILL_NAMES]);
   const menu = ["naming-clarity", "api-surface", "composition-tests"];
   configureResolvedSkills(JSON.stringify({
-    plan: "power_solo",
+    plan: "team",
     quota: 3,
     skills: menu.map((name) => ({ name })),
   }));
@@ -2540,7 +2541,7 @@ test("resolvedMenu: the bound order is preserved, the full catalog when unbound"
 });
 
 test("pickExperts: a resolved menu disjoint from the per-type pool still dispatches (BOOP-343)", () => {
-  // The live incident: a power_solo tenant's resolved menu was
+  // The live incident: a team tenant's resolved menu was
   // the alphabetically-first five skills, and every per-type
   // pool referenced other names. The pre-fix fallback filtered
   // the pool against the menu, got nothing, and the review
@@ -2554,7 +2555,7 @@ test("pickExperts: a resolved menu disjoint from the per-type pool still dispatc
     "composition-tests",
   ];
   configureResolvedSkills(JSON.stringify({
-    plan: "power_solo",
+    plan: "team",
     quota: 5,
     skills: menu.map((name) => ({ name })),
   }));
@@ -2601,7 +2602,7 @@ test("pickExperts: a short ranked list is backfilled from the menu to the ceilin
   // leave the panel below the ceiling.
   const menu = ["api-surface", "assertion-intent", "clarity-patterns", "composition-tests"];
   configureResolvedSkills(JSON.stringify({
-    plan: "power_solo",
+    plan: "team",
     quota: 4,
     skills: menu.map((name) => ({ name })),
   }));

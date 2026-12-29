@@ -76,11 +76,34 @@ const flagAutoFix = "auto_fix"
 // review-autofix, whose token carries contents: write and pushes
 // only to the branch the run is given. Every other flag gates
 // runner behavior only, never routing.
-func profileForFlags(flags map[string]bool) string {
-	if flags[flagAutoFix] {
+//
+// #465: auto-fix eligibility is also a tier property
+// (PlanSpec.AutoFixEligible). The per-tenant flag still
+// governs within an eligible tier, but an ineligible plan
+// (Free) never dispatches the write profile — the run goes
+// out as a plain review and the flag is stripped by the
+// caller so the runner's fix stage never arms.
+func profileForFlags(flags map[string]bool, autoFixEligible bool) string {
+	if flags[flagAutoFix] && autoFixEligible {
 		return store.ProfileReviewAutofix
 	}
 	return store.ProfileReview
+}
+
+// autoFixEligibleForTenant resolves the #465 tier gate for a
+// tenant id. A tenant that cannot be read is not eligible:
+// the conservative answer is a plain review, never the
+// write profile.
+func (h *Handler) autoFixEligibleForTenant(ctx context.Context, tenantID string) bool {
+	if h.store == nil || tenantID == "" {
+		return false
+	}
+	t, err := h.store.GetTenant(ctx, tenantID)
+	if err != nil {
+		h.logger.Warn("auto-fix eligibility lookup failed; dispatching plain review", "tenant", tenantID, "err", err)
+		return false
+	}
+	return store.PlanSpecFor(t.Plan).AutoFixEligible
 }
 
 // installationTokenScope resolves the repository filter the Job's

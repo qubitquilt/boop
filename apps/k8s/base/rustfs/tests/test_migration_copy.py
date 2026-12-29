@@ -100,7 +100,7 @@ class S3Stub(BaseHTTPRequestHandler):
             self._send(404, b"<Error><Code>NoSuchKey</Code></Error>")
             return
         self._send(200, body, "application/octet-stream",
-                   {"ETag": '"' + hashlib.md5(body).hexdigest() + '"'})
+                   {"ETag": '"' + hashlib.md5(body, usedforsecurity=False).hexdigest() + '"'})
 
     def do_HEAD(self):
         self.server.calls.append(("HEAD", self.path))
@@ -110,14 +110,14 @@ class S3Stub(BaseHTTPRequestHandler):
             return
         self._send(200, b"", "application/octet-stream",
                    {"Content-Length": str(len(body)),
-                    "ETag": '"' + hashlib.md5(body).hexdigest() + '"'})
+                    "ETag": '"' + hashlib.md5(body, usedforsecurity=False).hexdigest() + '"'})
 
     def do_PUT(self):
         self.server.calls.append(("PUT", self.path))
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         self.server.objects[self._key()] = body
         self._send(200, b"", "application/xml",
-                   {"ETag": '"' + hashlib.md5(body).hexdigest() + '"'})
+                   {"ETag": '"' + hashlib.md5(body, usedforsecurity=False).hexdigest() + '"'})
 
 
 def start_server(objects=None, page_size=1000, fail_get=(), fail_list=False,

@@ -16,7 +16,7 @@ func TestRepoLearnings_UnknownThenCreateThenUpdate(t *testing.T) {
 	ctx := context.Background()
 
 	if _, err := s.UpsertTenant(ctx, Tenant{
-		ID: "acme", DisplayName: "Acme", Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: "acme", DisplayName: "Acme", Plan: PlanFree, StorageQuotaGB: 10,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestRepoLearnings_StaleRevisionIsRejected(t *testing.T) {
 	ctx := context.Background()
 
 	if _, err := s.UpsertTenant(ctx, Tenant{
-		ID: "acme", DisplayName: "Acme", Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: "acme", DisplayName: "Acme", Plan: PlanFree, StorageQuotaGB: 10,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestRepoLearnings_EmptyBodyIsStorable(t *testing.T) {
 	ctx := context.Background()
 
 	if _, err := s.UpsertTenant(ctx, Tenant{
-		ID: "acme", DisplayName: "Acme", Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: "acme", DisplayName: "Acme", Plan: PlanFree, StorageQuotaGB: 10,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestRepoLearnings_UpsertReturnsTheValuesItWrote(t *testing.T) {
 	ctx := context.Background()
 
 	if _, err := s.UpsertTenant(ctx, Tenant{
-		ID: "acme", DisplayName: "Acme", Plan: PlanSolo, StorageQuotaGB: 10,
+		ID: "acme", DisplayName: "Acme", Plan: PlanFree, StorageQuotaGB: 10,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

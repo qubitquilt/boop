@@ -99,7 +99,7 @@ func TestBOOP525CrashChild(t *testing.T) {
 	defer db.Close()
 
 	orchestrator, err := New(context.Background(), FromEnv(dsn, "boop-receiver-test", DefaultApplicationVersion), quietLogger(),
-		ReviewOptions(&crashSubmitEdge{db: db, crash: true}, noopReviewStore{})...)
+		ReviewOptions(&crashSubmitEdge{db: db, crash: true}, noopReviewStore{}, webhook.RepoModeShared)...)
 	if err != nil {
 		t.Fatalf("launch the child orchestrator: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestBOOP525_CrashBetweenJobCreateAndCheckpointLeavesOneJob(t *testing.T) {
 	intent := reviewIntentForTest()
 	restartSubmit := &crashSubmitEdge{db: db, crash: false}
 	orchestrator, err := New(ctx, FromEnv(dsn, "boop-receiver-test", DefaultApplicationVersion), quietLogger(),
-		ReviewOptions(restartSubmit, newRecordingStore())...)
+		ReviewOptions(restartSubmit, newRecordingStore(), webhook.RepoModeShared)...)
 	if err != nil {
 		t.Fatalf("launch the restarted orchestrator: %v", err)
 	}

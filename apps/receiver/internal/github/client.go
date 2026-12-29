@@ -121,6 +121,13 @@ type PullRequest struct {
 	MergedAt           *time.Time
 	ClosedAt           *time.Time
 	UpdatedAt          *time.Time
+	// RepoPrivate is base.repo.private from the REST payload
+	// (#462): the visibility the Free-tier gate decides on.
+	// A pointer so "GitHub did not say" (nil) stays distinct
+	// from "public" (false) — the go-github getter collapses
+	// both to false, and the submit gate fails closed on the
+	// distinction for the paths that fetch.
+	RepoPrivate *bool
 }
 
 // FetchPullRequest retrieves the PR's current head SHA and base ref.
@@ -177,6 +184,10 @@ func (c *Client) FetchPullRequest(ctx context.Context, owner, repo string, numbe
 	if v := pr.UpdatedAt; v != nil {
 		t := v.Time
 		out.UpdatedAt = &t
+	}
+	if repo := pr.GetBase().GetRepo(); repo != nil && repo.Private != nil {
+		v := *repo.Private
+		out.RepoPrivate = &v
 	}
 	return out, nil
 }
@@ -364,6 +375,29 @@ var priorReviewHeaderRegex = regexp.MustCompile(`(?m)^##\s+(?:🐾\s+Boop's\s+|B
 //	<!-- boop-head-sha: 87bcc09...full 40- or 64-char sha... -->
 var priorReviewHeadSHARegex = regexp.MustCompile(`<!--\s*boop-head-sha:\s*([0-9a-f]{7,64})\s*-->`)
 
+// priorReviewDegradedMarkerRegex matches the hidden marker the runner
+// stamps beside boop-head-sha when a summary did not complete (BOOP-1128).
+// Such a summary is still a prior attempt for #N numbering, but it must
+// not anchor the next review's delta: the next review has to cover the
+// range the degraded run never actually reviewed.
+//
+//	<!-- boop-review-degraded: <reason> -->
+var priorReviewDegradedMarkerRegex = regexp.MustCompile(`<!--\s*boop-review-degraded:`)
+
+// legacyDegradedSummaryText is the placeholder body the runner posted
+// before the degraded marker existed (apps/runner/src/lib/experts.ts
+// PARTIAL_FAILURE_NARRATE_SUMMARY). Summaries already on disk without
+// the marker are still recognized as incomplete.
+const legacyDegradedSummaryText = "could not run to completion"
+
+// isDegradedPriorReview reports whether a summary comment declares
+// itself incomplete, either through the runner's marker or through the
+// legacy placeholder text.
+func isDegradedPriorReview(body string) bool {
+	return priorReviewDegradedMarkerRegex.MatchString(body) ||
+		strings.Contains(body, legacyDegradedSummaryText)
+}
+
 // ReviewSummaryHeader is the H2 the runner posts at the top of each
 // summary comment. n is 1-based; n <= 1 is the first review.
 // Keep identical to apps/runner/src/review-header.ts.
@@ -381,11 +415,14 @@ func IsBoopReviewSummary(body string) bool {
 	return priorReviewHeaderRegex.MatchString(body)
 }
 
-// extractPriorReviewSHA returns the head SHA hidden in a Boop
-// summary comment, or "" if the marker is absent (older summaries
-// posted before the marker existed, or comments that aren't Boop
-// summaries — the caller should pre-check via IsBoopReviewSummary).
+// extractPriorReviewSHA returns the head SHA hidden in a complete
+// Boop summary comment, or "" if the marker is absent or the summary
+// is degraded (BOOP-1128). Comments that aren't Boop summaries should
+// be pre-checked via IsBoopReviewSummary.
 func extractPriorReviewSHA(body string) string {
+	if isDegradedPriorReview(body) {
+		return ""
+	}
 	m := priorReviewHeadSHARegex.FindStringSubmatch(body)
 	if len(m) < 2 {
 		return ""
@@ -415,15 +452,35 @@ func (c *Client) FetchRepoDefaultBranch(ctx context.Context, owner, repo string)
 	return branch, nil
 }
 
+// NoHeadSHAFilter opts out of the same-SHA anchor skip when a caller
+// has no incoming head SHA to compare (or only needs the prior count).
+// Pass this named sentinel rather than a bare "" so the opt-out is
+// visible at the call site; the degraded-summary skip still applies.
+const NoHeadSHAFilter = ""
+
 // CountPriorReviews returns the number of Boop summary comments
-// already on the issue/PR, plus the head SHA of the MOST RECENT one
-// (empty if no SHA marker was present). The next review's number is
-// count + 1; lastReviewedSHA lets the next run diff only the delta
-// from that commit instead of the full main..head range.
+// already on the issue/PR, plus the head SHA of the most recent
+// complete one that may anchor the next review's delta (empty when
+// there is none). The next review's number is count + 1 — degraded
+// summaries still count as prior attempts — while lastReviewedSHA
+// lets the next run diff only the delta from that commit instead of
+// the full base...head range.
+//
+// Two skip rules keep the anchor safe (BOOP-1128):
+//   - when headSHA is not NoHeadSHAFilter, the anchor is left empty if
+//     the MOST RECENT prior summary's boop-head-sha marker equals
+//     headSHA, so a same-SHA re-review walks the full range instead
+//     of an empty previous...head diff. Known limitation: only that
+//     newest marked summary is compared, so a PR reviewed at
+//     A -> B -> A returns B as the anchor on the second review of A;
+//   - a degraded summary (boop-review-degraded marker, or the legacy
+//     "could not run to completion" template) cannot anchor at all,
+//     and clears any older anchor so a push after a degraded review
+//     covers everything that run never reviewed.
 //
 // Paginates with a large page size; PRs rarely carry more than a
 // handful of reviews, so the cost is negligible.
-func (c *Client) CountPriorReviews(ctx context.Context, owner, repo string, issueNumber int) (int, string, error) {
+func (c *Client) CountPriorReviews(ctx context.Context, owner, repo string, issueNumber int, headSHA string) (int, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, githubCallTimeout)
 	defer cancel()
 	client, err := c.installationClient(ctx)
@@ -435,6 +492,9 @@ func (c *Client) CountPriorReviews(ctx context.Context, owner, repo string, issu
 	}
 	count := 0
 	lastSHA := ""
+	// Newest boop-head-sha across all summaries, including degraded
+	// ones: the same-SHA guard compares only this newest marker.
+	newestMarkedSHA := ""
 	for {
 		comments, resp, err := client.Issues.ListComments(ctx, owner, repo, issueNumber, opts)
 		if err != nil {
@@ -448,14 +508,25 @@ func (c *Client) CountPriorReviews(ctx context.Context, owner, repo string, issu
 				continue
 			}
 			count++
+			if m := priorReviewHeadSHARegex.FindStringSubmatch(body); len(m) >= 2 {
+				newestMarkedSHA = m[1]
+			}
 			if sha := extractPriorReviewSHA(body); sha != "" {
 				lastSHA = sha
+			} else if isDegradedPriorReview(body) {
+				// A newer degraded summary supersedes any older
+				// anchor: narrowing from that older SHA would
+				// treat the degraded run's range as reviewed.
+				lastSHA = ""
 			}
 		}
 		if resp.NextPage == 0 {
 			break
 		}
 		opts.Page = resp.NextPage
+	}
+	if headSHA != NoHeadSHAFilter && strings.EqualFold(newestMarkedSHA, headSHA) {
+		lastSHA = ""
 	}
 	return count, lastSHA, nil
 }

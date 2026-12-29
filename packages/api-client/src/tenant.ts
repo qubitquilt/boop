@@ -54,6 +54,8 @@ export type TenantProviderProfilePutRequest = components["schemas"]["TenantProvi
 export type ThemeState = components["schemas"]["ThemeState"];
 export type Theme = components["schemas"]["Theme"];
 export type TenantThemesResponse = components["schemas"]["TenantThemesResponse"];
+export type KnowledgeEntry = components["schemas"]["KnowledgeEntry"];
+export type TenantThemeKnowledgeResponse = components["schemas"]["TenantThemeKnowledgeResponse"];
 export type TenantThemeCreateRequest = components["schemas"]["TenantThemeCreateRequest"];
 export type TenantThemeRenameRequest = components["schemas"]["TenantThemeRenameRequest"];
 export type TenantThemeConfirmRequest = components["schemas"]["TenantThemeConfirmRequest"];
@@ -79,6 +81,10 @@ export type Goal = components["schemas"]["Goal"];
 export type CreateGoalRequest = components["schemas"]["CreateGoalRequest"];
 export type UpdateGoalRequest = components["schemas"]["UpdateGoalRequest"];
 export type TenantGoalsResponse = components["schemas"]["TenantGoalsResponse"];
+export type AcceptanceResult = components["schemas"]["AcceptanceResult"];
+export type TenantAcceptanceResultsResponse = components["schemas"]["TenantAcceptanceResultsResponse"];
+export type MergeRecord = components["schemas"]["MergeRecord"];
+export type TenantMergeRecordsResponse = components["schemas"]["TenantMergeRecordsResponse"];
 export type PlanStatus = components["schemas"]["PlanStatus"];
 export type PlanItemState = components["schemas"]["PlanItemState"];
 export type PlanProposedTheme = components["schemas"]["PlanProposedTheme"];
@@ -302,6 +308,17 @@ export class TenantApiClient extends BoopApiClient {
     )) as TenantThemesResponse;
   }
 
+  /** GET .../themes/{themeId}/knowledge — one theme's knowledge entries, newest first. */
+  async listTenantThemeKnowledge(
+    id: string,
+    themeId: string,
+  ): Promise<TenantThemeKnowledgeResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/themes/${encodeURIComponent(themeId)}/knowledge`,
+    )) as TenantThemeKnowledgeResponse;
+  }
+
   /** POST .../themes — create a theme the tenant wrote. */
   async createTenantTheme(
     id: string,
@@ -475,6 +492,54 @@ export class TenantApiClient extends BoopApiClient {
       `/api/tenants/${encodeURIComponent(id)}/goals/${encodeURIComponent(goalId)}`,
       body,
     )) as Goal;
+  }
+
+  /** GET /api/tenants/{id}/goals/{goalId}/acceptance-results — latest result per goal criterion (BOOP-556). */
+  async getTenantGoalAcceptanceResults(
+    id: string,
+    goalId: string,
+  ): Promise<TenantAcceptanceResultsResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/goals/${encodeURIComponent(goalId)}/acceptance-results`,
+    )) as TenantAcceptanceResultsResponse;
+  }
+
+  /** GET /api/tenants/{id}/runs/{runID}/acceptance-results — results of one run's verdict (BOOP-556). */
+  async getTenantRunAcceptanceResults(
+    id: string,
+    runID: string,
+  ): Promise<TenantAcceptanceResultsResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runID)}/acceptance-results`,
+    )) as TenantAcceptanceResultsResponse;
+  }
+
+  /** GET /api/tenants/{id}/prs/{owner}/{repo}/{number}/acceptance-results — newest review's results (BOOP-556). */
+  async getTenantPRAcceptanceResults(
+    id: string,
+    owner: string,
+    repo: string,
+    number: number,
+  ): Promise<TenantAcceptanceResultsResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/prs/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/acceptance-results`,
+    )) as TenantAcceptanceResultsResponse;
+  }
+
+  /** GET /api/tenants/{id}/prs/{owner}/{repo}/{number}/merge-records — durable merge attempts (BOOP-556). */
+  async listTenantPRMergeRecords(
+    id: string,
+    owner: string,
+    repo: string,
+    number: number,
+  ): Promise<TenantMergeRecordsResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/prs/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/merge-records`,
+    )) as TenantMergeRecordsResponse;
   }
 
   /** GET /api/tenants/{id}/goals/{goalId}/plan — latest durable development plan for a goal (BOOP-572). */

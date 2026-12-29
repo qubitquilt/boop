@@ -144,10 +144,10 @@ func TestParseInt64List(t *testing.T) {
 }
 
 // BOOP-26: the homelab seed writes the Power Solo rung of
-// the plan ladder — plan=power_solo, boop-medium, 30 GB —
+// the plan ladder — plan=team, boop-medium, 30 GB —
 // and stays a no-op once any tenant exists. This is the
 // exit criterion's seed assertion.
-func TestSeedHomelabTenant_PowerSoloLadder(t *testing.T) {
+func TestSeedHomelabTenant_TeamLadder(t *testing.T) {
 	t.Setenv("BOOP_HOMELAB_TENANT_ID", "qubitquilt")
 	t.Setenv("WEBHOOK_SECRET", "test-webhook-secret")
 
@@ -160,8 +160,8 @@ func TestSeedHomelabTenant_PowerSoloLadder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get tenant: %v", err)
 	}
-	if tenant.Plan != store.PlanPowerSolo {
-		t.Errorf("plan = %q, want power_solo", tenant.Plan)
+	if tenant.Plan != store.PlanTeam {
+		t.Errorf("plan = %q, want team", tenant.Plan)
 	}
 	if tenant.PriorityClass != "boop-medium" {
 		t.Errorf("priority_class = %q, want boop-medium", tenant.PriorityClass)
@@ -195,7 +195,7 @@ func TestSeedHomelabTenant_PowerSoloLadder(t *testing.T) {
 	// seed, so a re-boot never rewrites an operator-tuned
 	// row.
 	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
-		ID: "other", DisplayName: "other", Plan: store.PlanSolo, StorageQuotaGB: 10,
+		ID: "other", DisplayName: "other", Plan: store.PlanFree, StorageQuotaGB: 10,
 	}); err != nil {
 		t.Fatalf("seed second tenant: %v", err)
 	}
@@ -205,12 +205,12 @@ func TestSeedHomelabTenant_PowerSoloLadder(t *testing.T) {
 }
 
 // BOOP-26: the plan env override still wins for dev
-// clusters, and an unknown plan value degrades to the solo
+// clusters, and an unknown plan value degrades to the free
 // rung's settings (never high priority or deep review).
 func TestSeedHomelabTenant_PlanOverride(t *testing.T) {
 	t.Setenv("BOOP_HOMELAB_TENANT_ID", "devlab")
 	t.Setenv("WEBHOOK_SECRET", "test-webhook-secret")
-	t.Setenv("BOOP_HOMELAB_PLAN", "team")
+	t.Setenv("BOOP_HOMELAB_PLAN", "business")
 
 	st := storetest.Open(t)
 
@@ -221,11 +221,11 @@ func TestSeedHomelabTenant_PlanOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get tenant: %v", err)
 	}
-	if tenant.Plan != store.PlanTeam {
-		t.Errorf("plan = %q, want team", tenant.Plan)
+	if tenant.Plan != store.PlanBusiness {
+		t.Errorf("plan = %q, want business", tenant.Plan)
 	}
 	if tenant.StorageQuotaGB != 100 {
-		t.Errorf("storage_quota_gb = %d, want the team rung's 100 GB", tenant.StorageQuotaGB)
+		t.Errorf("storage_quota_gb = %d, want the business rung's 100 GB", tenant.StorageQuotaGB)
 	}
 }
 

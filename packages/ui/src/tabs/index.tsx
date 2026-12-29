@@ -62,7 +62,8 @@ export function Tabs({ tabs, activeKey, onChange }: TabsProps): ReactNode {
     <div
       role="tablist"
       aria-orientation="horizontal"
-      className="flex min-h-10 items-stretch gap-5 border-y border-border bg-background px-6"
+      data-boop-tabs-scroll=""
+      className="flex min-h-10 max-w-full items-stretch gap-5 overflow-x-auto border-y border-border bg-background px-[var(--boop-gutter)]"
     >
       {tabs.map((t, i) => {
         const active = t.key === activeKey;
@@ -81,9 +82,9 @@ export function Tabs({ tabs, activeKey, onChange }: TabsProps): ReactNode {
             onClick={() => onChange(t.key)}
             onKeyDown={(e) => onKeyDown(e, i)}
             data-testid={`boop-tab-${t.key}`}
+            data-boop-touch=""
             className={cn(
-              "relative inline-flex cursor-pointer items-center gap-1.5 rounded-sm bg-transparent p-0",
-              "text-[length:var(--boop-font-size-sm)] font-medium",
+              "relative inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-sm bg-transparent py-2 text-[length:var(--boop-font-size-sm)] font-medium whitespace-nowrap",
               "transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring",
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}

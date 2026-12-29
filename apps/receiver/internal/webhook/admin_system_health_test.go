@@ -29,7 +29,7 @@ func newSystemHealthFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanTeam, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	now := time.Now().UTC()
@@ -203,7 +203,7 @@ func TestAdminSystemHealth_PercentileGuardrail(t *testing.T) {
 	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanTeam, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	now := time.Now().UTC()

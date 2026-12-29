@@ -184,6 +184,103 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 		}
 		tenantID, priorityClass = t.ID, t.PriorityClass
 		reviewMaxDepth = reviewMaxDepthForPlan(t.Plan)
+		tenantFacts.Plan = t.Plan
+	}
+
+	// #462: the Free plan is public-repository only. A private
+	// repo on a Free tenant gets no run — refused here, at the
+	// one ingress every webhook delivery passes — and never a
+	// silent upgrade to a paid plan. The onboarding stamp
+	// plus this gate are the two enforcement points the
+	// decision names.
+	//
+	// Visibility arrives tri-state. The webhook paths carry
+	// the payload's answer; the on-demand POST and the queued
+	// drains fetch the pull request first and mark the args
+	// requireRepoVisibility, so for them an unknown answer
+	// fails closed (rate-limited unverified, the pause-gate
+	// shape: the next attempt re-fetches). The one path that
+	// submits with unknown visibility and no requirement is
+	// the coalesced follow-up: its pending head exists only
+	// because a delivery or a run for this repository already
+	// passed this gate, so the follow-up inherits that
+	// verdict rather than re-deriving it.
+	if tenantFacts.Plan == store.PlanFree && args.repoVisibility == repoVisibilityPrivate {
+		res.Outcome = outcomeRefused
+		res.ResetReason = "free_tier_private_repo"
+		res.Detail = fmt.Sprintf("the Free plan covers public repositories only; %s/%s is private", args.owner, args.repo)
+		h.logger.Info("free tier private repo refused",
+			"delivery", args.delivery,
+			"tenant", tenantID,
+			"repo", args.owner+"/"+args.repo)
+		return resolvedIntent{}, res, nil
+	}
+	if tenantFacts.Plan == store.PlanFree && args.requireRepoVisibility && args.repoVisibility == repoVisibilityUnknown {
+		h.logger.Error("free tier repo visibility unverified",
+			"delivery", args.delivery,
+			"tenant", tenantID,
+			"repo", args.owner+"/"+args.repo)
+		res.Outcome = outcomeRateLimited
+		res.ResetReason = "repo_visibility_unverified"
+		res.Detail = rateLimitedDetail("repo_visibility_unverified", time.Time{})
+		return resolvedIntent{}, res, nil
+	}
+
+	// #464: the billing-mode gates, beside the Free gate above.
+	// A Free tenant must carry a BYOK substrate (its plan has
+	// no platform allowance); a platform-mode tenant whose
+	// monthly allowance is spent stops hard — refused, with
+	// the "switch to BYOK or upgrade" detail, never metered
+	// overage. A store that cannot answer fails closed the
+	// way the pause gate does: the ack names the outage.
+	if h.store != nil && tenantID != "" {
+		t, terr := h.store.GetTenant(ctx, tenantID)
+		if terr != nil {
+			h.logger.Error("billing gate tenant lookup failed",
+				"delivery", args.delivery, "tenant", tenantID, "err", terr)
+			res.Outcome = outcomeRateLimited
+			res.ResetReason = "platform_budget_unverified"
+			res.Detail = rateLimitedDetail("platform_budget_unverified", time.Time{})
+			return resolvedIntent{}, res, nil
+		}
+		if t.Plan == store.PlanFree {
+			hasBYOK, herr := h.store.TenantHasBYOK(ctx, tenantID)
+			if herr != nil {
+				h.logger.Error("free tier byok lookup failed",
+					"delivery", args.delivery, "tenant", tenantID, "err", herr)
+				res.Outcome = outcomeRateLimited
+				res.ResetReason = "platform_budget_unverified"
+				res.Detail = rateLimitedDetail("platform_budget_unverified", time.Time{})
+				return resolvedIntent{}, res, nil
+			}
+			if !hasBYOK {
+				res.Outcome = outcomeRefused
+				res.ResetReason = "free_tier_byok_required"
+				res.Detail = "the Free plan runs on your own provider key (BYOK); configure a provider profile or OpenRouter key to run reviews"
+				h.logger.Info("free tier without BYOK refused",
+					"delivery", args.delivery, "tenant", tenantID)
+				return resolvedIntent{}, res, nil
+			}
+		} else {
+			budget, berr := h.store.PlatformBudgetFor(ctx, t, time.Now().UTC())
+			if berr != nil {
+				h.logger.Error("platform budget lookup failed",
+					"delivery", args.delivery, "tenant", tenantID, "err", berr)
+				res.Outcome = outcomeRateLimited
+				res.ResetReason = "platform_budget_unverified"
+				res.Detail = rateLimitedDetail("platform_budget_unverified", time.Time{})
+				return resolvedIntent{}, res, nil
+			}
+			if budget.Exhausted {
+				res.Outcome = outcomeRefused
+				res.ResetReason = "platform_budget_exhausted"
+				res.Detail = fmt.Sprintf("platform token allowance exhausted ($%.2f of $%.2f this month); switch to BYOK or upgrade", budget.SpentUSD, budget.BudgetUSD)
+				h.logger.Info("platform budget exhausted",
+					"delivery", args.delivery, "tenant", tenantID,
+					"spent_usd", budget.SpentUSD, "budget_usd", budget.BudgetUSD)
+				return resolvedIntent{}, res, nil
+			}
+		}
 	}
 
 	// BOOP-562 (#1072): consult the durable routing table for
@@ -221,9 +318,18 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// Fail-open: an unresolvable set is review behaviour, the
 	// conservative default.
 	runFlags := h.resolveFeatureFlagSetForSubmit(ctx, tenantID, args.owner, args.repo, args.triggeredByUserID)
+	// #465: the tier gate sits over the flag. An ineligible
+	// plan loses the flag entirely (logged), so neither the
+	// profile routing nor the runner's fix stage can arm.
+	autoFixEligible := store.PlanSpecFor(tenantFacts.Plan).AutoFixEligible
+	if runFlags[flagAutoFix] && !autoFixEligible {
+		h.logger.Info("auto_fix flag stripped: plan does not buy auto-fix",
+			"delivery", args.delivery, "tenant", tenantID, "plan", string(tenantFacts.Plan))
+		delete(runFlags, flagAutoFix)
+	}
 	runProfile := routedProfile
 	if runProfile == "" || runProfile == store.ProfileReview {
-		runProfile = profileForFlags(runFlags)
+		runProfile = profileForFlags(runFlags, autoFixEligible)
 	}
 
 	intent := ReviewIntent{
@@ -583,6 +689,45 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 	return resolvedIntent{Intent: intent, Inline: inline}, nil
 }
 
+// Closed failure-class vocabulary for
+// boop_job_submission_failures_total (#872). Bounded cardinality:
+// never key on a PR title, run id, error text or tenant credential.
+const (
+	submissionFailIntent          = "intent"
+	submissionFailBuildSpec       = "build_spec"
+	submissionFailEmptySkillSet   = "empty_skill_set"
+	submissionFailCredentials     = "credentials"
+	submissionFailProfile         = "profile"
+	submissionFailStore           = "store"
+	submissionFailLease           = "lease"
+	submissionFailCreateJob       = "create_job"
+	submissionFailSecret          = "secret"
+	submissionFailWorkflowEnqueue = "workflow_enqueue"
+	submissionFailOther           = "other"
+)
+
+// recordSubmissionFailure increments the submission-failure counter at
+// the actual error branch. Kept separate from the returned error so
+// every existing caller's error chain and HTTP status mapping stay
+// unchanged.
+func (h *Handler) recordSubmissionFailure(class string) {
+	h.CounterAccess().IncJobSubmissionFailure(class)
+}
+
+// submissionFailureClass maps an intent-resolution error onto the
+// closed vocabulary (the finer classes are recorded at their sites in
+// submitIntent / enqueueIntent).
+func submissionFailureClass(err error) string {
+	switch {
+	case errors.Is(err, errBuildJobSpec):
+		return submissionFailBuildSpec
+	case errors.Is(err, errEmptySkillSet):
+		return submissionFailEmptySkillSet
+	default:
+		return submissionFailIntent
+	}
+}
+
 // submitIntent creates the Job for an intent.
 //
 // It is the only code that calls buildJob and createJob (BOOP-524),
@@ -650,11 +795,31 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		providerBundle, byokKey, providerErr = h.resolveReviewCredentials(ctx, intent.TenantID)
 		if providerErr != nil {
 			h.logger.Error("tenant provider credentials failed; refusing submit", "tenant", intent.TenantID, "delivery", intent.DeliveryID, "err", providerErr)
+			h.recordSubmissionFailure(submissionFailCredentials)
 			// The run row is not yet written and no Job exists — the
 			// vectors are clean. GitHub's 5xx retry policy replays the
 			// delivery once the KMS issue clears; the on-demand POST
 			// answers 500 the same way.
 			return res, providerErr
+		}
+		// #464: the stored billing mode decides whose key the
+		// Job runs on. Platform mode discards the tenant
+		// substrate (the allowance gate already ran at intent
+		// resolution; the Job must not quietly spend the
+		// tenant's own key); BYOK mode keeps the resolved
+		// credentials. An unattributable tenant fails the
+		// submission closed, like a decrypt failure above.
+		if h.store != nil {
+			tenant, terr := h.store.GetTenant(ctx, intent.TenantID)
+			if terr != nil {
+				h.logger.Error("billing mode lookup failed; refusing submit", "tenant", intent.TenantID, "delivery", intent.DeliveryID, "err", terr)
+				h.recordSubmissionFailure(submissionFailStore)
+				return res, terr
+			}
+			if tenant.EffectiveBillingMode() == store.BillingModePlatform {
+				byokKey = ""
+				providerBundle = TenantProviderBundle{}
+			}
 		}
 	}
 
@@ -663,6 +828,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 	// it cannot describe.
 	profile, perr := h.resolveProfile(ctx, intent.Profile)
 	if perr != nil {
+		h.recordSubmissionFailure(submissionFailProfile)
 		return res, perr
 	}
 
@@ -803,6 +969,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		// failure: caller renders 411 (the sentinel
 		// submitJobCore returns here so the webhook
 		// wrapper can distinguish 411 from 500).
+		h.recordSubmissionFailure(submissionFailBuildSpec)
 		return res, fmt.Errorf("%w: %v", errBuildJobSpec, err)
 	}
 	// BOOP-525: the workflow derives its receive timeout from the
@@ -953,6 +1120,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		}
 		if err != nil {
 			h.logger.Error("upsert run", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+			h.recordSubmissionFailure(submissionFailStore)
 			return res, fmt.Errorf("upsert run: %w", err)
 		}
 	}
@@ -977,6 +1145,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		copied, cerr := h.store.CopyRunStageState(ctx, intent.ParentRunID, intent.JobName())
 		if cerr != nil {
 			h.logger.Error("rerun stage state copy", "prior", intent.ParentRunID, "new", intent.JobName(), "err", cerr)
+			h.recordSubmissionFailure(submissionFailStore)
 			return res, fmt.Errorf("copy rerun stage state: %w", cerr)
 		}
 		if copied > 0 {
@@ -1070,11 +1239,13 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 				if qerr != nil {
 					h.logger.Warn("waiting on lease failed; queue park failed",
 						"delivery", intent.DeliveryID, "lease", intent.LeaseName, "job", intent.JobName(), "err", qerr)
+					h.recordSubmissionFailure(submissionFailLease)
 					h.closePendingRunIfPending(ctx, intent.JobName(),
 						"canceled: submission failed before the Job landed")
 					return res, fmt.Errorf("acquire lease: queue parked review: %w", qerr)
 				}
 				h.logger.Warn("waiting on lease failed", "delivery", intent.DeliveryID, "lease", intent.LeaseName, "job", intent.JobName(), "err", err)
+				h.recordSubmissionFailure(submissionFailLease)
 				return res, fmt.Errorf("acquire lease: %w", err)
 			} else {
 				// The Lease API failed, not the Lease being busy.
@@ -1090,6 +1261,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 				h.closePendingRunIfPending(ctx, intent.JobName(),
 					"canceled: submission failed before the Job landed")
 				h.logger.Error("lease api error; not queueing", "delivery", intent.DeliveryID, "lease", intent.LeaseName, "job", intent.JobName(), "err", err)
+				h.recordSubmissionFailure(submissionFailLease)
 				return res, fmt.Errorf("acquire lease: %w", err)
 			}
 		} else {
@@ -1135,6 +1307,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		h.closePendingRunIfPending(ctx, intent.JobName(),
 			"canceled: submission failed before the Job landed")
 		h.logger.Error("mint installation token", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", mintErr)
+		h.recordSubmissionFailure(submissionFailCredentials)
 		return res, mintErr
 	}
 
@@ -1200,6 +1373,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 			"the Job could not be created; waiting for the delivery to be retried")
 		cancelPark()
 		h.logger.Error("create job", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+		h.recordSubmissionFailure(submissionFailCreateJob)
 		return res, fmt.Errorf("create job: %w", err)
 	}
 
@@ -1212,6 +1386,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 	// update on its own (BOOP-564, adversarial review TRAP-1).
 	if err := h.writeGitHubTokenSecretOrRollback(ctx, created, installationToken); err != nil {
 		h.logger.Error("create github token secret", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+		h.recordSubmissionFailure(submissionFailSecret)
 		h.closeRolledBackRun(ctx, intent.JobName(),
 			"canceled: the Job was rolled back after the token Secret write failed")
 		return res, err
@@ -1226,6 +1401,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 	if providerBundle.ConfigJSON != "" {
 		if err := h.writeTenantProviderSecretOrRollback(ctx, created, providerBundle.ConfigJSON, providerBundle.Key); err != nil {
 			h.logger.Error("create tenant provider secret", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+			h.recordSubmissionFailure(submissionFailSecret)
 			h.closeRolledBackRun(ctx, intent.JobName(),
 				"canceled: the Job was rolled back after the provider Secret write failed")
 			return res, err
@@ -1234,6 +1410,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 	if byokKey != "" {
 		if err := h.writeTenantKeySecretOrRollback(ctx, created, byokKey); err != nil {
 			h.logger.Error("create tenant key secret", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+			h.recordSubmissionFailure(submissionFailSecret)
 			h.closeRolledBackRun(ctx, intent.JobName(),
 				"canceled: the Job was rolled back after the tenant key Secret write failed")
 			return res, err

@@ -81,11 +81,13 @@ type installationMeta struct {
 }
 
 // installationRepo is the (owner, name, default_branch)
-// triple the onboarding handler walks. Other fields
-// (private, fork, archived) are not persisted today.
+// tuple the onboarding handler walks, plus the visibility
+// the #462 Free eligibility check reads. Other fields
+// (fork, archived) are not persisted today.
 type installationRepo struct {
 	Owner         string
 	Name          string
+	Private       bool
 	DefaultBranch string
 }
 
@@ -128,6 +130,7 @@ type installationPayloadUser struct {
 
 type installationPayloadRep struct {
 	Name          *string                  `json:"name"`
+	Private       *bool                    `json:"private"`
 	DefaultBranch *string                  `json:"default_branch"`
 	Owner         *installationPayloadUser `json:"owner"`
 }
@@ -225,11 +228,15 @@ func reposFromPayload(rs []*installationPayloadRep) []installationRepo {
 		if r == nil || r.Owner == nil || r.Owner.Login == nil || r.Name == nil {
 			continue
 		}
-		out = append(out, installationRepo{
+		repo := installationRepo{
 			Owner:         *r.Owner.Login,
 			Name:          *r.Name,
 			DefaultBranch: r.GetDefaultBranch(),
-		})
+		}
+		if r.Private != nil {
+			repo.Private = *r.Private
+		}
+		out = append(out, repo)
 	}
 	return out
 }
@@ -377,6 +384,24 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 // those three fields after the call and expect the wire
 // payload. Re-run parseInstallation where the wire shape
 // matters.
+// freeEligible reports whether an install may stamp the
+// Free plan (#462): at least one repository, and every one
+// of them public. An empty list proves nothing about
+// visibility, so it stamps the paid entry tier instead —
+// the operator can downgrade a tenant by hand once the
+// install's repos are known public.
+func freeEligible(repos []installationRepo) bool {
+	if len(repos) == 0 {
+		return false
+	}
+	for _, r := range repos {
+		if r.Private {
+			return false
+		}
+	}
+	return true
+}
+
 func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta installationMeta, cred onboardingCredentials, newTenantOnly bool) error {
 	if h.store == nil {
 		return errors.New("onboard: data layer disabled")
@@ -417,19 +442,49 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	}
 
 	appID := meta.InstallationID
-	// BOOP-26: the new tenant's limits come from the plan
-	// ladder (internal/store/pricing.go) — the same table
-	// docs/pricing.md publishes — instead of the
-	// hardcoded solo/boop-low/10GB/uncapped shape this
-	// path carried before the ladder existed. New installs
-	// land on Solo (1 GB PVC per repo, boop-low); a plan
-	// upgrade is the operator's move (BOOP-26's billing
-	// page surfaces the quotas the tier buys).
-	spec := store.PlanSpecFor(store.PlanSolo)
+	// BOOP-26 / #461: the new tenant's limits come from the
+	// plan ladder (internal/store/pricing.go) — the same
+	// table docs/pricing.md publishes. #462: Free is for
+	// public repositories only, so the stamp is Free when
+	// every repo the install carries is public; any private
+	// repo (or no repo list at all) stamps the paid entry
+	// tier, Team. The webhook path re-checks visibility per
+	// delivery (resolveIntentFromDelivery), so a Free tenant
+	// that later adds a private repo simply gets no runs
+	// there — never a silent upgrade.
+	spec := store.PlanSpecFor(store.PlanTeam)
+	if freeEligible(meta.Repositories) {
+		spec = store.PlanSpecFor(store.PlanFree)
+	}
+	// #464 defaults: new paid tenants draw on the bundled
+	// platform allowance; Free is BYOK-only. A reinstall must
+	// never flip a stored choice, so an existing row's mode
+	// rides through untouched (empty preserves via the
+	// upsert's COALESCE contract).
+	billingMode := store.BillingModePlatform
+	if spec.Plan == store.PlanFree {
+		billingMode = store.BillingModeBYOK
+	}
+	// The lookup distinguishes "no row yet" from "the store
+	// could not answer". Only the first may fall through to
+	// the recomputed default above: on any other error the
+	// upsert would write that non-empty default over a
+	// stored BYOK choice, so a transient store error on a
+	// redelivery would silently flip the tenant to platform.
+	// Fail closed instead (the submit gate's rule): return
+	// the error and let GitHub redeliver.
+	planChanged := false
+	if existing, gerr := h.store.GetTenant(ctx, meta.AccountLogin); gerr == nil {
+		billingMode = existing.BillingMode
+		planChanged = existing.Plan != spec.Plan
+	} else if !errors.Is(gerr, store.ErrUnknownTenant) {
+		return fmt.Errorf("onboard: lookup existing tenant: %w", gerr)
+	}
 	tenant := store.Tenant{
 		ID:                       meta.AccountLogin,
 		DisplayName:              meta.AccountLogin,
 		Plan:                     spec.Plan,
+		BillingMode:              billingMode,
 		GitHubAppID:              &appID,
 		GitHubAppClientID:        meta.ClientID,
 		GitHubAppClientSecretEnc: clientSecretEnc,
@@ -452,6 +507,21 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	row, err := h.store.UpsertTenant(ctx, tenant)
 	if err != nil {
 		return fmt.Errorf("onboard: upsert tenant: %w", err)
+	}
+
+	// #461: the grandfather price lock ends with the plan it
+	// was granted on. UpsertTenant's COALESCE contract keeps
+	// a stored override across nil-override upserts (so a
+	// same-plan redelivery cannot drop it), which means a
+	// re-stamp onto a different plan must clear it explicitly
+	// — otherwise a Free row would keep reporting the $15
+	// lock. The off-Team clause also mops up a lock a failed
+	// clear left behind on an earlier redelivery.
+	if row.PriceOverrideUSD != nil && (planChanged || spec.Plan != store.PlanTeam) {
+		if err := h.store.ClearTenantPriceOverride(ctx, row.ID); err != nil {
+			return fmt.Errorf("onboard: clear price override after plan change: %w", err)
+		}
+		row.PriceOverrideUSD = nil
 	}
 
 	// BOOP-114: a new signup connects but does not run. The row
@@ -659,7 +729,7 @@ func (h *Handler) handleLegacyInstallation(ctx context.Context, w http.ResponseW
 	// the flow up through /api/signup/status →
 	// /auth/tenant/<slug>/login instead. A failed mint would
 	// only 500 a webhook nobody needed the header for.
-	h.logger.Info("legacy onboarding complete", "delivery", deliveryID, "account", meta.AccountLogin, "sender", meta.SenderLogin, "plan", string(store.PlanSolo))
+	h.logger.Info("legacy onboarding complete", "delivery", deliveryID, "account", meta.AccountLogin, "sender", meta.SenderLogin, "plan", string(store.PlanTeam))
 	writeAck(w, "accepted", "tenant onboarded", deliveryID)
 }
 

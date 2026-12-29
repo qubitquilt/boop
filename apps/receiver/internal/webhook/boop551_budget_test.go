@@ -42,8 +42,8 @@ func TestBOOP551_TheBudgetComesFromTheTenantThenThePlan(t *testing.T) {
 		t.Fatalf("GetTenantQueueState: %v", err)
 	}
 	got := state.Budget
-	if got != store.PlanSpecFor(store.PlanSolo).MaxConcurrentReviews {
-		t.Errorf("budget = %d, want the solo plan's %d", got, store.PlanSpecFor(store.PlanSolo).MaxConcurrentReviews)
+	if got != store.PlanSpecFor(store.PlanTeam).MaxConcurrentReviews {
+		t.Errorf("budget = %d, want the seeded plan's %d", got, store.PlanSpecFor(store.PlanTeam).MaxConcurrentReviews)
 	}
 	if got == 0 {
 		t.Errorf("the resolved budget is zero, which is the column's 'use the plan default', not a budget")

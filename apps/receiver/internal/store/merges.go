@@ -250,3 +250,30 @@ func (s *Store) ListMergeRecordsForPlan(ctx context.Context, tenantID, planID st
 	}
 	return out, nil
 }
+
+// ListMergeRecordsForPR returns the merge attempts recorded for one
+// pull request in recording order (BOOP-556, #1066).
+func (s *Store) ListMergeRecordsForPR(ctx context.Context, tenantID, owner, repo string, prNumber int) ([]MergeRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+mergeRecordSelectColumns+`
+		FROM merge_records
+		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
+		ORDER BY created_at ASC, id ASC
+	`, tenantID, owner, repo, prNumber)
+	if err != nil {
+		return nil, fmt.Errorf("store: list merge records for pr: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := []MergeRecord{}
+	for rows.Next() {
+		rec, err := scanMergeRecord(rows)
+		if err != nil {
+			return nil, fmt.Errorf("store: list merge records for pr scan: %w", err)
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list merge records for pr rows: %w", err)
+	}
+	return out, nil
+}

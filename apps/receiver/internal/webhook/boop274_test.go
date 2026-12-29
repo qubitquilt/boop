@@ -44,7 +44,7 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 		{"other", "Other Inc"},
 	} {
 		if _, err := st.UpsertTenant(ctx, store.Tenant{
-			ID: tc.id, DisplayName: tc.name, Plan: store.PlanSolo,
+			ID: tc.id, DisplayName: tc.name, Plan: store.PlanFree, OpenRouterAPIKeyEnc: []byte("test-byok-key"),
 			StorageQuotaGB: 5,
 		}); err != nil {
 			t.Fatalf("seed tenant %s: %v", tc.id, err)

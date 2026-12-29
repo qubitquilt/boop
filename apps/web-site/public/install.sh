@@ -89,6 +89,7 @@ case "${sums_http_code}" in
     else
       die "found boop_sha256sums.txt but neither sha256sum nor shasum is available to verify it; refusing to install"
     fi
+    # shellcheck disable=SC2086 # sum_cmd is intentionally word-split ("sha256sum" or "shasum -a 256").
     (cd "${tmp_dir}" && ${sum_cmd} -c "${tmp_dir}/expected.txt" >/dev/null) || die "SHA-256 mismatch for ${resolved_asset}; refusing to install"
     echo "install.sh: checksum verified for ${resolved_asset}"
     ;;

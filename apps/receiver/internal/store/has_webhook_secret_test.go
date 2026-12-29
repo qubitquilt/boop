@@ -16,7 +16,7 @@ func TestHasWebhookSecret(t *testing.T) {
 	if _, err := s.UpsertTenant(ctx, Tenant{
 		ID:               "acme",
 		DisplayName:      "acme",
-		Plan:             PlanSolo,
+		Plan:             PlanFree,
 		StorageQuotaGB:   5,
 		WebhookSecretEnc: []byte("blob-bytes"),
 	}); err != nil {
@@ -25,7 +25,7 @@ func TestHasWebhookSecret(t *testing.T) {
 	if _, err := s.UpsertTenant(ctx, Tenant{
 		ID:             "bare",
 		DisplayName:    "bare",
-		Plan:           PlanSolo,
+		Plan:           PlanFree,
 		StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed bare: %v", err)

@@ -15,6 +15,7 @@ export function Nav() {
         <nav className="nav-links">
           <Link href="#how">How it works</Link>
           <Link href="#artifact">See a review</Link>
+          <Link href="#pricing">Pricing</Link>
           <Link href={loginUrl}>Sign in</Link>
           <ThemeToggle />
           <Link href={signupUrl} className="btn btn-dark btn-sm">Get Boop</Link>

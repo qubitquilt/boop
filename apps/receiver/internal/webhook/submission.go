@@ -17,10 +17,17 @@ package webhook
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+// ErrSubmissionParked marks a submission admitted to the pending queue
+// rather than rejected: a held per-repo Lease, the tenant's concurrency
+// budget, or same-stack serialization parked the review in
+// pr_pending_reviews and no Job was created. It is not a submit failure.
+var ErrSubmissionParked = errors.New("review submission is parked")
 
 // Submission is the serializable result of submitting a review.
 //
@@ -49,11 +56,11 @@ type Submission struct {
 // then delegates to the same submitIntent every other path uses. No Job
 // is built here: the ordering and the duplicate guard stay in submit.go.
 //
-// A lease-contended submit parks the review in pr_pending_reviews and
-// reports outcomeQueued. It is not a failure of the submit service, but
-// it is not a Job the workflow can wait on, so it is surfaced as an
-// error here: the workflow fails without a receive, the pending row is
-// left for the existing queue drain, and no terminal POST is awaited.
+// A contended submit parks the review in pr_pending_reviews and reports
+// outcomeQueued. It is not a failure of the submit service, but there is
+// no Job the workflow can wait on, so it is surfaced as
+// ErrSubmissionParked: the workflow ends cleanly without a receive and
+// leaves the pending row intact for the queue drain.
 func (h *Handler) SubmitIntent(ctx context.Context, intent ReviewIntent) (Submission, error) {
 	resolved := resolvedIntent{
 		Intent: intent,
@@ -95,7 +102,7 @@ func (h *Handler) SubmitIntent(ctx context.Context, intent ReviewIntent) (Submis
 		}
 		return sub, nil
 	case outcomeQueued:
-		return Submission{}, fmt.Errorf("submit intent: the per-repo Lease is held; the review is parked, so there is no Job for the workflow to wait on")
+		return Submission{}, fmt.Errorf("submit intent: the review is parked (%s), so there is no Job for the workflow to wait on: %w", res.Detail, ErrSubmissionParked)
 	case outcomeRefused:
 		return Submission{}, fmt.Errorf("submit intent: the review was refused by policy (%s)", res.ResetReason)
 	case outcomeRateLimited:

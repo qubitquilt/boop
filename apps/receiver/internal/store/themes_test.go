@@ -15,7 +15,7 @@ import (
 func seedThemeTenant(t *testing.T, s *Store) {
 	t.Helper()
 	if _, err := s.UpsertTenant(context.Background(), Tenant{
-		ID: "acme", DisplayName: "Acme", Plan: PlanSolo,
+		ID: "acme", DisplayName: "Acme", Plan: PlanFree,
 	}); err != nil {
 		t.Fatalf("seed the tenant: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestBOOP553_TheThemesAreScopedToTheirTenant(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedThemeTenant(t, s)
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "globex", DisplayName: "Globex", Plan: PlanSolo}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "globex", DisplayName: "Globex", Plan: PlanFree}); err != nil {
 		t.Fatalf("seed the second tenant: %v", err)
 	}
 

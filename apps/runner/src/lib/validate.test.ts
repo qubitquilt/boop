@@ -11,6 +11,7 @@ import {
 } from "./validate.ts";
 import { DECISION_POLICY } from "./decisions/policy.ts";
 import type { Finding, FindingVerdict } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 // BOOP-472: the canonical rule sentence, written here rather than imported
 // so this test pins the x question's text independently of the source.
@@ -35,6 +36,8 @@ function finding(over: Partial<Finding> = {}): Finding {
 // validator asks per finding (`v_<i>` verdict, `s_<i>` severity,
 // `e_<i>` evidence, `x_<i>` external-fact citation).
 
+const DEFAULT_ANSWER_USAGE = { input_tokens: 100, output_tokens: 10, cost: 0.0001 };
+
 /** A served response answering every question the request carried. */
 function answered(
   perFinding: Array<{
@@ -44,7 +47,7 @@ function answered(
     external?: string;
     externalConfidence?: number;
   }>,
-  usage = { input_tokens: 100, output_tokens: 10, cost: 0.0001 },
+  usage = DEFAULT_ANSWER_USAGE,
 ) {
   const answers: Record<string, unknown> = {};
   perFinding.forEach((spec, i) => {
@@ -604,7 +607,7 @@ test("the external-fact question rides the request with its criteria", async () 
   // The key set, not insertion order: the API reads the map by choice
   // name and nothing consumes the order.
   assert.deepEqual(
-    Object.keys(x.criteria ?? {}).sort(),
+    Object.keys(x.criteria ?? {}).sort(compareCodeUnit),
     ["assumption", "cited", "no_external_claim", "uncited"],
   );
   assert.match(x.criteria?.uncited ?? "", /unmarked, uncited external claim/);

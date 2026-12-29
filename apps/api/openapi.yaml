@@ -1158,6 +1158,52 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/prs/{owner}/{repo}/{number}/acceptance-results:
+    get:
+      tags: [tenant]
+      operationId: getTenantPRAcceptanceResults
+      summary: |
+        The acceptance results of the newest review verdict on a pull request
+        (BOOP-556, #1066; tenant member). Empty when no verdict was recorded.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: owner, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: repo, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The pull request's acceptance results.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantAcceptanceResultsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/prs/{owner}/{repo}/{number}/merge-records:
+    get:
+      tags: [tenant]
+      operationId: listTenantPRMergeRecords
+      summary: |
+        The durable merge attempts recorded for a pull request
+        (BOOP-556, #1066; tenant member), oldest first.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: owner, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: repo, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The pull request's merge records.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantMergeRecordsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/prs/{owner}/{repo}/{number}/review:
     post:
       tags: [tenant]
@@ -1219,6 +1265,27 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TenantPRFixPromptResponse" }
         "400": { $ref: "#/components/responses/BadParam" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/runs/{runID}/acceptance-results:
+    get:
+      tags: [tenant]
+      operationId: getTenantRunAcceptanceResults
+      summary: |
+        The acceptance results recorded for one run's latest verdict
+        (BOOP-556, #1066; tenant member). Empty when the run has no verdict.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: runID, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: The run's acceptance results.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantAcceptanceResultsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/runs/{runID}/summary:
@@ -1827,6 +1894,29 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/goals/{goalId}/acceptance-results:
+    get:
+      tags: [tenant]
+      operationId: getTenantGoalAcceptanceResults
+      summary: |
+        The latest recorded acceptance result for each of a goal's criteria
+        (BOOP-556, #1066; tenant member). A criterion with no recorded verdict
+        is returned with `confidence` omitted and `met: false`, so unmeasured
+        never counts as met.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: goalId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: One acceptance result per goal criterion, in criterion order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantAcceptanceResultsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/goals/{goalId}/plan:
     get:
       tags: [tenant]
@@ -1938,6 +2028,33 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ParamError" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/review-context:
+    get:
+      tags: [tenant]
+      operationId: getTenantReviewContext
+      summary: Resolve non-secret review configuration for local reviews (tenant member).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - name: owner
+          in: query
+          required: false
+          schema: { type: string }
+          description: Optional repository owner to include repo-scoped learnings.
+        - name: repo
+          in: query
+          required: false
+          schema: { type: string }
+          description: Optional repository name to include repo-scoped learnings.
+      responses:
+        "200":
+          description: Resolved non-secret review context (persona, skills, models, flags, approved rules, and optional repo learnings).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantReviewContextResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/knowledge/rules:
     get:
@@ -2236,7 +2353,7 @@ paths:
                     items: { $ref: "#/components/schemas/Persona" }
                   plan:
                     type: string
-                    enum: [solo, power_solo, team, enterprise]
+                    enum: [free, team, business, enterprise]
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/profiles:
@@ -3096,7 +3213,7 @@ paths:
                 display_name: { type: string }
                 description: { type: string }
                 body: { type: object }
-                tier_min: { type: string, enum: [solo, power_solo, team, enterprise] }
+                tier_min: { type: string, enum: [free, team, business, enterprise] }
       responses:
         "200":
           description: The saved persona.
@@ -3157,7 +3274,7 @@ paths:
       summary: "The skill catalog (BOOP-49; platform-admin). Filters: tier_min, enabled."
       security: [{ boopSession: [] }]
       parameters:
-        - { name: tier_min, in: query, schema: { type: string, enum: [solo, power_solo, team, enterprise] } }
+        - { name: tier_min, in: query, schema: { type: string, enum: [free, team, business, enterprise] } }
         - { name: enabled, in: query, schema: { type: string, enum: ["true", "false"] } }
       responses:
         "200":
@@ -3211,7 +3328,7 @@ paths:
                 prompt_template: { type: object }
                 model_default: { type: string }
                 temperature_default: { type: number }
-                tier_min: { type: string, enum: [solo, power_solo, team, enterprise] }
+                tier_min: { type: string, enum: [free, team, business, enterprise] }
                 enabled: { type: boolean }
                 max_concurrency: { type: integer, minimum: 1 }
       responses:
@@ -3231,7 +3348,7 @@ paths:
         - name: tier
           in: path
           required: true
-          schema: { type: string, enum: [solo, power_solo, team, enterprise] }
+          schema: { type: string, enum: [free, team, business, enterprise] }
       requestBody:
         required: true
         content:
@@ -3321,7 +3438,7 @@ paths:
                   skills:
                     type: array
                     items: { $ref: "#/components/schemas/SkillRecord" }
-                  plan: { type: string, enum: [solo, power_solo, team, enterprise] }
+                  plan: { type: string, enum: [free, team, business, enterprise] }
                   quota: { type: integer }
                   eligible_count: { type: integer }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -4082,7 +4199,7 @@ components:
         prompt_template: { type: object }
         model_default: { type: string }
         temperature_default: { type: number }
-        tier_min: { type: string, enum: [solo, power_solo, team, enterprise] }
+        tier_min: { type: string, enum: [free, team, business, enterprise] }
         max_concurrency: { type: integer }
         enabled: { type: boolean }
         created_at: { type: string, format: date-time }
@@ -4091,7 +4208,7 @@ components:
       type: object
       required: [tier, max_packets_per_review, description]
       properties:
-        tier: { type: string, enum: [solo, power_solo, team, enterprise] }
+        tier: { type: string, enum: [free, team, business, enterprise] }
         max_packets_per_review: { type: integer }
         description: { type: string }
     PRTypeExpert:
@@ -4111,7 +4228,7 @@ components:
         display_name: { type: string }
         description: { type: string }
         body: { type: object }
-        tier_min: { type: string, enum: [solo, power_solo, team, enterprise] }
+        tier_min: { type: string, enum: [free, team, business, enterprise] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     CLICallbackRequest:
@@ -4160,6 +4277,12 @@ components:
         priority_class: { type: string }
         storage_quota_gb: { type: integer }
         monthly_review_limit: { type: integer }
+        monthly_price_usd: { type: integer }
+        platform_token_budget_usd: { type: integer }
+        billing_mode: { type: string, enum: [platform, byok] }
+        max_review_depth: { type: string, enum: [base, plus, apex] }
+        max_concurrent_reviews: { type: integer }
+        intelligence_retention_days: { type: integer }
     TenantConfig:
       type: object
       properties:
@@ -6128,13 +6251,14 @@ components:
         commit: { type: string, description: "The full commit SHA the receiver image was built from (see GET /api/version)." }
     SystemHealthNow:
       type: object
-      required: [pending_runs, running_runs, runs_last_hour, stuck_runs]
+      required: [pending_runs, running_runs, runs_last_hour, stuck_runs, failed_provisioning_tenants]
       properties:
         pending_runs: { type: integer }
         running_runs: { type: integer }
         oldest_pending_age_seconds: { type: integer, description: Absent when nothing is pending. }
         runs_last_hour: { type: integer }
         stuck_runs: { type: integer, description: Running runs whose heartbeat is older than the reconciler's orphan grace. }
+        failed_provisioning_tenants: { type: integer, description: "Distinct tenants with at least one tenant_repos row in onboarding_state='failed' (a provisioning failure is not a run)." }
     SystemHealthPerformance:
       type: object
       required: [window_7d, window_30d, failure_classes]
@@ -6489,6 +6613,28 @@ components:
       properties:
         approved: { type: array, items: { $ref: "#/components/schemas/MinedRule" } }
         candidates: { type: array, items: { $ref: "#/components/schemas/MinedRule" } }
+    TenantReviewContextResponse:
+      type: object
+      required: [tenant_id, approved_mined_rules]
+      properties:
+        tenant_id: { type: string }
+        persona_json: { type: string }
+        persona_addendum_json: { type: string }
+        persona_slug: { type: string }
+        skills_json: { type: string }
+        skill_quota: { type: string }
+        skills_tier_min: { type: string }
+        default_skill_set_json: { type: string }
+        custom_skills_json: { type: string }
+        packet_set_json: { type: string }
+        models_json: { type: string }
+        model_routing_json: { type: string }
+        pr_type_experts_json: { type: string }
+        feature_flags_json: { type: string }
+        approved_mined_rules:
+          type: array
+          items: { $ref: "#/components/schemas/MinedRule" }
+        repo_learnings: { $ref: "#/components/schemas/RepoLearning" }
     RiskArea:
       type: object
       required: [owner, repo, path, line_start, line_end, fixing_pr, bug_kind, severity_at_fix, created_at]
@@ -6897,6 +7043,50 @@ components:
         outcome:
           type: string
           enum: [merged, merge_refused_by_branch_protection]
+    AcceptanceResult:
+      type: object
+      additionalProperties: false
+      required: [attempt, dimension, question, threshold, answer, met, evidence, recorded_at]
+      description: |
+        One criterion's answer on one review (BOOP-556, #1066), projected from
+        the runner's durable verdict and the goal's criteria. `confidence` is
+        absent when the criterion was not measured; `answer` is the plain
+        answer, and `evidence` carries the findings that decided it. An
+        unmeasured goal criterion has no verdict behind it, so `run_id` is
+        omitted and `attempt` is 0.
+      properties:
+        run_id: { type: string }
+        attempt: { type: integer, minimum: 0 }
+        dimension: { $ref: "#/components/schemas/CriterionDimension" }
+        question: { type: string }
+        threshold: { $ref: "#/components/schemas/CriterionThreshold" }
+        answer: { type: string }
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        met: { type: boolean }
+        evidence:
+          type: array
+          items: { type: string }
+        source: { type: string }
+        recorded_at: { type: string, format: date-time }
+    TenantAcceptanceResultsResponse:
+      type: object
+      additionalProperties: false
+      required: [results]
+      properties:
+        results:
+          type: array
+          items: { $ref: "#/components/schemas/AcceptanceResult" }
+    TenantMergeRecordsResponse:
+      type: object
+      additionalProperties: false
+      required: [records]
+      properties:
+        records:
+          type: array
+          items: { $ref: "#/components/schemas/MergeRecord" }
     ForemanSliceResultRequest:
       type: object
       additionalProperties: false

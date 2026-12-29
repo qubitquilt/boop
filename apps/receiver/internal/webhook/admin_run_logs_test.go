@@ -30,7 +30,7 @@ func newAdminRunLogsFixture(t *testing.T) (*httptest.Server, *store.Store, *Hand
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
 	base := time.Now().UTC().Add(-time.Hour)
-	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanTeam, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	for _, r := range []store.Run{

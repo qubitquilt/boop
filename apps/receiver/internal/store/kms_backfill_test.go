@@ -18,7 +18,7 @@ func TestUpdateTenantEncryptedBlobs_CAS(t *testing.T) {
 	if _, err := s.UpsertTenant(ctx, Tenant{
 		ID:                       "acme",
 		DisplayName:              "Acme",
-		Plan:                     PlanSolo,
+		Plan:                     PlanFree,
 		GitHubAppClientSecretEnc: []byte("client-plain"),
 		WebhookSecretEnc:         []byte("webhook-plain"),
 	}); err != nil {
@@ -79,7 +79,7 @@ func TestUpdateTenantEncryptedBlobs_CAS(t *testing.T) {
 func TestUpdateTenantSecretEnc_CAS(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanSolo}); err != nil {
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanFree}); err != nil {
 		t.Fatalf("upsert tenant: %v", err)
 	}
 	if _, err := s.UpsertTenantSecret(ctx, TenantSecret{

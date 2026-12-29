@@ -49,6 +49,12 @@ export type AcceptanceCriterion = {
    * does not support.
    */
   met?: boolean;
+  /**
+   * The findings or reasons that decided the criterion (BOOP-556).
+   * Shown beneath the question so the verdict is checkable without
+   * leaving the strip.
+   */
+  evidence?: string[];
 };
 
 /**
@@ -224,9 +230,21 @@ export function AcceptanceStrip({
                 {shape.label}
               </Badge>
             </div>
-            <p className="m-0 text-sm text-muted-foreground">
+            <p className="m-0 break-words text-sm text-muted-foreground">
               {criterion.question}
             </p>
+            {criterion.evidence && criterion.evidence.length > 0 ? (
+              <ul
+                className="m-0 flex list-none flex-col gap-1 p-0 text-xs text-muted-foreground"
+                data-testid={`acceptance-evidence-${id}`}
+              >
+                {criterion.evidence.map((item, index) => (
+                  <li key={`${index}-${item}`} className="break-words">
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
             <p
               className="m-0 text-xs text-muted-foreground"
               data-testid={`acceptance-measurement-${id}`}

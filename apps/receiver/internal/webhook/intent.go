@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -268,7 +269,7 @@ func (h *Handler) resolveReviewNumber(ctx context.Context, client ghIssueClientA
 				"owner", owner, "repo", repo, "pr", prNumber)
 			return 1, nil
 		}
-		count, _, err := client.CountPriorReviews(ctx, owner, repo, prNumber)
+		count, _, err := client.CountPriorReviews(ctx, owner, repo, prNumber, boopgithub.NoHeadSHAFilter)
 		if err != nil {
 			// The count is unknown, not zero. The number falls back
 			// to 1 and the failure is logged, exactly as the

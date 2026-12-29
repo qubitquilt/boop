@@ -309,6 +309,18 @@ func (h *Handler) reconcileOnboardingsOnce(ctx context.Context) {
 	}
 }
 
+// provisionSystemActor attributes reconciler-observed provisioning
+// failures (a terminal or vanished init Job) to the background loop
+// rather than to a human admin. RecordAuditEvent rejects an empty
+// actor, so the background path needs a stable name of its own.
+const provisionSystemActor = "system:onboarding-reconciler"
+
+// reconcilerInitJobFailedAction is reserved for the reconciler's
+// verdict row: a terminal or vanished init Job, with the failure
+// reason in details. Admin resume submissions use the disjoint
+// provision.resume.* vocabulary instead.
+const reconcilerInitJobFailedAction = "provision.init_job.failed"
+
 // reconcileOneOnboarding classifies one provisioning row. Every
 // unknown (a kube read error) leaves the row untouched: the next tick
 // retries, and guessing a failure would be worse than the delay.
@@ -392,11 +404,21 @@ func (h *Handler) reconcileOneOnboarding(ctx context.Context, row store.TenantRe
 	if !marked {
 		return
 	}
-	// Logged at Warn, not Info: this line is the only durable record
-	// of why a tenant's repo stopped working, because the Job it names
-	// is deleted an hour later.
+	// Logged at Warn, not Info: paired with the audit row below, it
+	// keeps the failure reason visible after the init Job's TTL
+	// deletes the evidence an hour later.
 	h.logger.Warn("reconcile onboarding: marked failed",
 		"tenant", row.TenantID, "owner", row.Owner, "name", row.Name, "reason", reason)
+	// #1140: mirror the verdict into the audit trail targeted at the
+	// tenant so the admin tenant detail audit tab carries the failure
+	// reason after the init Job's TTL reaps the evidence. A failed
+	// provisioning pass is not a run, so no run status is written.
+	h.recordProvisionAuditEvent(ctx, nil, provisionSystemActor, reconcilerInitJobFailedAction, row.TenantID, map[string]any{
+		"owner":    row.Owner,
+		"name":     row.Name,
+		"init_job": jobName,
+		"error":    reason,
+	})
 }
 
 // reconcileJobsOnce runs one pass of the reconciler. It
@@ -841,6 +863,9 @@ func (h *Handler) reconcileJobRunStatus(ctx context.Context, job *batchv1.Job, n
 	}
 	if written {
 		h.logger.Info("reconciled orphaned run", "job", name, "status", status)
+		// written=true means the runner never finalised the row, so
+		// this is the only terminal count for the run (#872).
+		h.recordReconciledTerminalOutcome(ctx, name, status, errMsg)
 	}
 	done = true
 	switch status {
@@ -860,6 +885,23 @@ func (h *Handler) reconcileJobRunStatus(ctx context.Context, job *batchv1.Job, n
 		}
 	}
 	return true, done
+}
+
+// recordReconciledTerminalOutcome folds a reconciler-finalised run into
+// the #872 SLO counters. The tenant comes from the run row; a read
+// failure skips the count rather than recording an optimistic one.
+func (h *Handler) recordReconciledTerminalOutcome(ctx context.Context, id string, status store.RunStatus, errMsg string) {
+	if h.store == nil || (status != store.StatusSucceeded && status != store.StatusFailed) {
+		return
+	}
+	run, err := h.store.GetRun(ctx, id)
+	if err != nil {
+		return
+	}
+	h.CounterAccess().IncReviewTerminal(run.TenantID, status == store.StatusSucceeded)
+	if status == store.StatusFailed && isDeadlineExceededError(errMsg) {
+		h.CounterAccess().IncRunDeadlineExceeded()
+	}
 }
 
 // dispatchPendingHeadIfIdle is the BOOP-303 post-exit re-dispatch. A

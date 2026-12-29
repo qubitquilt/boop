@@ -106,7 +106,7 @@ export function RunsFilters(props: RunsFiltersProps) {
           })}
         </ToggleGroup>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className={caption}>Window</span>
           <TimeRangePicker
             value={{ from: props.from, to: props.to }}
@@ -123,7 +123,7 @@ export function RunsFilters(props: RunsFiltersProps) {
         {props.status ? <input type="hidden" name="status" value={props.status} /> : null}
         {props.from ? <input type="hidden" name="from" value={props.from} /> : null}
         {props.to ? <input type="hidden" name="to" value={props.to} /> : null}
-        <div className="flex min-w-40 flex-col gap-1">
+        <div className="flex w-full flex-col gap-1 sm:w-auto sm:min-w-40">
           <span id="runs-tenant-label" className={caption}>Tenant</span>
           <Select value={tenant} onValueChange={setTenant}>
             <SelectTrigger id="runs-tenant-filter" aria-labelledby="runs-tenant-label" size="sm" className="w-full">
@@ -140,11 +140,11 @@ export function RunsFilters(props: RunsFiltersProps) {
           </Select>
           {tenant !== "all" ? <input type="hidden" name="tenant" value={tenant} /> : null}
         </div>
-        <label className="flex min-w-40 flex-col gap-1">
+        <label className="flex w-full flex-col gap-1 sm:w-auto sm:min-w-40">
           <span className={caption}>Owner</span>
           <Input name="owner" defaultValue={props.owner} placeholder="acme" />
         </label>
-        <label className="flex min-w-40 flex-col gap-1">
+        <label className="flex w-full flex-col gap-1 sm:w-auto sm:min-w-40">
           <span className={caption}>Repo / PR #</span>
           <Input name="repo" defaultValue={props.repo} placeholder="boop or #650" />
         </label>

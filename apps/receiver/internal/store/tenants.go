@@ -17,18 +17,27 @@ import (
 const WellKnownCLIClientID = "boop-cli"
 
 // TenantPlan is the pricing-tier a tenant is on. The values are
-// the same as the BOOP-26 plan ladder (solo / power_solo /
-// team / enterprise); the receiver and the dashboard both
-// index them as strings, so the set is fixed for the lifetime
-// of v8. A future pricing change that adds a tier is its own
-// migration; the column is not normalised.
+// the flat, no-seat ladder settled on #461 (free / team /
+// business / enterprise); the receiver and the dashboard both
+// index them as strings. A future pricing change that adds a
+// tier is its own migration; the column is not normalised.
 type TenantPlan string
 
 const (
-	PlanSolo       TenantPlan = "solo"
-	PlanPowerSolo  TenantPlan = "power_solo"
+	PlanFree       TenantPlan = "free"
 	PlanTeam       TenantPlan = "team"
+	PlanBusiness   TenantPlan = "business"
 	PlanEnterprise TenantPlan = "enterprise"
+)
+
+// BillingMode is the tenant's token payer (#464): platform
+// tokens draw on the plan's bundled allowance; byok runs on
+// the tenant's own provider profile / OpenRouter key.
+type BillingMode string
+
+const (
+	BillingModePlatform BillingMode = "platform"
+	BillingModeBYOK     BillingMode = "byok"
 )
 
 // OnboardingState is the state machine the onboarding
@@ -82,7 +91,20 @@ type Tenant struct {
 	WebhookSecretEnc         []byte
 	OpenRouterAPIKeyEnc      []byte
 	OpenRouterMonthlyBudget  *float64
-	MonthlyReviewLimit       int
+	// PriceOverrideUSD is the #461 grandfather lock: migrated
+	// solo tenants keep their $15/mo while on Team. NULL (nil)
+	// means "use the ladder price"; the effective price is
+	// EffectiveMonthlyPriceUSD. UpsertTenant never clears it
+	// (a nil upsert keeps the stored lock, so redeliveries
+	// cannot drop it); ClearTenantPriceOverride is the
+	// clearing path, called by onboarding when it re-stamps a
+	// different plan.
+	PriceOverrideUSD     *int
+	// BillingMode is the stored #464 choice: "platform"
+	// (bundled token allowance) or "byok" (tenant's own key).
+	// Empty/NULL reads through EffectiveBillingMode.
+	BillingMode          BillingMode
+	MonthlyReviewLimit   int
 	PriorityClass            string
 	StorageQuotaGB           int
 	// MaxConcurrentReviews is the tenant's concurrency budget
@@ -111,6 +133,37 @@ type Tenant struct {
 	AllowedCLIClientIDs []string
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+}
+
+// EffectiveMonthlyPriceUSD is the price the billing surface
+// shows: the grandfather override when one is set (#461),
+// else the ladder price for the tenant's plan. The override
+// is the solo->team migration lock, so it applies only
+// while the tenant is on Team: a stale lock left on a row
+// that has since been re-stamped Free (public-only reinstall)
+// must never price that row at $15. Onboarding clears the
+// column on a plan change (ClearTenantPriceOverride); this
+// guard keeps the price right even if a clear is ever missed.
+func (t Tenant) EffectiveMonthlyPriceUSD() int {
+	if t.Plan == PlanTeam && t.PriceOverrideUSD != nil {
+		return *t.PriceOverrideUSD
+	}
+	return PlanSpecFor(t.Plan).MonthlyPriceUSD
+}
+
+// EffectiveBillingMode resolves the tenant's token payer
+// (#464): Free is BYOK-only by definition (no platform
+// allowance exists on that tier); every other plan reads
+// the stored choice, defaulting to platform for rows the
+// v84 backfill or an onboarding stamp never set.
+func (t Tenant) EffectiveBillingMode() BillingMode {
+	if t.Plan == PlanFree {
+		return BillingModeBYOK
+	}
+	if t.BillingMode == BillingModeBYOK {
+		return BillingModeBYOK
+	}
+	return BillingModePlatform
 }
 
 // TenantRepo is one row in the tenant_repos table. The
@@ -180,11 +233,13 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			webhook_secret_enc,
 			openrouter_api_key_enc,
 			openrouter_monthly_budget_usd,
+			price_override_usd,
+			billing_mode,
 			monthly_review_limit,
 			priority_class, storage_quota_gb, paused,
 			allowed_cli_client_ids,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 		ON CONFLICT(id) DO UPDATE SET
 			display_name                = excluded.display_name,
 			plan                        = excluded.plan,
@@ -209,6 +264,15 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			webhook_secret_enc          = COALESCE(excluded.webhook_secret_enc, tenants.webhook_secret_enc),
 			openrouter_api_key_enc      = excluded.openrouter_api_key_enc,
 			openrouter_monthly_budget_usd = excluded.openrouter_monthly_budget_usd,
+			-- price_override_usd follows the credential
+			-- contract: an upsert built without it (nil)
+			-- must not clear a grandfather lock a previous
+			-- write set. NULL in, existing value kept.
+			price_override_usd          = COALESCE(excluded.price_override_usd, tenants.price_override_usd),
+			-- billing_mode follows the same contract: an
+			-- upsert that does not name a mode (empty -> NULL)
+			-- never resets a stored choice.
+			billing_mode                = COALESCE(excluded.billing_mode, tenants.billing_mode),
 			monthly_review_limit        = excluded.monthly_review_limit,
 			priority_class              = excluded.priority_class,
 			storage_quota_gb            = excluded.storage_quota_gb,
@@ -224,6 +288,8 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 		nullBytes(t.WebhookSecretEnc),
 		nullBytes(t.OpenRouterAPIKeyEnc),
 		nullFloat64Ptr(t.OpenRouterMonthlyBudget),
+		nullIntPtr(t.PriceOverrideUSD),
+		nullString(string(t.BillingMode)),
 		t.MonthlyReviewLimit,
 		t.PriorityClass, t.StorageQuotaGB, boolToInt(t.Paused),
 		marshalCLIClientIDs(t.AllowedCLIClientIDs),
@@ -247,6 +313,8 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 			webhook_secret_enc,
 			openrouter_api_key_enc,
 			openrouter_monthly_budget_usd,
+			price_override_usd,
+			COALESCE(billing_mode, ''),
 			monthly_review_limit,
 			priority_class, storage_quota_gb, paused,
 			COALESCE(allowed_cli_client_ids, '[]'),
@@ -263,6 +331,8 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		webhookEnc   []byte
 		openrouter   []byte
 		budget       sql.NullFloat64
+		priceCut     sql.NullInt64
+		billingMode  string
 		paused       int
 		cliIDs       string
 		offboardedAt sql.NullString
@@ -275,6 +345,8 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		&t.GitHubAppClientID,
 		&clientSecret, &webhookEnc, &openrouter,
 		&budget,
+		&priceCut,
+		&billingMode,
 		&t.MonthlyReviewLimit,
 		&t.PriorityClass, &t.StorageQuotaGB, &paused,
 		&cliIDs,
@@ -299,6 +371,11 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		v := budget.Float64
 		t.OpenRouterMonthlyBudget = &v
 	}
+	if priceCut.Valid {
+		v := int(priceCut.Int64)
+		t.PriceOverrideUSD = &v
+	}
+	t.BillingMode = BillingMode(billingMode)
 	t.Paused = paused != 0
 	cliList, derr := unmarshalCLIClientIDs(cliIDs)
 	if derr != nil {
@@ -424,6 +501,30 @@ func (s *Store) PauseTenant(ctx context.Context, id string, paused bool) error {
 	}
 	if n, err := res.RowsAffected(); err != nil {
 		return fmt.Errorf("store: pause tenant rows: %w", err)
+	} else if n == 0 {
+		return nil
+	}
+	return nil
+}
+
+// ClearTenantPriceOverride nulls the #461 grandfather lock
+// and stamps updated_at. This is the clearing path the
+// UpsertTenant COALESCE contract deliberately does not
+// provide (a nil override there means "keep"): onboarding
+// calls it when a re-stamp changes the tenant's plan, so
+// the lock ends with the plan it was granted on. A missing
+// tenant is a no-op, like PauseTenant.
+func (s *Store) ClearTenantPriceOverride(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE tenants
+		SET price_override_usd = NULL, updated_at = $1
+		WHERE id = $2
+	`, time.Now().UTC().Format(time.RFC3339Nano), id)
+	if err != nil {
+		return fmt.Errorf("store: clear tenant price override: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("store: clear tenant price override rows: %w", err)
 	} else if n == 0 {
 		return nil
 	}
@@ -862,6 +963,39 @@ func (s *Store) MarkOnboardingFailedIfProvisioning(ctx context.Context, tenantID
 	n, err := res.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("store: mark onboarding failed: rows affected: %w", err)
+	}
+	return n > 0, nil
+}
+
+// MarkOnboardingFailedIfUnchanged marks a tenant_repo "failed" only
+// while it still holds the exact onboarding_state and provisioning_since
+// the caller just read. The admin resume pass needs this wider guard
+// than MarkOnboardingFailedIfProvisioning: a failure before the row
+// upsert (PVC, Lease, token, tenant load) leaves the row "pending"
+// with no attempt clock, while a failure after it leaves the row
+// "provisioning" with a fresh clock. Compare-and-set on both columns
+// means a completion callback flipping the row "ready" or a newer
+// attempt restamping the clock is never overwritten.
+func (s *Store) MarkOnboardingFailedIfUnchanged(ctx context.Context, tenantID, owner, name string, expected OnboardingState, since *time.Time) (bool, error) {
+	if tenantID == "" || owner == "" || name == "" || expected == "" {
+		return false, errors.New("store: MarkOnboardingFailedIfUnchanged: empty key or state")
+	}
+	if expected == OnboardingReady {
+		return false, nil
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE tenant_repos
+		SET onboarding_state = $1, provisioning_since = NULL
+		WHERE tenant_id = $2 AND owner = $3 AND name = $4
+			AND onboarding_state = $5
+			AND provisioning_since IS NOT DISTINCT FROM $6
+	`, string(OnboardingFailed), tenantID, owner, name, string(expected), nullTimePtr(since))
+	if err != nil {
+		return false, fmt.Errorf("store: mark onboarding failed if unchanged: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: mark onboarding failed if unchanged: rows affected: %w", err)
 	}
 	return n > 0, nil
 }

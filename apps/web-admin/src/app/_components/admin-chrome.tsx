@@ -7,12 +7,17 @@ import { AdminTopbar } from "./admin-topbar";
 
 /**
  * Renders the full admin console chrome (sidebar + topbar) on console
- * routes, while keeping `/login` standalone so unauthenticated visitors
+ * routes, while keeping `/login` and `/offline` standalone so visitors
  * do not see the platform sidebar or footer identity.
  */
 export function AdminChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "/";
-  if (pathname === "/login" || pathname === "/login/") {
+  if (
+    pathname === "/login" ||
+    pathname === "/login/" ||
+    pathname === "/offline" ||
+    pathname === "/offline/"
+  ) {
     return <>{children}</>;
   }
   return (

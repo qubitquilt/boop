@@ -29,6 +29,12 @@ import {
   renderReviewIdMarker,
   renderHeadShaMarker,
 } from "./github.ts";
+import {
+  DEGRADED_MARKER_PREFIX,
+  HTML_COMMENT_CLOSE,
+  renderDegradedMarker,
+} from "./github/markers.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 const ctx = {
   prOwner: "qubitquilt",
@@ -364,6 +370,70 @@ test("postReview posts summary with head-SHA marker", async () => {  let capture
   assert.match(captured.body, /## Boop review/);
   assert.match(captured.body, /!\[Confidence: High\]\(https:\/\/shieldcn\.dev\/badge\/Confidence-High-brightgreen\.svg\?size=xs\)/);
   assert.match(captured.body, /<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->/);
+});
+
+test("postReview stamps the degraded marker beside the head SHA (BOOP-1128)", async () => {
+  let captured: { body: string } | undefined;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => {
+      captured = args as { body: string };
+      return { data: {} };
+    },
+  });
+  await postReviewForLint(octokit, "## TL;DR\nCould not complete.", {
+    confidence: "low",
+    reviewNumber: 2,
+    degradedReason: "2 failed experts",
+  });
+  assert.ok(captured);
+  assert.match(captured.body, /<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->/);
+  assert.match(captured.body, /<!-- boop-review-degraded: 2 failed experts -->/);
+  assert.match(
+    captured.body,
+    /<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->\n<!-- boop-review-degraded: 2 failed experts -->/,
+    "the degraded marker must ride beside the head SHA marker",
+  );
+});
+
+test("postReview omits the degraded marker for a complete review (BOOP-1128)", async () => {
+  let captured: { body: string } | undefined;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => {
+      captured = args as { body: string };
+      return { data: {} };
+    },
+  });
+  await postReview(octokit, "## TL;DR\nLooks good.", 1, "high", ctx);
+  assert.ok(captured);
+  assert.match(captured.body, /<!-- boop-head-sha:/);
+  assert.doesNotMatch(captured.body, /boop-review-degraded/);
+});
+
+test("postReview emits the degraded marker for an empty-string reason (BOOP-1128)", async () => {
+  let captured: { body: string } | undefined;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => {
+      captured = args as { body: string };
+      return { data: {} };
+    },
+  });
+  await postReviewForLint(octokit, "## TL;DR\nCould not complete.", {
+    confidence: "low",
+    degradedReason: "",
+  });
+  assert.ok(captured);
+  assert.match(captured.body, /<!-- boop-review-degraded: incomplete -->/);
+});
+
+test("renderDegradedMarker cannot break out of the HTML comment (BOOP-1128)", () => {
+  const marker = renderDegradedMarker("2 failed experts\n--> ---> ----");
+  assert.ok(marker.startsWith(DEGRADED_MARKER_PREFIX));
+  assert.ok(marker.endsWith(HTML_COMMENT_CLOSE));
+  const body = marker.slice(DEGRADED_MARKER_PREFIX.length, -HTML_COMMENT_CLOSE.length);
+  assert.doesNotMatch(body, /[\r\n>]/, "newlines and > are stripped");
+  assert.doesNotMatch(body, /--/, "every dash pair is neutralized");
+  assert.equal(marker.split("<!--").length, 2, "one opening delimiter");
+  assert.equal(marker.split("-->").length, 2, "one closing delimiter");
 });
 
 test("postReview retries the summary POST on a transient 5xx (run 339 dead-egg)", async () => {
@@ -915,7 +985,7 @@ test("postInlineComments posts each comment in parallel", async () => {
     ctx,
     log,
   );
-  assert.deepEqual(order.sort(), ["a.ts", "b.ts", "c.ts"]);
+  assert.deepEqual(order.sort(compareCodeUnit), ["a.ts", "b.ts", "c.ts"]);
   assert.ok(maxInFlight >= 2, `expected concurrent invocations, got max=${maxInFlight}`);
   assert.ok(log.out.some((l) => /posted 3\/3 inline comments/.test(l.msg)));
 });
@@ -1277,7 +1347,7 @@ test("postInlineComments skips posting when a candidate key already exists (QUB-
     log,
   );
   // Only the two non-duplicate candidates were posted.
-  assert.deepEqual(posted.map((p) => p.path).sort(), ["b.ts", "c.ts"]);
+  assert.deepEqual(posted.map((p) => p.path).sort(compareCodeUnit), ["b.ts", "c.ts"]);
   // The log mentions the skip count.
   assert.ok(
     log.out.some((l) => /skipped 1\/3 inline comments \(already posted\)/.test(l.msg)),
@@ -2712,12 +2782,14 @@ function postReviewForLint(
     onLintReport?: (report: SummaryLintReport) => void;
     log?: ReturnType<typeof recordingLogger>;
     confidence?: "high" | "medium" | "low";
+    reviewNumber?: number;
+    degradedReason?: string | null;
   } = {},
 ): Promise<number | null> {
   return postReview(
     octokit,
     body,
-    1,
+    opts.reviewNumber ?? 1,
     opts.confidence ?? "low",
     ctx,
     opts.log ?? recordingLogger(),
@@ -2725,7 +2797,11 @@ function postReviewForLint(
     null,
     null,
     null,
-    { findings: opts.findings, onLintReport: opts.onLintReport },
+    {
+      findings: opts.findings,
+      onLintReport: opts.onLintReport,
+      degradedReason: opts.degradedReason,
+    },
   );
 }
 

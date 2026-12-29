@@ -551,7 +551,7 @@ Two rules:
 | `AppShell`                      | new      | 234px sidebar + main pane. The workspace switcher, primary nav, optional sections, usage card, and user row all live in this primitive. The admin console mounts it at its root layout; the tenant console mounts it in the tenant segment layout, so `/login` and the signup pages render without console chrome. |
 | `Topbar`                        | new      | 59px-tall breadcrumbs + right-side actions.                                                                                                                                                                                                                                                                        |
 | `Surface`, `SurfaceHeaderTitle` | new      | the standard card, over the shadcn `Card`. `tone="danger"` tints the title.                                                                                                                                                                                                                                        |
-| `Button`                        | new      | `primary` / `secondary` / `danger` / `ghost`, `sm` and `md`.                                                                                                                                                                                                                                                       |
+| `Button`                        | new      | `primary` / `secondary` / `danger` / `ghost`, `sm` and `md`; `loading` keeps the control at full strength with a spinner, `aria-busy`, and an optional `loadingLabel` swap.                                                                                                                                        |
 | `IconButton`                    | new      | 24×24 / 32×32 quiet icon button (`sm` / `md`), with an optional `active` toggle state that sets `aria-pressed`.                                                                                                                                                                                                    |
 | `Tabs`                          | new      | underline-style tabs with 1px accent indicator.                                                                                                                                                                                                                                                                    |
 | `EmptyState`                    | new      | title + description + action + optional image.                                                                                                                                                                                                                                                                     |
@@ -559,7 +559,7 @@ Two rules:
 | `KpiCard`                       | original | gradient card with an optional icon, a big mono value, a delta chip, and a sparkline.                                                                                                                                                                                                                              |
 | `RunStatusBadge`                | original | icon+label, status-coloured border; `audience` switches the operator wire words for the tenant's three live words.                                                                                                                                                                                                 |
 | `PrStatusBadge`                 | original | icon+label, filled per state; the tracked-PR review status, spec-keyed.                                                                                                                                                                                                                                            |
-| `DataTable`                     | original | bordered surface, header, Export-CSV button.                                                                                                                                                                                                                                                                       |
+| `DataTable`                     | original | bordered surface, header, Export-CSV button; `loading` renders skeleton rows inside the table frame while rows are empty, and keeps populated rows visible during a reload.                                                                                                                                        |
 | `CostTable`                     | original | the cost-shaped table.                                                                                                                                                                                                                                                                                             |
 | `SecretInput`                   | original | write-only password field.                                                                                                                                                                                                                                                                                         |
 | `TimeRangePicker`               | original | preset chips with the muted active state.                                                                                                                                                                                                                                                                          |
@@ -568,12 +568,10 @@ Two rules:
 | `SpendingBar`                   | new      | the spend/usage bar. Also the bar inside the `AppShell` usage card.                                                                                                                                                                                                                                                |
 | `Input`                         | new      | the text input.                                                                                                                                                                                                                                                                                                    |
 | `csv`                           | original | `toCsvMatrix` + `downloadCsvFile` utilities.                                                                                                                                                                                                                                                                       |     |
-| `AcceptanceStrip`               | new      | a goal's criteria, each one's result, the threshold it was measured against, and the confidence as a percentage (BOOP-552).                                                                                                                                                                                        |
+| `AcceptanceStrip`               | new      | a goal's criteria, each one's result, the threshold it was measured against, and the confidence as a percentage (BOOP-552, BOOP-556).                                                                                                                                                                              |
 
-Every row above is rendered somewhere in the three web surfaces except
-`AcceptanceStrip`, which ships in the package for the goal surfaces and
-has no console page yet (the shells count: `AppShell` is what uses
-`IconButton`). BOOP-495 deleted
+Every row above is rendered somewhere in the three web surfaces (the
+shells count: `AppShell` is what uses `IconButton`). BOOP-495 deleted
 the primitives no page reached (`BarChart`, `DonutLarge`, `DonutChart`,
 `ConfigForm`, `FilterPills`, `FindingRow`, `HealthRow`, `LangDot`,
 `MemberRow`, `RepoCard`, `ReviewRow`, `RoleGate`, `StatusDot`, `Toast`)
@@ -587,8 +585,10 @@ the consoles use `ToggleGroup` and the `active` state on `IconButton`.
 `AcceptanceStrip` (`packages/ui/src/acceptance-strip/`) renders a goal's
 criteria and how each one came out. It is a domain primitive: the same
 strip on both consoles is the point, so the threshold a result was
-measured against is shown the same way on both. No console page renders
-it yet.
+measured against is shown the same way on both. The tenant console
+renders it on the pull request hub, the run detail's Summary tab, and the
+goal's Progress tab (BOOP-556); each criterion's evidence is shown under
+the question and the question wraps rather than truncates at 390px.
 
 **The threshold is on the strip.** "Met" without the bar it cleared is a
 verdict the reader has to take on trust, so the measurement line carries

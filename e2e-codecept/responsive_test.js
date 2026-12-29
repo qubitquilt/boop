@@ -1,4 +1,13 @@
-import { RAIL_WIDTH, seeElementVisible, SIDEBAR_WIDTH, SURFACES, TYPE_FLOOR_PX, VIEWPORTS } from "./support.js";
+import {
+  openAdmin,
+  openTenant,
+  RAIL_WIDTH,
+  seeElementVisible,
+  SIDEBAR_WIDTH,
+  SURFACES,
+  TYPE_FLOOR_PX,
+  VIEWPORTS,
+} from "./support.js";
 
 /**
  * Responsive layout invariants — a port of e2e/10-responsive.spec.ts.
@@ -59,13 +68,15 @@ for (const [name, url] of [
     });
   });
 
-  Scenario(`${name} collapses to an icon rail on phone`, async ({ I }) => {
-    I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
-    I.amOnPage(`${url}/login`);
+  Scenario(`${name} collapses to an icon rail on tablet`, async ({ I }) => {
+    I.resizeWindow(VIEWPORTS.tablet.width, VIEWPORTS.tablet.height);
+    if (name === "admin") {
+      await openAdmin(I, "/");
+    } else {
+      await openTenant(I, { path: "/home" });
+    }
 
-    const railCount = await I.grabNumberOfVisibleElements("[data-boop-shell] aside");
-    if (railCount === 0) return;
-
+    await seeElementVisible(I, "[data-boop-shell] aside");
     await I.usePlaywrightTo("read the rail width", async ({ page }) => {
       const width = await page
         .locator("[data-boop-shell] aside")
@@ -76,6 +87,119 @@ for (const [name, url] of [
     I.dontSeeElement("[data-boop-shell] [data-boop-rail-hide]");
   });
 }
+
+const ADMIN_MOBILE_ROUTES = [
+  "/",
+  "/tenants",
+  "/tenants/acme",
+  "/runs",
+  "/runs/run-staged-1",
+  "/queue",
+  "/system",
+  "/audit",
+  "/settings",
+];
+
+for (const route of ADMIN_MOBILE_ROUTES) {
+  Scenario(`admin ${route} does not scroll sideways on phone`, async ({ I }) => {
+    I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+    await openAdmin(I, route);
+    await seeElementVisible(I, '[data-testid="boop-bottom-nav"]');
+
+    await I.usePlaywrightTo("measure horizontal overflow", async ({ page }) => {
+      const overflow = await page.evaluate(() => {
+        const de = document.documentElement;
+        return { scrollWidth: de.scrollWidth, clientWidth: de.clientWidth };
+      });
+      if (overflow.scrollWidth > overflow.clientWidth + 1) {
+        throw new Error(
+          `admin ${route} scrolls ${overflow.scrollWidth - overflow.clientWidth}px sideways`,
+        );
+      }
+    });
+  });
+}
+
+const TENANT_MOBILE_ROUTES = [
+  "/home",
+  "/prs",
+  "/prs/qubitquilt/boop/357",
+  "/runs",
+  "/runs/run-99",
+  "/reports",
+  "/billing",
+  "/audit",
+  "/settings",
+];
+
+for (const route of TENANT_MOBILE_ROUTES) {
+  Scenario(`tenant ${route} does not scroll sideways on phone`, async ({ I }) => {
+    I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+    await openTenant(I, { path: route });
+    await seeElementVisible(I, '[data-testid="boop-bottom-nav"]');
+
+    await I.usePlaywrightTo("measure horizontal overflow", async ({ page }) => {
+      const overflow = await page.evaluate(() => {
+        const de = document.documentElement;
+        return { scrollWidth: de.scrollWidth, clientWidth: de.clientWidth };
+      });
+      if (overflow.scrollWidth > overflow.clientWidth + 1) {
+        throw new Error(
+          `tenant ${route} scrolls ${overflow.scrollWidth - overflow.clientWidth}px sideways`,
+        );
+      }
+    });
+  });
+}
+
+Scenario("admin phone uses bottom nav and topbar menu drawer", async ({ I }) => {
+  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+  await openAdmin(I, "/");
+  I.dontSeeElement("[data-boop-shell] > aside");
+  await seeElementVisible(I, '[data-testid="boop-bottom-nav"]');
+  await seeElementVisible(I, '[data-testid="boop-topbar-menu-trigger"]');
+
+  I.click('[data-testid="boop-topbar-menu-trigger"]');
+  await seeElementVisible(I, '[data-slot="sheet-content"]');
+});
+
+Scenario("admin runs row opens run inspector in a drawer on phone", async ({ I }) => {
+  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+  await openAdmin(I, "/runs");
+
+  await I.usePlaywrightTo("tap run row and inspect drawer", async ({ page }) => {
+    await page.locator('tr:has-text("#357")').first().locator("td").nth(3).click({ timeout: 10000 });
+    await page.locator('[data-slot="sheet-content"] [data-testid="run-inspector"]').waitFor({
+      state: "visible",
+      timeout: 15000,
+    });
+    await page.locator('[data-testid="run-inspector-open"]').waitFor({
+      state: "visible",
+      timeout: 5000,
+    });
+  });
+});
+
+Scenario("tenant phone drawer exposes the interactive workspace switcher", async ({ I }) => {
+  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+  I.setCookie({ name: "boop_test_multi", value: "1", domain: "localhost", path: "/" });
+  await openTenant(I, { path: "/home" });
+  I.dontSeeElement("[data-boop-shell] > aside");
+  await seeElementVisible(I, '[data-testid="boop-bottom-nav"]');
+  await seeElementVisible(I, '[data-testid="boop-topbar-menu-trigger"]');
+
+  I.click('[data-testid="boop-topbar-menu-trigger"]');
+  await seeElementVisible(I, '[data-slot="sheet-content"]');
+
+  await I.usePlaywrightTo("switch workspace inside mobile drawer", async ({ page }) => {
+    await page
+      .locator('[data-slot="sheet-content"]')
+      .getByRole("button", { name: /Switch workspace/ })
+      .click();
+    await page.getByRole("menuitem", { name: /other-workspace/ }).click();
+    await page.waitForURL(/\/t\/other-workspace\/home$/, { timeout: 30000 });
+  });
+});
 
 Feature("Public site is centred");
 

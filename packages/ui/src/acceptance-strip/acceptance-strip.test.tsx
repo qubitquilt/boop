@@ -12,6 +12,7 @@ import {
   formatConfidence,
   type AcceptanceCriterion,
 } from "./index";
+import { TENANT_RUN_STATUS_LABELS, RUN_STATUS_LABELS } from "../run-status-badge";
 
 /**
  * The styleguide's dimension table.
@@ -171,8 +172,8 @@ describe("acceptance strip", () => {
     for (const name of dimensions) {
       expect(ACCEPTANCE_DIMENSION_LABELS[name]).toBeTruthy();
     }
-    expect(Object.keys(ACCEPTANCE_DIMENSION_LABELS).sort()).toEqual(
-      [...dimensions].sort(),
+    expect(Object.keys(ACCEPTANCE_DIMENSION_LABELS).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(
+      [...dimensions].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     );
   });
 
@@ -212,6 +213,73 @@ describe("acceptance strip", () => {
     expect(acceptanceCriterionId(criterion(), 1)).toBe(
       "ticket-completion-2",
     );
+  });
+
+  test("renders the evidence that decided a criterion", () => {
+    const html = renderToStaticMarkup(
+      <AcceptanceStrip
+        criteria={[
+          criterion({
+            confidence: 0.62,
+            evidence: [
+              "Two findings block the change.",
+              "Nil pointer dereference in handler",
+            ],
+          }),
+        ]}
+      />,
+    );
+    expect(html).toContain('data-testid="acceptance-evidence-ticket-completion"');
+    expect(html).toContain("Two findings block the change.");
+    expect(html).toContain("Nil pointer dereference in handler");
+  });
+
+  test("wraps question text rather than truncating at 390px", () => {
+    const longQuestion =
+      "Does the change deliver every requirement in the linked ticket, including the edge cases the workspace called out?";
+    const html = renderToStaticMarkup(
+      <AcceptanceStrip criteria={[criterion({ question: longQuestion })]} />,
+    );
+    expect(html).toContain(longQuestion);
+    // break-words lets a long question wrap inside a 390px column; no
+    // truncation or nowrap class on the question may silence it.
+    const questionTag = html.match(/<p[^>]*>[^<]*Does the change deliver every requirement/)?.[0];
+    expect(questionTag).toBeDefined();
+    expect(questionTag).toContain("break-words");
+    expect(questionTag).not.toMatch(/truncate|whitespace-nowrap|text-ellipsis/);
+  });
+
+  test("uses the shared outcome vocabulary, never the tenant run-state words", () => {
+    const html = renderToStaticMarkup(
+      <AcceptanceStrip
+        criteria={[
+          criterion({ dimension: "ticket-completion", confidence: 0.91 }),
+          criterion({ dimension: "code-correctness", confidence: 0.62 }),
+          criterion({
+            dimension: "change-clarity",
+            confidence: undefined,
+            question: "Can a reader follow the change?",
+          }),
+        ]}
+      />,
+    );
+    expect(html).toContain(">Met<");
+    expect(html).toContain("Not met");
+    expect(html).toContain("Not measured");
+    // The tenant's words for a run state describe a job, not a
+    // criterion's answer. They must never leak into the strip.
+    const tenantOnly = new Set(
+      Object.values(TENANT_RUN_STATUS_LABELS).filter(
+        (label) => !Object.values(RUN_STATUS_LABELS).includes(label),
+      ),
+    );
+    for (const word of tenantOnly) {
+      expect(html).not.toContain(word);
+    }
+    expect(tenantOnly.has("Starting")).toBe(true);
+    expect(tenantOnly.has("Waiting")).toBe(true);
+    expect(html).not.toContain("0.91");
+    expect(html).not.toContain("0.62");
   });
 
   test("renders nothing for an empty goal", () => {

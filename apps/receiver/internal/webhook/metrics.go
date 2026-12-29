@@ -18,13 +18,25 @@ package webhook
 //   boop_cost_usd_total{lens}                 Counter
 //   boop_reactions_total{tier,reaction_type}  Counter
 //   boop_bot_findings_total{bot}              Counter
+//   boop_review_total{tenant}                 Counter (terminal reviews)
+//   boop_review_success_total{tenant}         Counter (succeeded reviews)
+//   boop_job_submission_failures_total{failure_class} Counter
+//   boop_telemetry_rejected_total{endpoint,status_class} Counter
+//   boop_run_deadline_exceeded_total          Counter
 //
-// A future PR adds the build_info gauge + a
-// boop_failure_class_total counter that reads the runs
-// table's failure_class column. Today the per-run
-// counters come from the in-memory counters thread-safe
-// around Prometheus scrapes; aggregation over the full
-// runs table is the next step.
+// A future PR adds a boop_failure_class_total counter
+// that reads the runs table's failure_class column.
+// Today the per-run counters come from the in-memory
+// counters thread-safe around Prometheus scrapes;
+// aggregation over the full runs table is the next step.
+//
+// The four #872 SLO signals are pre-aggregated counters with
+// closed/bounded label vocabularies: tenant (slug/id only),
+// failure_class, telemetry endpoint and status_class. They
+// are counted at the receiver's real terminal/status/
+// telemetry paths and exposed for PrometheusRule alerts;
+// the scrape config and rules themselves live in
+// homelab-infra (see docs/operations.md).
 
 import (
 	"context"
@@ -63,20 +75,32 @@ type metricsCounters struct {
 	botFindingsByBot   map[string]uint64            // bot → count
 	runDurationsByLens map[string][]float64         // lens → durations (for histogram)
 
+	// #872 SLO counters. Keys are closed vocabularies or bounded
+	// tenant slugs — never PR titles, run ids, emails or secrets.
+	reviewTotalByTenant   map[string]uint64            // tenant → terminal reviews
+	reviewSuccessByTenant map[string]uint64            // tenant → succeeded reviews
+	submissionFailures    map[string]uint64            // failure_class → count
+	telemetryRejects      map[string]map[string]uint64 // endpoint → status_class → count
+	runDeadlineExceeded   uint64                       // active-deadline terminations
+
 	startedAt time.Time
 }
 
 func newMetricsCounters() *metricsCounters {
 	return &metricsCounters{
-		runsByLens:         make(map[string]map[string]uint64),
-		findingsByLens:     make(map[string]map[string]uint64),
-		findingsPosted:     make(map[string]map[string]uint64),
-		findingsRejected:   make(map[string]map[string]uint64),
-		costByLens:         make(map[string]float64),
-		reactionsByTier:    make(map[string]map[string]uint64),
-		botFindingsByBot:   make(map[string]uint64),
-		runDurationsByLens: make(map[string][]float64),
-		startedAt:          time.Now().UTC(),
+		runsByLens:            make(map[string]map[string]uint64),
+		findingsByLens:        make(map[string]map[string]uint64),
+		findingsPosted:        make(map[string]map[string]uint64),
+		findingsRejected:      make(map[string]map[string]uint64),
+		costByLens:            make(map[string]float64),
+		reactionsByTier:       make(map[string]map[string]uint64),
+		botFindingsByBot:      make(map[string]uint64),
+		runDurationsByLens:    make(map[string][]float64),
+		reviewTotalByTenant:   make(map[string]uint64),
+		reviewSuccessByTenant: make(map[string]uint64),
+		submissionFailures:    make(map[string]uint64),
+		telemetryRejects:      make(map[string]map[string]uint64),
+		startedAt:             time.Now().UTC(),
 	}
 }
 
@@ -153,6 +177,137 @@ func (m *metricsCounters) ObserveRunDuration(lens string, secs float64) {
 	}
 }
 
+// IncReviewTerminal records one distinct terminal review for a tenant,
+// incrementing boop_review_total always and boop_review_success_total
+// when the outcome succeeded. Two counters avoid division-by-zero/NaN
+// in the PromQL success ratio (see docs/operations.md).
+func (m *metricsCounters) IncReviewTerminal(tenant string, succeeded bool) {
+	t := boundedMetricLabel(tenant)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reviewTotalByTenant[t]++
+	if succeeded {
+		m.reviewSuccessByTenant[t]++
+	}
+}
+
+// IncJobSubmissionFailure records one failed Job submission by its
+// closed failure-class vocabulary. Unknown classes collapse to "other"
+// so a new error string can never inflate cardinality.
+func (m *metricsCounters) IncJobSubmissionFailure(class string) {
+	c := boundedSubmissionFailureClass(class)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.submissionFailures[c]++
+}
+
+// IncTelemetryReject records one rejected runner telemetry POST.
+// Both labels are normalised onto closed vocabularies here, so a raw
+// request path or an unexpected status can never enter a label.
+func (m *metricsCounters) IncTelemetryReject(endpoint, statusClass string) {
+	ep := telemetryMetricEndpoint(endpoint)
+	cls := statusClass
+	if cls != "4xx" && cls != "5xx" {
+		cls = "other"
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.telemetryRejects[ep] == nil {
+		m.telemetryRejects[ep] = make(map[string]uint64)
+	}
+	m.telemetryRejects[ep][cls]++
+}
+
+// IncRunDeadlineExceeded records one run terminated at its active Job
+// deadline (K8s DeadlineExceeded; 30 min default, tenant overrides
+// possible — BOOP-455).
+func (m *metricsCounters) IncRunDeadlineExceeded() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.runDeadlineExceeded++
+}
+
+const (
+	metricLabelUnknown = "(unknown)"
+	metricMaxLabelLen  = 64
+)
+
+// boundedMetricLabel keeps a label value safe for Prometheus text
+// exposition and bounded in cardinality: only [a-zA-Z0-9_.-] survive,
+// every run of quotes, backslashes, newlines, non-ASCII or spaces
+// collapses to a single '_', and the result is capped at
+// metricMaxLabelLen. An empty value becomes metricLabelUnknown. The
+// fixed vocabularies used for failure classes, endpoints and status
+// classes are already inside this alphabet; tenant ids are slugs and
+// land here as-is.
+func boundedMetricLabel(s string) string {
+	if s == "" {
+		return metricLabelUnknown
+	}
+	var b strings.Builder
+	lastUnderscore := false
+	for _, r := range s {
+		if b.Len() >= metricMaxLabelLen {
+			break
+		}
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.' {
+			b.WriteRune(r)
+			lastUnderscore = r == '_'
+		} else if !lastUnderscore {
+			b.WriteByte('_')
+			lastUnderscore = true
+		}
+	}
+	out := b.String()
+	if out == "" || out == "_" {
+		return metricLabelUnknown
+	}
+	return out
+}
+
+// boundedSubmissionFailureClass keeps the failure_class label inside
+// the closed #872 vocabulary.
+func boundedSubmissionFailureClass(class string) string {
+	switch class {
+	case submissionFailIntent, submissionFailBuildSpec, submissionFailEmptySkillSet,
+		submissionFailCredentials, submissionFailProfile, submissionFailStore,
+		submissionFailLease, submissionFailCreateJob, submissionFailSecret,
+		submissionFailWorkflowEnqueue:
+		return class
+	default:
+		return submissionFailOther
+	}
+}
+
+// telemetryMetricEndpoint maps a request path onto the closed set of
+// runner telemetry endpoints. The run id in the URL never enters a
+// label.
+func telemetryMetricEndpoint(path string) string {
+	tail := path
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		tail = path[i+1:]
+	}
+	switch tail {
+	case "telemetry", "status", "stages", "heartbeat", "lens_telemetry", "stats":
+		return tail
+	default:
+		return "other"
+	}
+}
+
+// metricStatusClass maps an HTTP status onto its bounded class.
+func metricStatusClass(status int) string {
+	switch {
+	case status >= 400 && status < 500:
+		return "4xx"
+	case status >= 500 && status < 600:
+		return "5xx"
+	default:
+		return "other"
+	}
+}
+
 // Prometheus exposition. Each metric block is the
 // "# TYPE name kind" line followed by per-label-sample
 // lines. Empty metrics are omitted (no zero rows).
@@ -216,6 +371,39 @@ func (m *metricsCounters) WriteProm(w http.ResponseWriter) {
 	for _, bot := range sortedKeysUint(m.botFindingsByBot) {
 		fmt.Fprintf(w, "boop_bot_findings_total{bot=%q} %d\n", bot, m.botFindingsByBot[bot])
 	}
+
+	// #872 SLO signals. Labeled counters omit empty rows (matching the
+	// rest of this exposition); the single-series deadline counter is
+	// always present so rate() has a monotonic baseline from boot.
+	fmt.Fprintln(w, "# HELP boop_review_total Total terminal reviews by tenant")
+	fmt.Fprintln(w, "# TYPE boop_review_total counter")
+	for _, tenant := range sortedKeys(m.reviewTotalByTenant) {
+		fmt.Fprintf(w, "boop_review_total{tenant=%q} %d\n", tenant, m.reviewTotalByTenant[tenant])
+	}
+
+	fmt.Fprintln(w, "# HELP boop_review_success_total Total succeeded reviews by tenant")
+	fmt.Fprintln(w, "# TYPE boop_review_success_total counter")
+	for _, tenant := range sortedKeys(m.reviewSuccessByTenant) {
+		fmt.Fprintf(w, "boop_review_success_total{tenant=%q} %d\n", tenant, m.reviewSuccessByTenant[tenant])
+	}
+
+	fmt.Fprintln(w, "# HELP boop_job_submission_failures_total Job submission failures by failure class")
+	fmt.Fprintln(w, "# TYPE boop_job_submission_failures_total counter")
+	for _, class := range sortedKeys(m.submissionFailures) {
+		fmt.Fprintf(w, "boop_job_submission_failures_total{failure_class=%q} %d\n", class, m.submissionFailures[class])
+	}
+
+	fmt.Fprintln(w, "# HELP boop_telemetry_rejected_total Rejected runner telemetry POSTs by endpoint and status class")
+	fmt.Fprintln(w, "# TYPE boop_telemetry_rejected_total counter")
+	for _, ep := range sortedKeys(m.telemetryRejects) {
+		for _, cls := range sortedKeys(m.telemetryRejects[ep]) {
+			fmt.Fprintf(w, "boop_telemetry_rejected_total{endpoint=%q,status_class=%q} %d\n", ep, cls, m.telemetryRejects[ep][cls])
+		}
+	}
+
+	fmt.Fprintln(w, "# HELP boop_run_deadline_exceeded_total Runs terminated at the active Job deadline")
+	fmt.Fprintln(w, "# TYPE boop_run_deadline_exceeded_total counter")
+	fmt.Fprintf(w, "boop_run_deadline_exceeded_total %d\n", m.runDeadlineExceeded)
 
 	// Histogram for run duration. Five buckets in seconds.
 	fmt.Fprintln(w, "# HELP boop_run_duration_seconds Run wall-clock duration by lens (succeeded runs only)")

@@ -458,8 +458,14 @@ Scenario("each tab switch fetches only that tab's upstream reads", async ({ I })
   await fetch(`${MOCK_RECEIVER}/mock/requests/reset`, { method: "POST" });
   await openTenant(I, { path: "/runs/run-99" });
   await seeTextLoose(I, "Review summary");
+  // BOOP-556: the mock fixture must actually serve the strip the Summary
+  // tab renders, not just satisfy the request log.
+  I.seeElement('[data-testid="acceptance-strip"]');
 
-  // The open-time set: the run plus the summary tab's three slices.
+  // The open-time set: the run plus the summary tab's slices. BOOP-479
+  // pins that opening a run fetches only the active (default) tab's
+  // reads; BOOP-556 (#1066) adds /acceptance-results to that set because
+  // the Summary tab renders the shared acceptance strip server-side.
   await expectRunRequests({
     label: "the run open",
     expect: [
@@ -467,6 +473,7 @@ Scenario("each tab switch fetches only that tab's upstream reads", async ({ I })
       `${runBase}/summary`,
       `${runBase}/findings`,
       `${runBase}/telemetry`,
+      `${runBase}/acceptance-results`,
     ],
     forbid: [`${runBase}/feedback`, `${runBase}/artifacts`],
   });
