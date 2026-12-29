@@ -25,12 +25,7 @@ export function SwPrecacheWarning() {
   return (
     <div
       role="alert"
-      style={{
-        padding: "0.5rem 1rem",
-        background: "var(--boop-surface-3)",
-        color: "var(--boop-fg)",
-        borderBottom: "1px solid var(--boop-border)",
-      }}
+      className="border-b border-border bg-muted px-4 py-2 text-foreground"
     >
       Offline fallback may be stale: failed to refresh {failures.join(", ")}.
     </div>
