@@ -369,6 +369,35 @@ test("getTenantGoalPlan fetches /api/tenants/{id}/goals/{goalId}/plan and handle
   assert.equal(calls[1].url, "http://receiver/api/tenants/acme%20corp/goals/goal%2F1/plan");
 });
 
+test("listTenantThemeKnowledge hits the theme knowledge route and encodes both segments", async () => {
+  const entry = {
+    id: "entry-1",
+    tenant_id: "acme",
+    theme_id: "auth/1",
+    run_id: "run-1",
+    ticket_id: "ticket-1",
+    pr_ref: "qubitquilt/boop#42",
+    body: "Token refresh retries on 401.",
+    impact: "Cut refresh failures.",
+    confidence: 0.85,
+    learned_at: "2026-12-24T09:00:00Z",
+  };
+  const { impl, calls } = fakeFetch(() => ({
+    status: 200,
+    body: JSON.stringify({ entries: [entry] }),
+  }));
+  const client = new TenantApiClient("http://receiver", impl);
+  const got = await client.listTenantThemeKnowledge("acme corp", "auth/1");
+  assert.equal(calls[0].method, "GET");
+  assert.equal(
+    calls[0].url,
+    "http://receiver/api/tenants/acme%20corp/themes/auth%2F1/knowledge",
+  );
+  assert.equal(got.entries.length, 1);
+  assert.equal(got.entries[0].run_id, "run-1");
+  assert.equal(got.entries[0].ticket_id, "ticket-1");
+});
+
 // Keep the generated-schema reference honest: the shared
 // types compile against the wire shapes the screens read.
 type _Repo = components["schemas"]["TenantRepo"];

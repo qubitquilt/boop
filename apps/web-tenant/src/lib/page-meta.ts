@@ -47,6 +47,9 @@ export function tenantMetaFor(pathname: string): PageMeta {
   if (seg.startsWith("/goals/")) {
     return { eyebrow: "Goals", title: "Goal detail" };
   }
+  if (seg.startsWith("/knowledge/")) {
+    return { eyebrow: "Knowledge", title: "Theme detail" };
+  }
   if (seg.startsWith("/tickets/")) {
     return { eyebrow: "Tickets", title: "Ticket detail" };
   }
