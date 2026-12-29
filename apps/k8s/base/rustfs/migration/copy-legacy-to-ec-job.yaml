@@ -74,8 +74,10 @@ spec:
       # attempt's log stays exportable until the Job's TTL.
       restartPolicy: Never
       # No K8s API verbs: the script talks only S3 HTTP to RustFS.
-      # Reuse the bootstrap Job's ServiceAccount for that reason.
+      # Reuse the bootstrap Job's ServiceAccount for that reason, without
+      # mounting a token the script never reads.
       serviceAccountName: rustfs-bootstrap
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -134,9 +136,13 @@ spec:
             requests:
               cpu: 250m
               memory: 256Mi
+              # The scratch emptyDir at /tmp holds each downloaded object
+              # until its put-object finishes.
+              ephemeral-storage: 1Gi
             limits:
               cpu: "1"
               memory: 1Gi
+              ephemeral-storage: 2Gi
           volumeMounts:
             - name: scratch
               mountPath: /tmp
