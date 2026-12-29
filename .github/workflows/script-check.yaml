@@ -14,6 +14,8 @@ on:
       # the job it edits — every other workflow here watches its own
       # file for the same reason.
       - '.github/workflows/script-check.yaml'
+      # #876: board-drift-guard.yaml carries the env wiring for the drift guard.
+      - '.github/workflows/board-drift-guard.yaml'
       # BOOP-378: release.yaml is the consumer of the release scripts;
       # a change to it should rerun their contract tests too.
       - '.github/workflows/release.yaml'
@@ -41,6 +43,7 @@ on:
       - 'apps/k8s/base/rustfs/tests/**'
       - 'apps/web-site/public/install.sh'
       - '.github/workflows/script-check.yaml'
+      - '.github/workflows/board-drift-guard.yaml'
       - '.github/workflows/release.yaml'
       - '.github/workflows/sync-image-digests.yaml'
       - '.github/workflows/sync-pin-review-arm.yaml'
@@ -97,6 +100,8 @@ jobs:
         run: bash .github/scripts/test-check-image-pins.sh
       - name: stranded-stack-guard contract test
         run: bash .github/scripts/test-ci-stranded-stack-guard.sh
+      - name: board drift guard contract test
+        run: bash .github/scripts/test-ci-board-drift-guard.sh
       - name: sonarqube-config contract test
         run: bash .github/scripts/test-sonarqube-config.sh
       - name: sonarqube-prereqs contract test
@@ -124,6 +129,7 @@ jobs:
           shellcheck .github/scripts/ci-workflow-guard.sh .github/scripts/test-ci-workflow-guard.sh
           shellcheck .github/scripts/verify-image-digest.sh .github/scripts/test-verify-image-digest.sh
           shellcheck .github/scripts/ci-stranded-stack-guard.sh .github/scripts/test-ci-stranded-stack-guard.sh
+          shellcheck .github/scripts/ci-board-drift-guard.sh .github/scripts/test-ci-board-drift-guard.sh
           shellcheck .github/scripts/sonarqube-config.sh .github/scripts/test-sonarqube-config.sh
           shellcheck .github/scripts/sonarqube-prereqs.sh .github/scripts/test-sonarqube-prereqs.sh
           shellcheck .github/scripts/sonarqube-gate-report.sh
