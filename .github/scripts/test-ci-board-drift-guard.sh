@@ -25,13 +25,13 @@ fail() {
   exit 1
 }
 
-assert_contains() {
+assert_file_contains() {
   grep -Fq -- "$2" "$1" || fail "$3 (missing: $2)"
 }
-assert_says() {
+assert_output_contains() {
   grep -Fq -- "$2" <<< "$1" || fail "$3 (missing: $2)"
 }
-assert_absent() {
+assert_file_absent() {
   if grep -Fq -- "$2" "$1"; then fail "$3 (unexpected: $2)"; fi
 }
 
@@ -196,12 +196,13 @@ grep -Fq "unsupported GET" <<< "${err}" \
 echo "ok: fake gh fails closed on unknown endpoints"
 
 # --- 2. Clean run is silent ----------------------------------------------
-# #876 is open, #846/#1173/#741/#625 are Done. The branch and merged PR
-# reference only open/Done-safe tickets, and the recent dirty worktree is
+# BOOP-77 maps to open issue #1121; #846/#1173/#741/#625 are Done. The
+# merged PR closes Done ticket #846, and the recent dirty worktree is
 # under a day old.
 make_fixture "clean"
 cat > "${work}/fixtures/clean/issues.json" <<'JSON'
 [
+  {"number": 1121, "state": "open", "labels": [], "pull_request": null},
   {"number": 876, "state": "open", "labels": [], "pull_request": null},
   {"number": 846, "state": "closed", "labels": [], "pull_request": null},
   {"number": 1173, "state": "closed", "labels": [], "pull_request": null},
@@ -210,7 +211,7 @@ cat > "${work}/fixtures/clean/issues.json" <<'JSON'
 ]
 JSON
 cat > "${work}/fixtures/clean/branches.json" <<'JSON'
-[{"name": "main"}, {"name": "boop-876-clean-run"}]
+[{"name": "main"}, {"name": "BOOP-77-sibling-tests"}]
 JSON
 cat > "${work}/fixtures/clean/pulls.json" <<'JSON'
 [
@@ -221,7 +222,7 @@ JSON
 make_repo "clean"
 add_worktree "${REPO_DIR}" "fresh" "dirty-recent"
 out="$(run_guard "clean" "${REPO_DIR}")"
-assert_says "${out}" "no board/repo drift found" "clean run did not report clean"
+assert_output_contains "${out}" "no board/repo drift found" "clean run did not report clean"
 [ ! -s "${MUTATIONS_LOG}" ] || fail "clean run wrote to GitHub: $(cat "${MUTATIONS_LOG}")"
 echo "ok: clean run is silent"
 
@@ -236,41 +237,44 @@ cat > "${work}/fixtures/branches/branches.json" <<'JSON'
 ]
 JSON
 make_repo "branches"
-out="$(run_guard "branches" "${REPO_DIR}")"
-assert_contains "${CAPTURE_FILE}" "## Remote branches for Done tickets" "branch section missing"
-assert_contains "${CAPTURE_FILE}" "[\`boop-482-prompt-agent\`](https://github.com/qubitquilt/boop/tree/boop-482-prompt-agent)" "branch link missing"
-assert_contains "${CAPTURE_FILE}" "[BOOP-482](https://github.com/qubitquilt/boop/issues/846)" "alias ticket link missing"
-assert_contains "${CAPTURE_FILE}" "[BOOP-210](https://github.com/qubitquilt/boop/issues/1173)" "legacy BOOP branch link missing"
-assert_absent "${CAPTURE_FILE}" "boop-876-still-open" "open-ticket branch was reported"
+run_guard "branches" "${REPO_DIR}"
+assert_file_contains "${CAPTURE_FILE}" "## Remote branches for Done tickets" "branch section missing"
+assert_file_contains "${CAPTURE_FILE}" "[\`boop-482-prompt-agent\`](https://github.com/qubitquilt/boop/tree/boop-482-prompt-agent)" "branch link missing"
+assert_file_contains "${CAPTURE_FILE}" "[BOOP-482](https://github.com/qubitquilt/boop/issues/846)" "alias ticket link missing"
+assert_file_contains "${CAPTURE_FILE}" "[BOOP-210](https://github.com/qubitquilt/boop/issues/1173)" "legacy BOOP branch link missing"
+assert_file_contains "${CAPTURE_FILE}" "## Unmapped legacy ticket ids (not checked)" "unmapped section missing"
+assert_file_contains "${CAPTURE_FILE}" "1 legacy reference(s)" "unmapped count missing"
+assert_file_contains "${CAPTURE_FILE}" "- BOOP-876" "unmapped legacy id missing"
+assert_file_absent "${CAPTURE_FILE}" "https://github.com/qubitquilt/boop/issues/876" "unmapped id was falsely linked to an issue"
 [ "$(wc -l < "${MUTATIONS_LOG}")" -eq 1 ] || fail "expected one POST, got: $(cat "${MUTATIONS_LOG}")"
 grep -qx 'POST repos/qubitquilt/boop/issues' "${MUTATIONS_LOG}" \
   || fail "findings did not create an issue: $(cat "${MUTATIONS_LOG}")"
-echo "ok: branches for Done tickets detected with links"
+echo "ok: branches for Done tickets detected with links; unmapped ids surfaced"
 
 # --- 4. Worktrees with uncommitted changes older than a day ---------------
 make_fixture "dirty"
 make_repo "dirty"
 add_worktree "${REPO_DIR}" "stale-dirty" "dirty-old"
 add_worktree "${REPO_DIR}" "fresh-dirty" "dirty-recent"
-out="$(run_guard "dirty" "${REPO_DIR}")"
-assert_contains "${CAPTURE_FILE}" "## Worktrees with uncommitted changes older than a day" "dirty section missing"
-assert_contains "${CAPTURE_FILE}" "wt-stale-dirty" "old dirty worktree not named"
-assert_contains "${CAPTURE_FILE}" "branch \`stale-dirty\`" "old dirty worktree branch not named"
-assert_absent "${CAPTURE_FILE}" "fresh-dirty" "recent dirty worktree was reported"
+run_guard "dirty" "${REPO_DIR}"
+assert_file_contains "${CAPTURE_FILE}" "## Worktrees with uncommitted changes older than a day" "dirty section missing"
+assert_file_contains "${CAPTURE_FILE}" "wt-stale-dirty" "old dirty worktree not named"
+assert_file_contains "${CAPTURE_FILE}" "branch \`stale-dirty\`" "old dirty worktree branch not named"
+assert_file_absent "${CAPTURE_FILE}" "fresh-dirty" "recent dirty worktree was reported"
 echo "ok: day-old uncommitted worktree detected, recent one ignored"
 
 # --- 5. Prunable worktrees -----------------------------------------------
 make_fixture "prunable"
 make_repo "prunable"
 add_worktree "${REPO_DIR}" "gone-branch" "prunable"
-out="$(run_guard "prunable" "${REPO_DIR}")"
-assert_contains "${CAPTURE_FILE}" "## Prunable worktrees" "prunable section missing"
-assert_contains "${CAPTURE_FILE}" "wt-gone-branch" "prunable worktree not named"
-assert_contains "${CAPTURE_FILE}" "branch \`gone-branch\`" "prunable branch not named"
-assert_contains "${CAPTURE_FILE}" "git worktree prune" "no prune instruction"
+run_guard "prunable" "${REPO_DIR}"
+assert_file_contains "${CAPTURE_FILE}" "## Prunable worktrees" "prunable section missing"
+assert_file_contains "${CAPTURE_FILE}" "wt-gone-branch" "prunable worktree not named"
+assert_file_contains "${CAPTURE_FILE}" "branch \`gone-branch\`" "prunable branch not named"
+assert_file_contains "${CAPTURE_FILE}" "git worktree prune" "no prune instruction"
 echo "ok: prunable worktree detected"
 
-# --- 6. Merged PRs referencing tickets that are not Done ------------------
+# --- 6a. Merged PRs referencing tickets that are not Done -----------------
 make_fixture "prs"
 cat > "${work}/fixtures/prs/issues.json" <<'JSON'
 [
@@ -280,16 +284,30 @@ cat > "${work}/fixtures/prs/issues.json" <<'JSON'
 JSON
 cat > "${work}/fixtures/prs/pulls.json" <<'JSON'
 [
-  {"number": 877, "title": "docs: slice for #876", "body": "Part of #876. Runs alongside BOOP-482.", "html_url": "https://github.com/qubitquilt/boop/pull/877", "merged_at": "2026-12-20T00:00:00Z"}
+  {"number": 877, "title": "docs: slice", "body": "Closes #876. Runs alongside BOOP-482.", "html_url": "https://github.com/qubitquilt/boop/pull/877", "merged_at": "2026-12-20T00:00:00Z"}
 ]
 JSON
 make_repo "prs"
-out="$(run_guard "prs" "${REPO_DIR}")"
-assert_contains "${CAPTURE_FILE}" "## Merged PRs referencing tickets that are not Done" "PR section missing"
-assert_contains "${CAPTURE_FILE}" "[#877](https://github.com/qubitquilt/boop/pull/877)" "PR link missing"
-assert_contains "${CAPTURE_FILE}" "[issue #876](https://github.com/qubitquilt/boop/issues/876)" "ticket link missing"
-assert_absent "${CAPTURE_FILE}" "BOOP-482" "Done alias reference was reported as drift"
+run_guard "prs" "${REPO_DIR}"
+assert_file_contains "${CAPTURE_FILE}" "## Merged PRs referencing tickets that are not Done" "PR section missing"
+assert_file_contains "${CAPTURE_FILE}" "[#877](https://github.com/qubitquilt/boop/pull/877)" "PR link missing"
+assert_file_contains "${CAPTURE_FILE}" "[issue #876](https://github.com/qubitquilt/boop/issues/876)" "ticket link missing"
+assert_file_absent "${CAPTURE_FILE}" "BOOP-482" "Done alias reference was reported as drift"
 echo "ok: merged PR referencing a not-Done ticket detected"
+
+# --- 6b. A `Part of #NNN` slice PR is not drift ---------------------------
+make_fixture "part-of"
+cp "${work}/fixtures/prs/issues.json" "${work}/fixtures/part-of/issues.json"
+cat > "${work}/fixtures/part-of/pulls.json" <<'JSON'
+[
+  {"number": 880, "title": "docs: slice", "body": "Part of #876 (PART OF: #876).", "html_url": "https://github.com/qubitquilt/boop/pull/880", "merged_at": "2026-12-20T00:00:00Z"}
+]
+JSON
+make_repo "part-of"
+out="$(run_guard "part-of" "${REPO_DIR}")"
+assert_output_contains "${out}" "no board/repo drift found" "Part of slice PR was reported as drift"
+[ ! -s "${MUTATIONS_LOG}" ] || fail "Part of slice PR wrote to GitHub: $(cat "${MUTATIONS_LOG}")"
+echo "ok: Part of #NNN slice PR excluded from drift"
 
 # --- 7. Mixed findings produce one report with all links ------------------
 make_fixture "mixed"
@@ -304,27 +322,27 @@ cat > "${work}/fixtures/mixed/branches.json" <<'JSON'
 JSON
 cat > "${work}/fixtures/mixed/pulls.json" <<'JSON'
 [
-  {"number": 877, "title": "docs: slice (#876)", "body": "Part of #876", "html_url": "https://github.com/qubitquilt/boop/pull/877", "merged_at": "2026-12-20T00:00:00Z"}
+  {"number": 877, "title": "docs: slice", "body": "Closes #876", "html_url": "https://github.com/qubitquilt/boop/pull/877", "merged_at": "2026-12-20T00:00:00Z"}
 ]
 JSON
 make_repo "mixed"
 add_worktree "${REPO_DIR}" "mixed-old" "dirty-old"
 add_worktree "${REPO_DIR}" "mixed-gone" "prunable"
-out="$(run_guard "mixed" "${REPO_DIR}")"
+run_guard "mixed" "${REPO_DIR}"
 for header in \
   '## Remote branches for Done tickets' \
   '## Worktrees with uncommitted changes older than a day' \
   '## Prunable worktrees' \
   '## Merged PRs referencing tickets that are not Done'; do
-  assert_contains "${CAPTURE_FILE}" "${header}" "mixed report missing ${header}"
+  assert_file_contains "${CAPTURE_FILE}" "${header}" "mixed report missing ${header}"
 done
-assert_contains "${CAPTURE_FILE}" "https://github.com/qubitquilt/boop/tree/boop-482-prompt-agent" "branch link missing"
-assert_contains "${CAPTURE_FILE}" "https://github.com/qubitquilt/boop/issues/846" "ticket link missing"
-assert_contains "${CAPTURE_FILE}" "https://github.com/qubitquilt/boop/pull/877" "PR link missing"
-assert_contains "${CAPTURE_FILE}" "https://github.com/qubitquilt/boop/issues/876" "open ticket link missing"
-assert_contains "${CAPTURE_FILE}" "wt-mixed-old" "dirty worktree missing"
-assert_contains "${CAPTURE_FILE}" "wt-mixed-gone" "prunable worktree missing"
-assert_contains "${CAPTURE_FILE}" "Board-side checks" "board-half note missing"
+assert_file_contains "${CAPTURE_FILE}" "https://github.com/qubitquilt/boop/tree/boop-482-prompt-agent" "branch link missing"
+assert_file_contains "${CAPTURE_FILE}" "https://github.com/qubitquilt/boop/issues/846" "ticket link missing"
+assert_file_contains "${CAPTURE_FILE}" "https://github.com/qubitquilt/boop/pull/877" "PR link missing"
+assert_file_contains "${CAPTURE_FILE}" "https://github.com/qubitquilt/boop/issues/876" "open ticket link missing"
+assert_file_contains "${CAPTURE_FILE}" "wt-mixed-old" "dirty worktree missing"
+assert_file_contains "${CAPTURE_FILE}" "wt-mixed-gone" "prunable worktree missing"
+assert_file_contains "${CAPTURE_FILE}" "Board-side checks" "board-half note missing"
 [ "$(wc -l < "${MUTATIONS_LOG}")" -eq 1 ] || fail "mixed findings did not use one issue: $(cat "${MUTATIONS_LOG}")"
 echo "ok: mixed findings in one report with links"
 
@@ -345,7 +363,9 @@ cp "${CAPTURE_FILE}" "${work}/first-body.md"
 run_guard "update" "${REPO_DIR}" >/dev/null
 cp "${MUTATIONS_LOG}" "${work}/patch2.log"
 cp "${CAPTURE_FILE}" "${work}/second-body.md"
-cmp -s "${work}/first-body.md" "${work}/second-body.md" \
+# Ignore only the UTC date line stamped into the header.
+diff -u <(sed '/^Weekly repository-side drift guard for /d' "${work}/first-body.md") \
+        <(sed '/^Weekly repository-side drift guard for /d' "${work}/second-body.md") \
   || fail "repeated runs did not produce an identical report body"
 for log in patch1 patch2; do
   [ "$(wc -l < "${work}/${log}.log")" -eq 1 ] \
@@ -365,8 +385,75 @@ err="$(run_guard "broken" "${REPO_DIR}" 2>&1)"
 rc=$?
 set -e
 [ "${rc}" -eq 2 ] || fail "broken gh should exit 2, got ${rc}: ${err}"
-assert_says "${err}" "gh api repos/qubitquilt/boop/pulls?state=closed&per_page=100 failed" "failure was unnamed"
+assert_output_contains "${err}" "gh api repos/qubitquilt/boop/pulls?state=closed&per_page=100 failed" "failure was unnamed"
+assert_output_contains "${err}" "::error::" "fatal did not annotate the Actions log"
 [ ! -s "${MUTATIONS_LOG}" ] || fail "a failed lookup still wrote an issue"
-echo "ok: failed lookup exits 2 and writes nothing"
+echo "ok: failed lookup exits 2, annotates, and writes nothing"
+
+# --- 10a. Open issue with status:done label is Done -----------------------
+make_fixture "status-done"
+cat > "${work}/fixtures/status-done/issues.json" <<'JSON'
+[
+  {"number": 846, "state": "open", "labels": [{"name": "status:done"}], "pull_request": null}
+]
+JSON
+cat > "${work}/fixtures/status-done/branches.json" <<'JSON'
+[{"name": "boop-482-prompt-agent"}]
+JSON
+make_repo "status-done"
+run_guard "status-done" "${REPO_DIR}"
+assert_file_contains "${CAPTURE_FILE}" "## Remote branches for Done tickets" "status:done issue not treated as Done"
+assert_file_contains "${CAPTURE_FILE}" "[BOOP-482](https://github.com/qubitquilt/boop/issues/846)" "status:done branch link missing"
+echo "ok: status:done label on an open issue is treated as Done"
+
+# --- 10b. Entries with pull_request set are excluded from the catalog -----
+make_fixture "pr-entry"
+cat > "${work}/fixtures/pr-entry/issues.json" <<'JSON'
+[
+  {"number": 876, "state": "closed", "labels": [], "pull_request": {"url": "https://api.github.com/repos/qubitquilt/boop/pulls/876"}}
+]
+JSON
+cat > "${work}/fixtures/pr-entry/pulls.json" <<'JSON'
+[
+  {"number": 876, "title": "feature (#876)", "body": "Closes #876", "html_url": "https://github.com/qubitquilt/boop/pull/876", "merged_at": "2026-12-20T00:00:00Z"}
+]
+JSON
+make_repo "pr-entry"
+out="$(run_guard "pr-entry" "${REPO_DIR}")"
+assert_output_contains "${out}" "no board/repo drift found" "pull_request entry leaked into the issue catalog"
+[ ! -s "${MUTATIONS_LOG}" ] || fail "PR-shaped issue entry wrote to GitHub"
+echo "ok: pull_request entries excluded from the issue catalog"
+
+# --- 10c. Unmapped modern boop-<n> branch is reported, not linked ---------
+make_fixture "unmapped-modern"
+cat > "${work}/fixtures/unmapped-modern/issues.json" <<'JSON'
+[
+  {"number": 1600, "state": "closed", "labels": [], "pull_request": null}
+]
+JSON
+cat > "${work}/fixtures/unmapped-modern/branches.json" <<'JSON'
+[{"name": "boop-1600-modern"}]
+JSON
+make_repo "unmapped-modern"
+run_guard "unmapped-modern" "${REPO_DIR}"
+assert_file_contains "${CAPTURE_FILE}" "## Unmapped legacy ticket ids (not checked)" "unmapped section missing"
+assert_file_contains "${CAPTURE_FILE}" "1 legacy reference(s)" "unmapped count missing"
+assert_file_contains "${CAPTURE_FILE}" "- BOOP-1600" "unmapped id missing"
+assert_file_absent "${CAPTURE_FILE}" "## Remote branches for Done tickets" "unmapped branch was reported as Done drift"
+assert_file_absent "${CAPTURE_FILE}" "https://github.com/qubitquilt/boop/issues/1600" "unmapped id was falsely linked to issue #1600"
+echo "ok: unmapped modern boop-<n> branch surfaced without a false link"
+
+# --- 10d. A ref naming a non-existent issue is skipped --------------------
+make_fixture "missing-issue"
+cat > "${work}/fixtures/missing-issue/pulls.json" <<'JSON'
+[
+  {"number": 881, "title": "fix: unrelated", "body": "Closes #99999", "html_url": "https://github.com/qubitquilt/boop/pull/881", "merged_at": "2026-12-20T00:00:00Z"}
+]
+JSON
+make_repo "missing-issue"
+out="$(run_guard "missing-issue" "${REPO_DIR}")"
+assert_output_contains "${out}" "no board/repo drift found" "non-existent issue ref was reported"
+[ ! -s "${MUTATIONS_LOG}" ] || fail "non-existent issue ref wrote to GitHub"
+echo "ok: ref to a non-existent issue skipped"
 
 echo "all ci-board-drift-guard tests passed"
