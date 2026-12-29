@@ -82,9 +82,27 @@ const ALLOW = /boop-allow-source-lint(?:\s*:\s*([\w-]+))?/;
 /** Where a CSSProperties object begins: a JSX `style=` or a typed literal. */
 const STYLE_START = /\bstyle\s*=\s*\{\s*\{?|\bCSSProperties\s*=\s*\{/;
 
-/** A CSS declaration whose value hard-codes `px` or a hex colour. */
-const RAW_STYLE_VALUE =
-  /(?:^|[{\s;,])['"]?[a-z-]+['"]?\s*:\s*[^;}\n]*?(?:\b\d+(?:\.\d+)?px\b|#[0-9a-fA-F]{3,8}\b)/i;
+/** A `px` length or hex colour inside one CSS declaration value. */
+const PX_VALUE = /\b\d+(?:\.\d+)?px\b/i;
+const HEX_VALUE = /#[0-9a-fA-F]{3,8}\b/;
+
+/**
+ * Does one line carry a CSS declaration with a hard-coded `px` or hex value?
+ *
+ * Splitting on declaration boundaries once and testing each value with
+ * single-pass patterns keeps the scan linear (Sonar typescript:S8786);
+ * one regex with optional quotes and a lazy value wildcard backtracks
+ * super-linearly on long style lines.
+ */
+function hasRawStyleValue(line: string): boolean {
+  for (const part of line.split(/[{};,]/)) {
+    const colon = part.indexOf(":");
+    if (colon < 0) continue;
+    const value = part.slice(colon + 1);
+    if (PX_VALUE.test(value) || HEX_VALUE.test(value)) return true;
+  }
+  return false;
+}
 
 function isAllowed(line: string, rule: SourceRule): boolean {
   const match = ALLOW.exec(line);
@@ -121,7 +139,7 @@ function rulesForLine(line: string, inStyle: boolean): SourceRule[] {
   if (NATIVE_SELECT.test(line)) rules.push("native-select");
   if (EMOJI.test(line)) rules.push("emoji");
   if (EM_DASH.test(line)) rules.push("em-dash");
-  if (inStyle && RAW_STYLE_VALUE.test(line)) rules.push("raw-style-value");
+  if (inStyle && hasRawStyleValue(line)) rules.push("raw-style-value");
   return rules.filter((rule) => !isAllowed(line, rule));
 }
 
