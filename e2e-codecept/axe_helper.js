@@ -4,7 +4,7 @@ import axe from "axe-core";
 import {
   awaitHydration,
   gotoTolerant,
-  mintTenantToken,
+  signInTenantOn,
   SURFACES,
 } from "./support.js";
 
@@ -25,16 +25,19 @@ import {
 export const AXE_THEMES = ["dark", "light"];
 
 export const AXE_ROUTES = [
-  { name: "home", path: "/t/acme/home", authed: true },
-  { name: "runs", path: "/t/acme/runs", authed: true },
-  { name: "prs", path: "/t/acme/prs", authed: true },
-  { name: "reports", path: "/t/acme/reports", authed: true },
-  { name: "audit", path: "/t/acme/audit", authed: true },
-  { name: "billing", path: "/t/acme/billing", authed: true },
-  { name: "login", path: "/login", authed: false },
-  { name: "signup", path: "/signup", authed: false },
-  { name: "signup/done", path: "/signup/done", authed: false },
+  { name: "home", path: "/t/acme/home" },
+  { name: "runs", path: "/t/acme/runs" },
+  { name: "prs", path: "/t/acme/prs" },
+  { name: "reports", path: "/t/acme/reports" },
+  { name: "audit", path: "/t/acme/audit" },
+  { name: "billing", path: "/t/acme/billing" },
+  { name: "login", path: "/login" },
+  { name: "signup", path: "/signup" },
+  { name: "signup/done", path: "/signup/done" },
 ];
+
+/** Tenant-scoped routes carry the workspace slug that mints their session. */
+const TENANT_ROUTE = /^\/t\/([^/]+)\//;
 
 /** WCAG 2.0/2.1 A and AA rules — the rendered contrast and structure floor. */
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
@@ -74,30 +77,37 @@ export default class Axe extends Helper {
       localStorage.setItem("theme", chosen);
     }, theme);
 
-    if (route.authed) {
-      await playwright.setCookie({
-        name: "boop_session",
-        value: await mintTenantToken({ slug: "acme" }),
-        domain: "localhost",
-        path: "/",
-      });
+    const tenant = TENANT_ROUTE.exec(route.path);
+    if (tenant?.[1]) {
+      await signInTenantOn(playwright, decodeURIComponent(tenant[1]));
     }
 
     const url = `${SURFACES.tenant}${route.path}`;
     await gotoTolerant(playwright, url);
     await awaitHydration(playwright, "tenant");
 
-    const applied = await page.evaluate(() => ({
-      cls: document.documentElement.className,
-      bg: getComputedStyle(document.documentElement).getPropertyValue("--boop-bg").trim(),
-    }));
-    const isDark = applied.cls.split(/\s+/).includes("dark");
-    if ((theme === "dark") !== isDark) {
+    // A mis-specified or unauthorized route must never measure /login and
+    // pass by luck; the settled pathname is part of the contract.
+    const settledPath = new URL(page.url()).pathname;
+    if (settledPath !== route.path) {
       throw new Error(
-        `${route.name}: asked for the ${theme} theme, but <html> class is "${applied.cls}"`,
+        `${route.name}: expected to land on ${route.path}, settled on ${settledPath}`,
       );
     }
-    if (!applied.bg) {
+
+    const observed = await page.evaluate(() => ({
+      htmlClass: document.documentElement.className,
+      bgTokenValue: getComputedStyle(document.documentElement)
+        .getPropertyValue("--boop-bg")
+        .trim(),
+    }));
+    const isDark = observed.htmlClass.split(/\s+/).includes("dark");
+    if ((theme === "dark") !== isDark) {
+      throw new Error(
+        `${route.name}: asked for the ${theme} theme, but <html> class is "${observed.htmlClass}"`,
+      );
+    }
+    if (!observed.bgTokenValue) {
       throw new Error(`${route.name}: --boop-bg is empty in the ${theme} theme`);
     }
 

@@ -21,9 +21,10 @@
  * The frozen baseline in `check-source.baseline.ts` carries the findings
  * that were already in the workspace when this gate landed (em dashes and
  * four native selects reintroduced by the #1604 redesign after BOOP-476
- * and BOOP-478). Every entry names the file, rule, and exact line, and the
- * check fails if a baseline entry is resolved but left behind: the list
- * can only shrink, one fixed finding at a time.
+ * and BOOP-478). It has one entry per occurrence, reconciled as a multiset:
+ * a duplicate line is grandfathered only as many times as it appears in
+ * the baseline, so one more copy of an existing line fails the build.
+ * The baseline can only shrink, one fixed finding at a time.
  *
  * Usage:
  *   cd packages/ui
@@ -53,6 +54,14 @@ export type Finding = {
 export type SourceScan =
   | { complete: true; findings: Finding[]; filesScanned: number }
   | { complete: false; missingRoots: string[] };
+
+export type BaselineReconciliation = {
+  /** Findings beyond the baseline's count for their key, with real line numbers. */
+  newFindings: Finding[];
+  /** Baseline keys with more occurrences than the scan found. */
+  resolved: string[];
+  exitCode: 0 | 1;
+};
 
 const SOURCE_EXT = /\.(tsx|ts|jsx|js|mjs|cjs|css)$/;
 
@@ -116,30 +125,34 @@ function rulesForLine(line: string, inStyle: boolean): SourceRule[] {
   return rules.filter((rule) => !isAllowed(line, rule));
 }
 
-function scanFile(file: string, root: string, findings: Finding[]): void {
+function scanFile(file: string, repoRoot: string, findings: Finding[]): void {
   const lines = readFileSync(file, "utf8").split("\n");
-  let depth = 0;
+  let styleDepth = 0;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? "";
-    const started = depth === 0 && STYLE_START.test(line);
-    const inStyle = depth > 0 || started;
+    const opensStyleObject = styleDepth === 0 && STYLE_START.test(line);
+    const inStyle = styleDepth > 0 || opensStyleObject;
     for (const rule of rulesForLine(line, inStyle)) {
       findings.push({
-        file: relative(root, file),
+        file: relative(repoRoot, file),
         line: i + 1,
         rule,
         text: line.trim(),
       });
     }
-    if (inStyle) depth += braceDelta(line);
+    if (inStyle) {
+      // Clamp at zero so an unbalanced closing brace cannot turn off the
+      // style-object check for the rest of the file.
+      styleDepth = Math.max(0, styleDepth + braceDelta(line));
+    }
   }
 }
 
 /** Scan every app's `src` tree through the shared inventory. */
-export function scanSource(root: string): SourceScan {
+export function scanSourceLint(repoRoot: string): SourceScan {
   const missingRoots: string[] = [];
   for (const app of APPS) {
-    if (!existsSync(join(root, app.dir, "src"))) {
+    if (!existsSync(join(repoRoot, app.dir, "src"))) {
       missingRoots.push(`${app.dir}/src`);
     }
   }
@@ -148,9 +161,9 @@ export function scanSource(root: string): SourceScan {
   const findings: Finding[] = [];
   let filesScanned = 0;
   for (const app of APPS) {
-    for (const file of walk(join(root, app.dir, "src"))) {
+    for (const file of walk(join(repoRoot, app.dir, "src"))) {
       filesScanned += 1;
-      scanFile(file, root, findings);
+      scanFile(file, repoRoot, findings);
     }
   }
   return { complete: true, findings, filesScanned };
@@ -161,8 +174,45 @@ export function findingKey(finding: Finding): string {
   return `${finding.file}:${finding.rule}:${finding.text}`;
 }
 
+/** Count occurrences of each key, so duplicate lines are reconciled by count. */
+export function countKeys<T>(items: readonly T[], keyOf: (item: T) => string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const key = keyOf(item);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** Reconcile scan findings against the frozen baseline as multisets. */
+export function reconcileBaseline(
+  findings: readonly Finding[],
+  baseline: readonly string[],
+): BaselineReconciliation {
+  const baselineCounts = countKeys(baseline, (key) => key);
+  const scanCounts = countKeys(findings, findingKey);
+  const seen = new Map<string, number>();
+  const newFindings: Finding[] = [];
+  for (const finding of findings) {
+    const key = findingKey(finding);
+    const occurrence = (seen.get(key) ?? 0) + 1;
+    seen.set(key, occurrence);
+    if (occurrence > (baselineCounts.get(key) ?? 0)) newFindings.push(finding);
+  }
+  const resolved: string[] = [];
+  for (const [key, count] of baselineCounts) {
+    const excess = Math.max(0, count - (scanCounts.get(key) ?? 0));
+    for (let i = 0; i < excess; i += 1) resolved.push(key);
+  }
+  return {
+    newFindings,
+    resolved,
+    exitCode: newFindings.length > 0 || resolved.length > 0 ? 1 : 0,
+  };
+}
+
 if (import.meta.main) {
-  const scan = scanSource(repoRoot);
+  const scan = scanSourceLint(repoRoot);
   if (!scan.complete) {
     for (const missing of scan.missingRoots) {
       console.error(`FAIL  ${missing} is missing — the source lint did not read it`);
@@ -170,17 +220,14 @@ if (import.meta.main) {
     process.exit(2);
   }
 
-  const baseline = new Set(SOURCE_LINT_BASELINE);
-  const newFindings = scan.findings.filter((f) => !baseline.has(findingKey(f)));
-  const resolved = SOURCE_LINT_BASELINE.filter((key) => !scan.findings.some((f) => findingKey(f) === key));
-
+  const { newFindings, resolved, exitCode } = reconcileBaseline(scan.findings, SOURCE_LINT_BASELINE);
   for (const { file, line, rule, text } of newFindings) {
     console.error(`FAIL  ${file}:${line}: ${rule} — ${text.slice(0, 160)}`);
   }
   for (const key of resolved) {
-    console.error(`FAIL  baseline is stale — remove its entry: ${key.slice(0, 160)}`);
+    console.error(`FAIL  baseline is stale — remove or update its entry: ${key.slice(0, 160)}`);
   }
-  if (newFindings.length > 0 || resolved.length > 0) {
+  if (exitCode !== 0) {
     console.error(
       `\n${newFindings.length} new source lint violation(s), ${resolved.length} stale baseline entry(ies). ` +
         `Fix them, or add \`// boop-allow-source-lint: <rule>\` on the offending line with a reason.`,

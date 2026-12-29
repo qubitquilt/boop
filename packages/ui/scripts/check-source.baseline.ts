@@ -6,9 +6,11 @@
  * BOOP-476 and BOOP-478 cleaned the consoles. Keeping them here makes the
  * gate green on landing while failing on every new violation.
  *
- * Each entry is `<file>:<rule>:<exact trimmed line>`. When you fix one,
- * delete its line from this file in the same commit — check-source.ts fails
- * on stale entries so the baseline can only shrink.
+ * There is ONE ENTRY PER OCCURRENCE, each `<file>:<rule>:<exact trimmed line>`,
+ * and check-source.ts reconciles them as a multiset. If the same line appears
+ * twice, it needs two entries; a third occurrence fails the build. When you
+ * fix one, delete its entry from this file in the same commit — check-source.ts
+ * fails on stale entries so the baseline can only shrink.
  */
 
 export const SOURCE_LINT_BASELINE: readonly string[] = [
@@ -112,6 +114,7 @@ export const SOURCE_LINT_BASELINE: readonly string[] = [
   "apps/web-admin/src/app/system/receiver-stamp.ts:em-dash:// fields are required in the schema, but the payload is cast JSON —",
   "apps/web-admin/src/app/tenants/[id]/audit-tab.tsx:em-dash:value: (e) => e.OccurredAt?.replace(\"T\", \" \").slice(0, 19) ?? \"—\",",
   "apps/web-admin/src/app/tenants/[id]/billing-tab.tsx:em-dash:\"—\"",
+  "apps/web-admin/src/app/tenants/[id]/billing-tab.tsx:em-dash:\"—\"",
   "apps/web-admin/src/app/tenants/[id]/billing-tab.tsx:em-dash:: summary?.plan_limits?.monthly_review_limit ?? \"—\"}",
   "apps/web-admin/src/app/tenants/[id]/billing-tab.tsx:em-dash:<span>{row ? <SpendVsBudget row={row} /> : \"—\"}</span>",
   "apps/web-admin/src/app/tenants/[id]/billing-tab.tsx:em-dash:{row ? `$${row.monthly_price_usd}` : \"—\"}",
@@ -164,6 +167,8 @@ export const SOURCE_LINT_BASELINE: readonly string[] = [
   "apps/web-site/src/app/layout.tsx:em-dash:// — the flag does not survive the Turbopack font transform.",
   "apps/web-site/src/app/layout.tsx:em-dash:alt: \"BoopPr — line-by-line review for every pull request.\",",
   "apps/web-site/src/app/layout.tsx:em-dash:title: \"BoopPr — line-by-line review for every pull request\",",
+  "apps/web-site/src/app/layout.tsx:em-dash:title: \"BoopPr — line-by-line review for every pull request\",",
+  "apps/web-site/src/app/layout.tsx:em-dash:title: \"BoopPr — line-by-line review for every pull request\",",
   "apps/web-site/src/components/hero.tsx:em-dash:fixes, and learns your repo conventions over time — alongside",
   "apps/web-site/src/components/sections.tsx:em-dash:<span><b>Hide its reasoning.</b> Every finding names the file, line, severity tier, and rationale — and respects your repo&apos;s learned rules.</span>",
   "apps/web-site/src/components/sections.tsx:em-dash:<span><b>Overclaim.</b> {\"\\u201CProbably re-introduces the same bug shape\\u201D — never \\u201Cdefinitely will break.\\u201D\"}</span>",
@@ -175,6 +180,7 @@ export const SOURCE_LINT_BASELINE: readonly string[] = [
   "apps/web-tenant/src/app/t/[slug]/goals/[id]/goal-detail-client.tsx:native-select:<select",
   "apps/web-tenant/src/app/t/[slug]/goals/criteria-editor.tsx:native-select:<select",
   "apps/web-tenant/src/app/t/[slug]/goals/goals-view.test.tsx:em-dash:// Only \"\" (None) and \"init-top\" are offered — \"init-child\" is NEVER offered (no 3rd level).",
+  "apps/web-tenant/src/app/t/[slug]/goals/goals-view.tsx:native-select:<select",
   "apps/web-tenant/src/app/t/[slug]/goals/goals-view.tsx:native-select:<select",
   "apps/web-tenant/src/app/t/[slug]/home/page.tsx:em-dash:? \"Could not verify AI provider configuration — check Providers settings.\"",
   "apps/web-tenant/src/app/t/[slug]/home/page.tsx:em-dash:? \"Could not verify connected repositories — check Repositories settings.\"",
