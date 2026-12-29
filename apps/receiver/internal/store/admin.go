@@ -561,7 +561,7 @@ type AuditTargetType string
 // the handler rejects unknown types with a 400 instead.
 func ValidAuditTargetType(t AuditTargetType) bool {
 	switch t {
-	case "config", "feedback", "rerun", "install", "tenant", "platform":
+	case "config", "feedback", "rerun", "install", "tenant", "platform", "provision":
 		return true
 	}
 	return false

@@ -3577,7 +3577,7 @@ export interface components {
          * @description The action namespace — the action's first dotted segment.
          * @enum {string}
          */
-        AuditTargetType: "config" | "feedback" | "rerun" | "install" | "tenant" | "platform";
+        AuditTargetType: "config" | "feedback" | "rerun" | "install" | "tenant" | "platform" | "provision";
         KpiBlock: {
             active_tenants: number;
             runs_today: number;
