@@ -665,6 +665,39 @@ export const TENANT_RUNS = {
 
 export const RUN_99 = tenantRunRow("succeeded", { reason: null });
 
+// BOOP-556 (#1066): the acceptance results of run-99's latest verdict.
+// Rendered by the Summary tab's shared AcceptanceStrip on run open.
+export const RUN_99_ACCEPTANCE_RESULTS = {
+  results: [
+    {
+      run_id: "run-99",
+      attempt: 1,
+      dimension: "ticket-completion",
+      question: "Does the change deliver what the ticket asked for?",
+      threshold: 0.8,
+      answer: "The change delivers what the ticket asked for.",
+      confidence: 0.91,
+      met: true,
+      evidence: ["The change delivers what the ticket asked for."],
+      source: "jev",
+      recorded_at: "2026-09-01T12:02:00Z",
+    },
+    {
+      run_id: "run-99",
+      attempt: 1,
+      dimension: "code-correctness",
+      question: "Is the change correct and safe to merge?",
+      threshold: 0.8,
+      answer: "Two findings block the change.",
+      confidence: 0.62,
+      met: false,
+      evidence: ["Two findings block the change."],
+      source: "jev",
+      recorded_at: "2026-09-01T12:02:00Z",
+    },
+  ],
+};
+
 export const RUN_99_FINDINGS = {
   run_id: "run-99",
   findings: [

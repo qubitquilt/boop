@@ -6,7 +6,12 @@ import {
   PrStatusBadge,
 } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
-import type { TenantPRDetailResponse } from "@boop/api-client/tenant";
+import type {
+  TenantAcceptanceResultsResponse,
+  TenantMergeRecordsResponse,
+  TenantPRDetailResponse,
+} from "@boop/api-client/tenant";
+import { PRAcceptanceView } from "./_acceptance-view";
 import { PRDetailTables } from "./_pr-tables";
 import { ReviewNowButton } from "./_review-now";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
@@ -41,11 +46,10 @@ export default async function PRDetailPage(props: {
   const number = Number.parseInt(params.number, 10);
   if (!Number.isInteger(number) || number <= 0) notFound();
 
+  const prPath = `/api/tenants/${encodeURIComponent(slug)}/prs/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}`;
   let pr: TenantPRDetailResponse;
   try {
-    pr = await serverGet<TenantPRDetailResponse>(
-      `/api/tenants/${encodeURIComponent(slug)}/prs/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}`,
-    );
+    pr = await serverGet<TenantPRDetailResponse>(prPath);
   } catch (err) {
     // The middleware gate renders a non-member's 403 before this
     // page runs; a 403 or 404 here (a PR belonging to another
@@ -55,6 +59,21 @@ export default async function PRDetailPage(props: {
       notFound();
     throw err;
   }
+
+  const [acceptanceBody, mergeBody] = await Promise.all([
+    serverGet<TenantAcceptanceResultsResponse>(
+      `${prPath}/acceptance-results`,
+    ).catch((err: unknown) => {
+      if (err instanceof ServerApiError && err.status === 404) return { results: [] };
+      throw err;
+    }),
+    serverGet<TenantMergeRecordsResponse>(`${prPath}/merge-records`).catch(
+      (err: unknown) => {
+        if (err instanceof ServerApiError && err.status === 404) return { records: [] };
+        throw err;
+      },
+    ),
+  ]);
 
   const githubURL = githubPullURL(owner, repo, number);
   const p = pr.pr;
@@ -156,6 +175,12 @@ export default async function PRDetailPage(props: {
           </div>
         </div>
       </header>
+
+      <PRAcceptanceView
+        slug={slug}
+        results={acceptanceBody.results}
+        records={mergeBody.records}
+      />
 
       <PRDetailTables
         slug={slug}

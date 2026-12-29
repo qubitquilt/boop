@@ -222,6 +222,7 @@ JWT mint. Unset, the admin surface 403s every caller.
 - `POST /api/runs/{id}/status` — runner reports lifecycle transitions
 - `POST /api/tenants/{id}/plans/{planId}/approve` — tenant approval of a grouped plan (BOOP-574; session + tenant-admin role). Records actor + time (`ready` -> `approved`); coder dispatch naming the plan refuses fail-closed until this lands.
 - `POST /api/runs/{id}/merge-record` — coding-foreman run reports one merge attempt (BOOP-556 receiver half; job-token, `coding-foreman` profile only). A protection refusal halts the plan.
+- `GET /api/tenants/{id}/runs/{runID}/acceptance-results`, `GET /api/tenants/{id}/prs/{owner}/{repo}/{number}/acceptance-results`, `GET /api/tenants/{id}/goals/{goalId}/acceptance-results`, `GET /api/tenants/{id}/prs/{owner}/{repo}/{number}/merge-records` — member-gated tenant reads projecting the durable verdicts and merge attempts (BOOP-556).
 - `POST /api/runs/{id}/foreman-slice-result` — coding-foreman slice Job reports its outcome to the durable foreman workflow (job-token, `coding-foreman` profile only).
 
 The data-layer endpoints need `BOOP_DATABASE_URL` (a Postgres DSN;

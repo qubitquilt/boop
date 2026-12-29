@@ -568,12 +568,10 @@ Two rules:
 | `SpendingBar`                   | new      | the spend/usage bar. Also the bar inside the `AppShell` usage card.                                                                                                                                                                                                                                                |
 | `Input`                         | new      | the text input.                                                                                                                                                                                                                                                                                                    |
 | `csv`                           | original | `toCsvMatrix` + `downloadCsvFile` utilities.                                                                                                                                                                                                                                                                       |     |
-| `AcceptanceStrip`               | new      | a goal's criteria, each one's result, the threshold it was measured against, and the confidence as a percentage (BOOP-552).                                                                                                                                                                                        |
+| `AcceptanceStrip`               | new      | a goal's criteria, each one's result, the threshold it was measured against, and the confidence as a percentage (BOOP-552, BOOP-556).                                                                                                                                                                              |
 
-Every row above is rendered somewhere in the three web surfaces except
-`AcceptanceStrip`, which ships in the package for the goal surfaces and
-has no console page yet (the shells count: `AppShell` is what uses
-`IconButton`). BOOP-495 deleted
+Every row above is rendered somewhere in the three web surfaces (the
+shells count: `AppShell` is what uses `IconButton`). BOOP-495 deleted
 the primitives no page reached (`BarChart`, `DonutLarge`, `DonutChart`,
 `ConfigForm`, `FilterPills`, `FindingRow`, `HealthRow`, `LangDot`,
 `MemberRow`, `RepoCard`, `ReviewRow`, `RoleGate`, `StatusDot`, `Toast`)
@@ -587,8 +585,10 @@ the consoles use `ToggleGroup` and the `active` state on `IconButton`.
 `AcceptanceStrip` (`packages/ui/src/acceptance-strip/`) renders a goal's
 criteria and how each one came out. It is a domain primitive: the same
 strip on both consoles is the point, so the threshold a result was
-measured against is shown the same way on both. No console page renders
-it yet.
+measured against is shown the same way on both. The tenant console
+renders it on the pull request hub, the run detail's Summary tab, and the
+goal's Progress tab (BOOP-556); each criterion's evidence is shown under
+the question and the question wraps rather than truncates at 390px.
 
 **The threshold is on the strip.** "Met" without the bar it cleared is a
 verdict the reader has to take on trust, so the measurement line carries

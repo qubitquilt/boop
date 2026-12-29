@@ -807,6 +807,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{id}/prs/{owner}/{repo}/{number}/acceptance-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The acceptance results of the newest review verdict on a pull request
+         *     (BOOP-556, #1066; tenant member). Empty when no verdict was recorded.
+         */
+        get: operations["getTenantPRAcceptanceResults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/prs/{owner}/{repo}/{number}/merge-records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The durable merge attempts recorded for a pull request
+         *     (BOOP-556, #1066; tenant member), oldest first.
+         */
+        get: operations["listTenantPRMergeRecords"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/prs/{owner}/{repo}/{number}/review": {
         parameters: {
             query?: never;
@@ -843,6 +883,26 @@ export interface paths {
          *     state=open with every severity.
          */
         get: operations["getTenantPRFixPrompt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/runs/{runID}/acceptance-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The acceptance results recorded for one run's latest verdict
+         *     (BOOP-556, #1066; tenant member). Empty when the run has no verdict.
+         */
+        get: operations["getTenantRunAcceptanceResults"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1243,6 +1303,28 @@ export interface paths {
          *     rewrites already-recorded review verdicts.
          */
         patch: operations["updateTenantGoal"];
+        trace?: never;
+    };
+    "/api/tenants/{id}/goals/{goalId}/acceptance-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The latest recorded acceptance result for each of a goal's criteria
+         *     (BOOP-556, #1066; tenant member). A criterion with no recorded verdict
+         *     is returned with `confidence` omitted and `met: false`, so unmeasured
+         *     never counts as met.
+         */
+        get: operations["getTenantGoalAcceptanceResults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/tenants/{id}/goals/{goalId}/plan": {
@@ -5230,6 +5312,34 @@ export interface components {
             outcome: "merged" | "merge_refused_by_branch_protection";
         };
         /**
+         * @description One criterion's answer on one review (BOOP-556, #1066), projected from
+         *     the runner's durable verdict and the goal's criteria. `confidence` is
+         *     absent when the criterion was not measured; `answer` is the plain
+         *     answer, and `evidence` carries the findings that decided it. An
+         *     unmeasured goal criterion has no verdict behind it, so `run_id` is
+         *     omitted and `attempt` is 0.
+         */
+        AcceptanceResult: {
+            run_id?: string;
+            attempt: number;
+            dimension: components["schemas"]["CriterionDimension"];
+            question: string;
+            threshold: components["schemas"]["CriterionThreshold"];
+            answer: string;
+            confidence?: number;
+            met: boolean;
+            evidence: string[];
+            source?: string;
+            /** Format: date-time */
+            recorded_at: string;
+        };
+        TenantAcceptanceResultsResponse: {
+            results: components["schemas"]["AcceptanceResult"][];
+        };
+        TenantMergeRecordsResponse: {
+            records: components["schemas"]["MergeRecord"][];
+        };
+        /**
          * @description One coding-foreman stage slice's reported outcome (BOOP-574,
          *     #1084), consumed by the durable foreman workflow.
          */
@@ -7471,6 +7581,66 @@ export interface operations {
             503: components["responses"]["DataLayerDisabled"];
         };
     };
+    getTenantPRAcceptanceResults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                owner: string;
+                repo: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pull request's acceptance results. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantAcceptanceResultsResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantPRMergeRecords: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                owner: string;
+                repo: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pull request's merge records. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantMergeRecordsResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
     triggerOnDemandReview: {
         parameters: {
             query?: never;
@@ -7531,6 +7701,34 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadParam"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getTenantRunAcceptanceResults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                runID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run's acceptance results. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantAcceptanceResultsResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["DataLayerDisabled"];
         };
@@ -8309,6 +8507,34 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getTenantGoalAcceptanceResults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                goalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One acceptance result per goal criterion, in criterion order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantAcceptanceResultsResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };

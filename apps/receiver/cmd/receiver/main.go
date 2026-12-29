@@ -718,6 +718,10 @@ func main() {
 	// feed it sits beside.
 	mux.HandleFunc("GET /api/tenants/{id}/prs/{owner}/{repo}/{number}", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRDetail))))
+	mux.HandleFunc("GET /api/tenants/{id}/prs/{owner}/{repo}/{number}/acceptance-results", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRAcceptanceResults))))
+	mux.HandleFunc("GET /api/tenants/{id}/prs/{owner}/{repo}/{number}/merge-records", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRMergeRecords))))
 	mux.HandleFunc("POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review",
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantOnDemandReview)))
 	// Raw artifacts are platform-admin only. Deny the former list and every
@@ -725,6 +729,8 @@ func main() {
 	// consulting membership, the store, or object storage.
 	mux.HandleFunc("/api/tenants/{id}/runs/{runID}/artifacts", h.TenantArtifacts)
 	mux.HandleFunc("/api/tenants/{id}/runs/{runID}/artifacts/{rest...}", h.TenantArtifacts)
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/acceptance-results", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunAcceptanceResults))))
 	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/summary", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunSummary))))
 	mux.HandleFunc("POST /api/tenants/{id}/runs/{runID}/feedback",
@@ -840,6 +846,8 @@ func main() {
 	mux.HandleFunc("PATCH /api/tenants/{id}/goals/{goalId}", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalUpdate))))
 	// BOOP-572 (#1082): latest durable development plan for a goal.
+	mux.HandleFunc("GET /api/tenants/{id}/goals/{goalId}/acceptance-results", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalAcceptanceResults))))
 	mux.HandleFunc("GET /api/tenants/{id}/goals/{goalId}/plan", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalPlanGet))))
 	mux.HandleFunc("POST /api/tenants/{id}/goals/{goalId}/plan", enforceJSONAccept(
