@@ -41,12 +41,13 @@
 # that catches that case; do not flip the live selector until it
 # is clean.
 set -u
-# Maximum object size the scratch space can hold: 2 GiB (2 GiB limit on
-# the scratch emptyDir, shared with the page and entries files which
-# together are well under 1 MiB). An object at or above this size would
-# fill the scratch dir and trigger pod eviction before the download
-# completes, leaving no FAIL line in the rerun work list.
-MAX_OBJECT_SIZE=${MAX_OBJECT_SIZE:-2147483648}
+# Maximum object size the scratch space can hold, in bytes: 2 GiB minus
+# 64 MiB of headroom below the scratch emptyDir's 2 GiB sizeLimit (the
+# volume is shared with the listing page and entries files). An object
+# at or above this size would fill the scratch dir and trigger pod
+# eviction before the download completes, leaving no FAIL line in the
+# rerun work list. Must be a positive integer number of bytes.
+MAX_OBJECT_SIZE=${MAX_OBJECT_SIZE:-2080374784}
 failures=0
 tmp_object=""
 failure_list=$(mktemp /tmp/rustfs-migration-failures.XXXXXX)
@@ -115,6 +116,16 @@ if ! command -v sha256sum >/dev/null 2>&1; then
   echo "sha256sum is required but missing from this image" >&2
   exit 2
 fi
+case "$MAX_OBJECT_SIZE" in
+  ''|*[!0-9]*)
+    echo "MAX_OBJECT_SIZE must be a positive integer number of bytes" >&2
+    exit 2
+    ;;
+esac
+if [ "$MAX_OBJECT_SIZE" -le 0 ]; then
+  echo "MAX_OBJECT_SIZE must be a positive integer number of bytes" >&2
+  exit 2
+fi
 
 export AWS_ACCESS_KEY_ID="$RUSTFS_ACCESS_KEY"
 export AWS_SECRET_ACCESS_KEY="$RUSTFS_SECRET_KEY"
@@ -172,7 +183,7 @@ copy_object() {
   # it, so the pod is never evicted mid-copy and the FAIL line is in the
   # rerun work list.
   if [ "$co_source_size" -ge "$MAX_OBJECT_SIZE" ]; then
-    record_failure key "$co_key" "object size $co_source_size exceeds scratch limit; not copied"
+    record_failure key "$co_key" "object size $co_source_size reaches or exceeds scratch limit; not copied"
     return 1
   fi
 

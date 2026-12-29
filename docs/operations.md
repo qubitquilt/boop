@@ -1100,11 +1100,14 @@ approved freeze window.
 `ephemeral-storage` limit of `2Gi`; the two are matched so a single
 oversized object cannot fill the volume and trigger eviction without
 the script recording a `FAIL key=` line first. The per-object size gate
-in `copy-legacy-to-ec.sh` (`MAX_OBJECT_SIZE=2147483648`) rejects an
-object at or above 2 GiB before downloading it. An object that large
-must be handled separately (e.g. by splitting it or copying it through
-an alternative path); it will appear in the `FAIL key=` rerun work list
-and does not block the rest of the migration.
+in `copy-legacy-to-ec.sh` defaults to `MAX_OBJECT_SIZE=2080374784`
+(2 GiB minus 64 MiB of headroom for the listing page and entries file
+sharing `/tmp`) and rejects an object at or above that byte limit before
+downloading it. `MAX_OBJECT_SIZE` must be a positive integer number of
+bytes; a malformed value fails preflight with exit 2. An object above
+the limit must be handled separately (e.g. by splitting it or copying
+it through an alternative path); it will appear in the `FAIL key=`
+rerun work list and does not block the rest of the migration.
 
 The Job lists each legacy pod by its pod IP (the legacy `rustfs` Service
 load-balances across three single-drive pods, so listing the Service would

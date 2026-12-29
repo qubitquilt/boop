@@ -88,6 +88,8 @@ spec:
       volumes:
         - name: scratch
           emptyDir:
+            # Ceiling for /tmp; copy-legacy-to-ec.sh's MAX_OBJECT_SIZE
+            # default stays below this to leave headroom for listing files.
             sizeLimit: 2Gi
         - name: script
           configMap:

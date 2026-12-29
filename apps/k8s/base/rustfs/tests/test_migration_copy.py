@@ -199,6 +199,21 @@ class MigrationManifestTest(unittest.TestCase):
         self.assertIn('[ "$head_size" != "$size" ]', section)
         self.assertNotIn('[ "$size" != 0 ]', section)
 
+    def test_script_default_leaves_headroom_below_scratch_size_limit(self):
+        job_text = JOB.read_text()
+        script_text = SCRIPT.read_text()
+        size_limit = re.search(r"sizeLimit:\s*(\d+)([KMG]i?)", job_text)
+        default = re.search(r"MAX_OBJECT_SIZE=\$\{MAX_OBJECT_SIZE:-(\d+)\}", script_text)
+        self.assertIsNotNone(size_limit, "scratch emptyDir sizeLimit must be declared")
+        self.assertIsNotNone(default, "script must declare a byte default for MAX_OBJECT_SIZE")
+        units = {"K": 1024, "M": 1024 ** 2, "G": 1024 ** 3}
+        limit_bytes = int(size_limit.group(1)) * units[size_limit.group(2)[0]]
+        self.assertEqual(limit_bytes, 2 * 1024 ** 3)
+        self.assertLess(int(default.group(1)), limit_bytes,
+                        "per-object gate must leave headroom for files sharing /tmp")
+        # Every preflight guard exits 2; a malformed size knob must too.
+        self.assertIn("MAX_OBJECT_SIZE must be a positive integer", script_text)
+
 
 class MigrationCopyWireTest(unittest.TestCase):
     @classmethod
@@ -209,7 +224,8 @@ class MigrationCopyWireTest(unittest.TestCase):
 
     def run_migration(self, sources, dest, fail_get_by_source=None,
                       fail_list_by_source=(), omit_truncated_by_source=(),
-                      dest_endpoint_from_source=None, endpoint_overrides=None):
+                      dest_endpoint_from_source=None, endpoint_overrides=None,
+                      max_object_size=None):
         """sources: one object dict per legacy pod; dest: object dict.
 
         fail_get_by_source maps a 0-based source index to the keys whose
@@ -237,6 +253,8 @@ class MigrationCopyWireTest(unittest.TestCase):
         if dest_endpoint_from_source is not None:
             endpoints["DEST_ENDPOINT"] = source_urls[dest_endpoint_from_source]
         endpoints.update(endpoint_overrides or {})
+        if max_object_size is not None:
+            endpoints["MAX_OBJECT_SIZE"] = str(max_object_size)
         try:
             with tempfile.TemporaryDirectory() as home:
                 env = os.environ.copy()
@@ -352,22 +370,42 @@ class MigrationCopyWireTest(unittest.TestCase):
     def test_oversized_object_is_rejected_with_fail_line_and_other_objects_still_copy(self):
         # Use MAX_OBJECT_SIZE=100 so a 200-byte object triggers the size gate
         # without allocating a multi-gigabyte test fixture.  The production
-        # default (2147483648) would require a 2 GiB stub object.
-        MAX_OBJECT_SIZE = 100
+        # default (2080374784) leaves headroom below the 2 GiB scratch limit.
+        max_object_size = 100
         small = b"small-content"
         oversized = b"x" * 200  # 200 > MAX_OBJECT_SIZE
-        result, dest, _servers = self.run_migration(
-            sources=[{"a-oversized": oversized, "b-small": small}, {}, {}],
+        boundary = b"y" * max_object_size  # exactly at the limit
+        result, dest, servers = self.run_migration(
+            sources=[{"a-oversized": oversized, "b-small": small, "c-boundary": boundary}, {}, {}],
             dest={},
-            endpoint_overrides={"MAX_OBJECT_SIZE": str(MAX_OBJECT_SIZE)},
+            max_object_size=max_object_size,
         )
         self.assertNotEqual(result.returncode, 0)
-        # The oversized object must appear in FAIL output, not silently evict the pod.
+        # The oversized and at-limit objects must appear in FAIL output,
+        # not silently evict the pod.
         self.assertIn("FAIL key=a-oversized", result.stderr)
+        self.assertIn("FAIL key=c-boundary", result.stderr)
         self.assertIn("exceeds scratch limit", result.stderr)
+        # Gate must run before get-object: no download or upload of rejected keys.
+        rejected = {"a-oversized", "c-boundary"}
+        downloads = [call for server in servers for call in server.calls
+                     if call[0] in ("GET", "PUT") and "list-type=2" not in call[1]]
+        for method, path in downloads:
+            key = unquote(urlparse(path).path).split("/", 2)[-1]
+            self.assertNotIn(key, rejected, "size gate must reject before get-object")
         # The normal object is copied despite the oversized object's failure.
         self.assertEqual(result.stdout.splitlines(), [hash_line("b-small", small)])
         self.assertEqual(dest.objects, {"b-small": small})
+
+    def test_non_numeric_max_object_size_fails_preflight(self):
+        for bad in ("2Gi", "0", "-1", "abc", ""):
+            with self.subTest(bad=bad):
+                result, _dest, servers = self.run_migration(
+                    sources=[{"a": b"small"}], dest={}, max_object_size=bad)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("MAX_OBJECT_SIZE must be a positive integer", result.stderr)
+                for server in servers:
+                    self.assertEqual(server.calls, [])
 
 
 class MigrationSweepWireTest(unittest.TestCase):
