@@ -63,6 +63,7 @@ export function systemHealthFixture() {
       oldest_pending_age_seconds: 600,
       runs_last_hour: 14,
       stuck_runs: 2,
+      failed_provisioning_tenants: 1,
     },
     performance: {
       window_7d: {

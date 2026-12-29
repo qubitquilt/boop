@@ -266,6 +266,11 @@ export default async function SystemPage() {
             label="Oldest pending"
             value={now.oldest_pending_age_seconds != null ? fmtAge(now.oldest_pending_age_seconds) : "—"}
           />
+          <KpiCard
+            label="Failed provisioning"
+            value={String(now.failed_provisioning_tenants)}
+            accent={now.failed_provisioning_tenants > 0 ? "warn" : "default"}
+          />
         </div>
       ) : null}
 
