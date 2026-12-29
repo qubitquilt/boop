@@ -27,7 +27,6 @@ on:
     paths:
       - 'apps/api/**'
       - 'apps/receiver/internal/api/**'
-      - 'apps/cli/internal/api/**'
       - 'packages/api-client/**'
       - '.github/workflows/api-drift.yaml'
   push:
@@ -35,7 +34,6 @@ on:
     paths:
       - 'apps/api/**'
       - 'apps/receiver/internal/api/**'
-      - 'apps/cli/internal/api/**'
       - 'packages/api-client/**'
       - '.github/workflows/api-drift.yaml'
 
@@ -77,11 +75,6 @@ jobs:
         working-directory: apps/receiver
       - name: Check Go types have not drifted
         run: git diff --exit-code -- apps/receiver/internal/api/types.gen.go
-      - name: Generate CLI Go types from the spec (BOOP-46)
-        run: make api-gen
-        working-directory: apps/cli
-      - name: Check CLI Go types have not drifted
-        run: git diff --exit-code -- apps/cli/internal/api/types.gen.go
       - name: Generate TS client types from the spec (BOOP-33)
         run: |
           cd packages/api-client

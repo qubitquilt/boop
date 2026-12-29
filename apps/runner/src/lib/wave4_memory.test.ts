@@ -122,6 +122,19 @@ test("fetchApprovedMinedRules returns null on an object envelope", async () => {
   assert.equal(rules, null);
 });
 
+test("fetchApprovedMinedRules returns preloadedMinedRules without dashboard credentials", async () => {
+  sent.length = 0;
+  const preloaded = [
+    { id: 42, tenant_id: "acme", rule_body: "## Check nil", source_prs: [7], confidence: 0.9 },
+  ];
+  const rules = await fetchApprovedMinedRules(
+    makeCtx({ dashboardUrl: null, dashboardToken: null, preloadedMinedRules: preloaded }),
+    makeDeps([]),
+  );
+  assert.deepEqual(rules, preloaded);
+  assert.equal(sent.length, 0);
+});
+
 test("postMinedRuleCandidate reads the created rule's id from the 201 body", async () => {
   sent.length = 0;
   const write = await postMinedRuleCandidate(

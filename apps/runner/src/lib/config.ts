@@ -514,6 +514,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // auto-fixer's commit. Overridable so a local run can put it
   // somewhere writable on a workstation.
   learningsFile: string;
+  preloadedLearnings?: { body: string; revision: number } | null;
+  preloadedMinedRules?: import("./mined_rules.ts").ApprovedMinedRule[];
   // BOOP-320: where a verification script is written. Empty means
   // the default: a sibling of the work tree, so the auto-fixer
   // never stages the script. Overridable so a local run can put it
@@ -813,8 +815,64 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     defaultSkillSetJson: env.BOOP_DEFAULT_SKILL_SET_JSON || null,
     customSkillsJson: env.BOOP_CUSTOM_SKILLS_JSON || null,
     learningsFile: env.BOOP_LEARNINGS_FILE || LEARNINGS_DEFAULT_FILE,
+    preloadedLearnings: parsePreloadedLearnings(env.BOOP_LOCAL_LEARNINGS_JSON),
+    preloadedMinedRules: parsePreloadedMinedRules(env.BOOP_LOCAL_MINED_RULES_JSON),
     verificationScratchDir: env.BOOP_VERIFICATION_SCRATCH_DIR || "",
   };
+}
+
+/**
+ * Parse BOOP_LOCAL_LEARNINGS_JSON for local reviews using remote tenant context.
+ * Returns undefined when unset (normal hosted run), null when explicitly empty/null,
+ * or { body, revision } when a valid document was preloaded.
+ */
+export function parsePreloadedLearnings(
+  raw: string | undefined,
+): { body: string; revision: number } | null | undefined {
+  if (raw === undefined || raw === "") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed === null) return null;
+    if (typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    const rec = parsed as Record<string, unknown>;
+    if (typeof rec.body !== "string") return undefined;
+    const revision = typeof rec.revision === "number" ? rec.revision : 0;
+    return { body: rec.body, revision };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Parse BOOP_LOCAL_MINED_RULES_JSON for local reviews using remote tenant context.
+ * Returns undefined when unset (normal hosted run), or an array of approved rules.
+ */
+export function parsePreloadedMinedRules(
+  raw: string | undefined,
+): import("./mined_rules.ts").ApprovedMinedRule[] | undefined {
+  if (raw === undefined || raw === "") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return undefined;
+    const rules: import("./mined_rules.ts").ApprovedMinedRule[] = [];
+    for (const r of parsed) {
+      if (typeof r !== "object" || r === null) continue;
+      const rb = r as Record<string, unknown>;
+      if (typeof rb.rule_body !== "string" || typeof rb.id !== "number") continue;
+      rules.push({
+        id: rb.id,
+        tenant_id: typeof rb.tenant_id === "string" ? rb.tenant_id : "",
+        rule_body: rb.rule_body,
+        source_prs: Array.isArray(rb.source_prs)
+          ? (rb.source_prs as unknown[]).map((x) => Number(x)).filter((n) => Number.isFinite(n))
+          : [],
+        confidence: typeof rb.confidence === "number" ? rb.confidence : 0,
+      });
+    }
+    return rules;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
