@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 
 import { SKILL_NAMES } from "./experts/registry.ts";
 import { recordingDeps, fakeCtx, fakeOctokit, fakeReview } from "./workflow_test_helpers.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 // The fields every suite relies on the fixture to provide. `paths`
 // carries repoDir only — the suites that need configSrc and friends
@@ -63,8 +64,8 @@ test("recordingDeps provides every seam the suites rely on", () => {
   // stage dispatching an expert the fixture does not know about fails
   // here instead of silently running the real SDK path.
   assert.deepEqual(
-    Object.keys(deps.expertOverrides as Record<string, unknown>).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-    [...SKILL_NAMES].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    Object.keys(deps.expertOverrides as Record<string, unknown>).sort(compareCodeUnit),
+    [...SKILL_NAMES].sort(compareCodeUnit),
   );
 });
 
@@ -92,7 +93,7 @@ test("fakeOctokit records the comment calls the stages post", () => {
     calls: Record<string, unknown[]>;
     rest: { issues: { createComment: (args: unknown) => Promise<unknown> } };
   };
-  assert.deepEqual(Object.keys(octokit.calls).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["createComment", "createReviewComment"]);
+  assert.deepEqual(Object.keys(octokit.calls).sort(compareCodeUnit), ["createComment", "createReviewComment"]);
   const payload = { body: "hello" };
   return octokit.rest.issues.createComment(payload).then(() => {
     assert.deepEqual(octokit.calls.createComment, [payload]);

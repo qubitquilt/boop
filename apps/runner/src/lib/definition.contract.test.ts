@@ -28,6 +28,7 @@ import {
   CRITERION_THRESHOLD_FLOOR,
   DEFAULT_CRITERION_THRESHOLD,
 } from "./decisions/policy.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 /**
  * The repository root.
@@ -110,7 +111,7 @@ function definitionFiles(dir: string): string[] {
       found.push(full);
     }
   }
-  return found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return found.sort(compareCodeUnit);
 }
 
 test("every definition in the repository passes the contract", () => {

@@ -32,6 +32,7 @@ async function fakeConfigSrc(withAgents: string | null): Promise<string> {
 const GLOBAL = "openrouter/auto";
 
 import type { PreflightStatus } from "./status.ts";
+import { compareCodeUnit } from "../src/lib/strings.ts";
 const keyRow = (s: PreflightStatus, name: string) => s.keys.find((k) => k.name === name);
 const modelRow = (s: PreflightStatus, site: string) => s.modelRows.find((r) => r.site === site);
 
@@ -71,8 +72,8 @@ test("preflight: bare mount, no env overrides — everything resolves to the glo
     purpose: string;
     skills: string[];
   };
-  const wantExperts = pin.skills.map((n) => `expert:${n}`).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  assert.deepEqual([...expertSites].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), wantExperts);
+  const wantExperts = pin.skills.map((n) => `expert:${n}`).sort(compareCodeUnit);
+  assert.deepEqual([...expertSites].sort(compareCodeUnit), wantExperts);
   await fs.rm(configSrc, { recursive: true, force: true });
 });
 

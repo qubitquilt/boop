@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { runInitMode, type InitModeOpts } from "./init_mode.ts";
 import type { ExecFileLike, FsLike } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 // --- BOOP-14: init-mode helpers -----------------------------------------
 
@@ -125,8 +126,8 @@ test("runInitMode writes credential + gitconfig before any git calls", async () 
   assert.equal(fsCalls[1], "mkdir");
   assert.equal(fsCalls[2], "writeFile");
   assert.equal(fsCalls[3], "writeFile");
-  assert.deepEqual(fs.calls.filter((c) => c[0] === "unlink").map((c) => c[1][0]).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-    [opts.paths.gitconfig, opts.paths.netrc].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+  assert.deepEqual(fs.calls.filter((c) => c[0] === "unlink").map((c) => c[1][0]).sort(compareCodeUnit),
+    [opts.paths.gitconfig, opts.paths.netrc].sort(compareCodeUnit));
 
   // 7 execFile calls: clone, lfs install, fetch, checkout,
   // lfs fetch, lfs checkout, rev-parse.

@@ -12,6 +12,7 @@ import type { ExecFileLike } from "../types.ts";
 
 const execFileAsync = promisify(execFile);
 import { useTokenadeDir } from "./tokenade_cli.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 const PATHS = {
   repoDir: "/job/repo",
@@ -346,7 +347,7 @@ test("the isolated checkout borrows the cache and leaves it ref-free", { skip: !
   git(cache, "checkout", "-q", "-B", "main", "origin/main");
   assert.equal(gitType(cache, head), "", "the PR head must start absent from the cache");
 
-  const refsBefore = git(cache, "for-each-ref", "--format=%(refname)").split("\n").filter(Boolean).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const refsBefore = git(cache, "for-each-ref", "--format=%(refname)").split("\n").filter(Boolean).sort(compareCodeUnit);
   const objectsBefore = duOf(join(cache, ".git/objects"));
 
   const deps = {
@@ -369,7 +370,7 @@ test("the isolated checkout borrows the cache and leaves it ref-free", { skip: !
 
   // 1. The cache gained the head's OBJECTS and no ref.
   assert.equal(gitType(cache, head), "commit", "the refresh must fetch the head into the cache");
-  const refsAfter = git(cache, "for-each-ref", "--format=%(refname)").split("\n").filter(Boolean).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const refsAfter = git(cache, "for-each-ref", "--format=%(refname)").split("\n").filter(Boolean).sort(compareCodeUnit);
   assert.deepEqual(refsAfter, refsBefore, "the refresh must create no ref in the shared cache");
   assert.ok(duOf(join(cache, ".git/objects")) > objectsBefore, "the refresh must add objects to the cache");
 

@@ -11,6 +11,7 @@ import {
   postFindings,
   postRunJson,
 } from "./dashboard.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 // Captures the last call into a global so individual tests can
 // assert on the URL/method/body the helper would have sent.
@@ -712,7 +713,7 @@ test("the outcome type covers exactly the three the caller branches on (BOOP-299
     }),
   );
   assert.deepEqual(
-    [...seen].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    [...seen].sort(compareCodeUnit),
     ["failed", "unconfigured", "written"],
     "every outcome the caller branches on must be reachable, and no other",
   );

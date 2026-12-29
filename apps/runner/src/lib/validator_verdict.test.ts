@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 
 import { applyVerdicts, VALIDATOR_FALLBACK_REASON } from "./validate.ts";
 import type { Finding, FindingVerdict } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 function finding(over: Partial<Finding> = {}): Finding {
   return {
@@ -105,7 +106,7 @@ describe("applyVerdicts stamps validatorVerdict", () => {
       const stamped = [...out.kept, ...out.rejected][0];
       if (stamped?.validatorVerdict) seen.add(stamped.validatorVerdict);
     }
-    assert.deepStrictEqual([...seen].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["confirmed", "rejected", "revised", "unavailable"]);
+    assert.deepStrictEqual([...seen].sort(compareCodeUnit), ["confirmed", "rejected", "revised", "unavailable"]);
   });
 });
 

@@ -13,6 +13,7 @@ import { chunkFiles, detectToolchain, runStaticAnalysis } from "./static_analysi
 import { evaluateReviewVerdict } from "./review_verdict.ts";
 import { fakeCtx, recordingDeps } from "./workflow_test_helpers.ts";
 import type { Ctx, Deps, State } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 describe("static_analysis", () => {
   // --- chunkFiles -------------------------------------------------------
@@ -81,7 +82,7 @@ describe("static_analysis", () => {
         assert.equal(call.args[2], "--version");
       }
       assert.deepEqual(
-        calls.map((c) => c.args[1]).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+        calls.map((c) => c.args[1]).sort(compareCodeUnit),
         ["eslint", "oxlint", "tsc"],
       );
     });

@@ -20,6 +20,7 @@ import {
   MAX_DISPATCH_SKILLS,
   configureResolvedSkills,
 } from "./experts/registry.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 // BOOP-91: the classifier no longer calls a chat model, so the
 // fixtures inject `deps.decide` (the typed-answer seam) rather
@@ -772,7 +773,7 @@ test("defaultClassify sends one request carrying both questions and the structur
     },
   });
   await defaultClassify(ctx as never, deps as never);
-  assert.deepEqual(Object.keys(captured.questions ?? {}).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["pr_type", "skills"]);
+  assert.deepEqual(Object.keys(captured.questions ?? {}).sort(compareCodeUnit), ["pr_type", "skills"]);
   const state = captured.state as { title: string; files: string[]; shortstat: string };
   assert.equal(typeof state.title, "string");
   assert.ok(Array.isArray(state.files));
@@ -796,7 +797,7 @@ test("the pr_type criteria are exactly the seven PR_TYPES", async () => {
     },
   });
   await defaultClassify(ctx as never, deps as never);
-  assert.deepEqual(Object.keys(criteria ?? {}).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [...PR_TYPES].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+  assert.deepEqual(Object.keys(criteria ?? {}).sort(compareCodeUnit), [...PR_TYPES].sort(compareCodeUnit));
 });
 
 test("the skills criteria are exactly the registry catalog", async () => {
@@ -819,7 +820,7 @@ test("the skills criteria are exactly the registry catalog", async () => {
     },
   });
   await defaultClassify(ctx as never, deps as never);
-  assert.deepEqual(Object.keys(criteria ?? {}).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [...SKILL_NAMES].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+  assert.deepEqual(Object.keys(criteria ?? {}).sort(compareCodeUnit), [...SKILL_NAMES].sort(compareCodeUnit));
 });
 
 test("BOOP-343: the skills criteria is the resolved tier menu, not the full catalog", async () => {
@@ -851,7 +852,7 @@ test("BOOP-343: the skills criteria is the resolved tier menu, not the full cata
       },
     });
     await defaultClassify(ctx as never, deps as never);
-    assert.deepEqual(Object.keys(criteria ?? {}).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), [...menu].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+    assert.deepEqual(Object.keys(criteria ?? {}).sort(compareCodeUnit), [...menu].sort(compareCodeUnit));
   } finally {
     configureResolvedSkills(null);
   }

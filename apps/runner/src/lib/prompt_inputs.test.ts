@@ -42,6 +42,7 @@ import {
   type PromptInput,
 } from "./prompt_inputs.ts";
 import type { Stage } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 const CONTRACT_PATH = fileURLToPath(
   new URL("../../../../docs/workflow-contract.md", import.meta.url),
@@ -510,8 +511,8 @@ describe("the prompt-input inventory classifies every source read", () => {
 describe("the freeze manifest covers every post-freeze stage", () => {
   it("has a key for every post-freeze stage and nothing else", () => {
     assert.deepEqual(
-      Object.keys(FREEZE_MANIFEST).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-      POST_FREEZE_STAGES.map((stage) => stage.id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      Object.keys(FREEZE_MANIFEST).sort(compareCodeUnit),
+      POST_FREEZE_STAGES.map((stage) => stage.id).sort(compareCodeUnit),
     );
   });
 

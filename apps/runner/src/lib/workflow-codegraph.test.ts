@@ -13,6 +13,7 @@ import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
 import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, tokenadeIndexDeps, GIT_SYMBOLS, runStructuralContext, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 
 test("code-graph sub-stage gates open even when it cannot run", async () => {
@@ -255,7 +256,7 @@ test("the reflection POST payload matches the receiver's request struct (BOOP-29
     } as never,
     deps as never,
   );
-  assert.deepEqual(Object.keys(body as object).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["base_revision", "body"]);
+  assert.deepEqual(Object.keys(body as object).sort(compareCodeUnit), ["base_revision", "body"]);
   assert.deepEqual(body, { body: "# Build\n", base_revision: 7 });
 });
 

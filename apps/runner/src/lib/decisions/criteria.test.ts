@@ -28,6 +28,7 @@ import {
   DEFAULT_CRITERION_THRESHOLD,
   clampCriterionThreshold,
 } from "./policy.ts";
+import { compareCodeUnit } from "../strings.ts";
 
 /**
  * The styleguide's dimension table.
@@ -78,8 +79,8 @@ test("every dimension carries an evaluation contract", () => {
 
 test("the styleguide's dimension table is the engine's list", () => {
   assert.deepEqual(
-    styleguideDimensions().sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-    [...CRITERION_DIMENSIONS].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    styleguideDimensions().sort(compareCodeUnit),
+    [...CRITERION_DIMENSIONS].sort(compareCodeUnit),
   );
 });
 

@@ -34,6 +34,7 @@ import {
   HTML_COMMENT_CLOSE,
   renderDegradedMarker,
 } from "./github/markers.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 const ctx = {
   prOwner: "qubitquilt",
@@ -984,7 +985,7 @@ test("postInlineComments posts each comment in parallel", async () => {
     ctx,
     log,
   );
-  assert.deepEqual(order.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["a.ts", "b.ts", "c.ts"]);
+  assert.deepEqual(order.sort(compareCodeUnit), ["a.ts", "b.ts", "c.ts"]);
   assert.ok(maxInFlight >= 2, `expected concurrent invocations, got max=${maxInFlight}`);
   assert.ok(log.out.some((l) => /posted 3\/3 inline comments/.test(l.msg)));
 });
@@ -1346,7 +1347,7 @@ test("postInlineComments skips posting when a candidate key already exists (QUB-
     log,
   );
   // Only the two non-duplicate candidates were posted.
-  assert.deepEqual(posted.map((p) => p.path).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["b.ts", "c.ts"]);
+  assert.deepEqual(posted.map((p) => p.path).sort(compareCodeUnit), ["b.ts", "c.ts"]);
   // The log mentions the skip count.
   assert.ok(
     log.out.some((l) => /skipped 1\/3 inline comments \(already posted\)/.test(l.msg)),

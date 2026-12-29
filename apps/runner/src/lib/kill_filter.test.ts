@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { killFilter, detectTestGapClusters, isTestGapTitle } from "./kill_filter.ts";
 import type { Finding } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 function finding(overrides: Partial<Finding>): Finding {
   return {
@@ -24,7 +25,7 @@ test("killFilter: drops findings with no path:line", () => {
   assert.equal(out.findings.length, 1);
   assert.equal(out.findings[0].id, "ok");
   assert.equal(out.rejected.length, 2);
-  const reasons = out.rejected.map((f) => f.rejected_reason).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const reasons = out.rejected.map((f) => f.rejected_reason).sort(compareCodeUnit);
   assert.deepEqual(reasons, ["no path:line", "no path:line"]);
 });
 

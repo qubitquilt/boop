@@ -9,6 +9,7 @@ import {
   runReflection,
 } from "./reflection.ts";
 import type { CallResult, Ctx, Deps, FsLike } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 // BOOP-299: the reflection turn. The behavior under test is the
 // one the exit criterion names — the turn edits the document in
@@ -328,8 +329,8 @@ test("neither reflection tool takes a path (BOOP-299 security claim)", async () 
   const tools = toolsOf(record);
   const read = tools.find((t) => t.name === "read_learnings");
   const edit = tools.find((t) => t.name === "edit_learnings");
-  assert.deepEqual(Object.keys(read.inputSchema.shape).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["from", "to"]);
-  assert.deepEqual(Object.keys(edit.inputSchema.shape).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), ["content"]);
+  assert.deepEqual(Object.keys(read.inputSchema.shape).sort(compareCodeUnit), ["from", "to"]);
+  assert.deepEqual(Object.keys(edit.inputSchema.shape).sort(compareCodeUnit), ["content"]);
   for (const t of tools) {
     assert.equal(t.inputSchema.shape.path, undefined, `${t.name} must take no path`);
   }

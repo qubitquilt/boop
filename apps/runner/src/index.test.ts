@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { createCleanupRegistry, writeCredentialFile, writeGitconfig } from "./lib/git.ts";
 import { getEngine, closeEngine } from "./lib/llm/host.ts";
 import type { Ctx, FetchLike } from "./types.ts";
+import { compareCodeUnit } from "./lib/strings.ts";
 
 // Integration tests for the runner pipeline.
 //
@@ -454,7 +455,7 @@ test("run: caller expert overrides merge with tenant lenses; the caller wins a c
     overrides,
   );
   assert.deepEqual(
-    callerCalls.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    callerCalls.sort(compareCodeUnit),
     ["injected-lens", "tenant-collision-lens"],
     "the disjoint caller expert and the colliding caller expert both execute",
   );
@@ -2688,7 +2689,7 @@ test("run: lens_telemetry is posted per expert (one row per expert)", async () =
     // silent-fallbacks' stub returns telemetry: null, so only the
     // two skills with real telemetry rows land, plus the orchestrator.
     assert.deepEqual(
-      b.lenses.map((l) => l.lens).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      b.lenses.map((l) => l.lens).sort(compareCodeUnit),
       ["mixed-responsibilities", "naming-clarity", "orchestrator"],
     );
   }

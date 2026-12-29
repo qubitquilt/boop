@@ -45,6 +45,7 @@ import {
   renderBundleIndex,
   renderBundleSeed,
 } from "../src/lib/experts/bundle_catalog.ts";
+import { compareCodeUnit } from "../src/lib/strings.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "..", "..", "..");
 const SKILL_DIR = join(
@@ -150,7 +151,7 @@ function parseFrontmatter(raw: string): Record<string, string> {
 
 const files = readdirSync(SKILL_DIR)
   .filter((f) => f.endsWith(".md") && !f.startsWith("_"))
-  .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  .sort(compareCodeUnit);
 
 const index: SkillIndexEntry[] = [];
 for (const file of files) {
@@ -213,7 +214,7 @@ const bundles = buildBundles(
 
 // Shared fragments ("_*.md") ride along in the ConfigMap but are
 // not skills.
-const allFiles = readdirSync(SKILL_DIR).filter((f) => f.endsWith(".md")).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+const allFiles = readdirSync(SKILL_DIR).filter((f) => f.endsWith(".md")).sort(compareCodeUnit);
 
 // --- 1. TS index ---------------------------------------------------------
 

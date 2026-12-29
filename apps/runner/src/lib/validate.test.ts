@@ -11,6 +11,7 @@ import {
 } from "./validate.ts";
 import { DECISION_POLICY } from "./decisions/policy.ts";
 import type { Finding, FindingVerdict } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 // BOOP-472: the canonical rule sentence, written here rather than imported
 // so this test pins the x question's text independently of the source.
@@ -606,7 +607,7 @@ test("the external-fact question rides the request with its criteria", async () 
   // The key set, not insertion order: the API reads the map by choice
   // name and nothing consumes the order.
   assert.deepEqual(
-    Object.keys(x.criteria ?? {}).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    Object.keys(x.criteria ?? {}).sort(compareCodeUnit),
     ["assumption", "cited", "no_external_claim", "uncited"],
   );
   assert.match(x.criteria?.uncited ?? "", /unmarked, uncited external claim/);

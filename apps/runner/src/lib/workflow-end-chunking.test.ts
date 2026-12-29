@@ -15,6 +15,7 @@ import { makeArtifactRecorder } from "../../scripts/artifact-octokit.ts";
 import { writeArtifact } from "../../scripts/artifact-writer.ts";
 import type { Finding } from "../types.ts";
 import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, runStructuralContext, LEARNINGS_DOC, runLearnings, retriggerStage, runFraming, ANCHOR_DIFF, DELETION_ONLY_DIFF, anchorBlock, reviewAfterNarrate, runNarrateStage, chunkSelection, ROUTING_BANDS, overflowFixtureState, LONG_TLDR, type AnchorFinding } from "./workflow_test_helpers.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 
 test("an oversized change set is reviewed in chunks (BOOP-300)", async () => {
@@ -535,7 +536,7 @@ test("two chunks with the same finding id keep both findings (BOOP-300)", async 
     state,
   );
   assert.equal(state.findings.length, 2, "both chunks' findings survive the merge");
-  const ids = state.findings.map((f: any) => f.id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const ids = state.findings.map((f: any) => f.id).sort(compareCodeUnit);
   assert.equal(ids.length, 2);
   assert.equal(new Set(ids).size, 2, "the two findings must not share an id");
   assert.ok(ids[0].startsWith("0:"), `the first chunk's finding carries its chunk: ${ids[0]}`);

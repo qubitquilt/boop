@@ -34,6 +34,7 @@ import {
   buildBundles,
   parseBundleCatalog,
 } from "../src/lib/experts/bundle_catalog.ts";
+import { compareCodeUnit } from "../src/lib/strings.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO_ROOT = join(HERE, "..", "..", "..");
@@ -108,7 +109,7 @@ function parseFrontmatter(raw: string): Record<string, string> {
 function deriveIndex(): SkillIndexEntry[] {
   const files = readdirSync(SKILL_DIR)
     .filter((f) => f.endsWith(".md") && !f.startsWith("_"))
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    .sort(compareCodeUnit);
   return files.map((file) => {
     const fm = parseFrontmatter(readFileSync(join(SKILL_DIR, file), "utf8"));
     return {
@@ -127,7 +128,7 @@ function deriveIndex(): SkillIndexEntry[] {
 // are referenced by the dispatcher as the contract
 // preamble).
 function deriveAllFiles(): string[] {
-  return readdirSync(SKILL_DIR).filter((f) => f.endsWith(".md")).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return readdirSync(SKILL_DIR).filter((f) => f.endsWith(".md")).sort(compareCodeUnit);
 }
 
 // deriveKustomizationBlock renders the kustomization.yaml
@@ -312,7 +313,7 @@ function deriveBundles(): DerivedBundle[] {
       description: b.description ?? "",
       contractKinds: b.contract_kinds ?? [],
       alwaysOn: b.always_on === true,
-      skills: [...(b.skills ?? [])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      skills: [...(b.skills ?? [])].sort(compareCodeUnit),
     }))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
@@ -408,7 +409,7 @@ function deriveSkillQuestionKinds(): Array<{
 }> {
   const files = readdirSync(SKILL_DIR)
     .filter((f) => f.endsWith(".md") && !f.startsWith("_"))
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    .sort(compareCodeUnit);
   return files.map((file) => {
     const fm = parseFrontmatter(readFileSync(join(SKILL_DIR, file), "utf8"));
     return {
