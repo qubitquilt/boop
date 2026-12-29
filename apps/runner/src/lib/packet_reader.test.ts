@@ -791,11 +791,12 @@ test("a crashed attempt resumes: the completed packet is not re-run and keeps it
   assert.equal(second.findings.length, 1);
 });
 
-test("a crashed attempt resumes with the verification receipt rebuilt (BOOP-320)", async () => {
-  // The resume re-parse reads the persisted reply without asking
-  // the model again, so it must re-run the script itself: a pending
-  // script riding the finding downstream would leak the script body
-  // into the artifacts and skip the severity cap.
+test("a crashed attempt resumes without re-running verification (BOOP-320)", async () => {
+  // On resume, the reply file already holds the post-verification
+  // findings with their receipts (the script field is stripped). The
+  // resume path uses them directly instead of re-running verifyFindings,
+  // so the receipt is preserved, the severity cap is unchanged, and
+  // the per-expert verification budget is not spent twice.
   const reply = JSON.stringify({
     verdict: "concerns",
     ranges_read: [{ path: WORKFLOW, start: 11, end: 15 }],
@@ -828,8 +829,12 @@ test("a crashed attempt resumes with the verification receipt rebuilt (BOOP-320)
 
   const second = await dispatchPackets(ctx, deps, plan, [DISPATCH_CARD]);
   assert.equal(calls.length, 1, "the completed packet must not run again");
+  // The receipt is from the first attempt, not re-verified.
   assert.equal(second.findings[0]!.verification?.status, "confirmed");
   assert.equal(second.findings[0]!.verification?.script, undefined);
+  // The severity cap (blocking, confirmed) is unchanged from the first attempt.
+  assert.equal(second.findings[0]!.severity, "blocking");
+  // No script files are left behind.
   assert.equal(
     [...fs.store.keys()].filter((k) => k.endsWith(".script")).length,
     0,

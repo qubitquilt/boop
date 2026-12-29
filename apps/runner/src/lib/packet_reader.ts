@@ -863,10 +863,6 @@ export function makePacketExpert(
       tools,
     });
     const text = (callResult?.text || "").trim();
-    // The raw reply is kept beside the dispatch snapshot so a
-    // crash-resume attempt can re-parse it. The parse is
-    // deterministic, so re-parsing is the same answer.
-    await writePacketReply(deps, packet.index, text);
     // BOOP-320: a packet is an expert like any other. When the
     // verification flag is on, the prompt asked for a script and
     // the parse held it; run it here under the same guard the
@@ -892,6 +888,20 @@ export function makePacketExpert(
     const findings = verificationOn
       ? await verifyFindings(parsed.answer.findings, ctx, deps)
       : parsed.answer.findings;
+    // The reply is kept beside the dispatch snapshot so a crash-resume
+    // attempt can re-use it. The file holds both the raw text and the
+    // post-verification findings with their receipts, so the resume path
+    // uses them directly instead of re-running verifyFindings (which
+    // would re-execute the scripts, flip the receipt, and spend the
+    // verification budget twice).
+    await writePacketReply(
+      deps,
+      packet.index,
+      text,
+      findings,
+      parsed.malformed,
+      parsed.reason,
+    );
     onAnswer({
       answer: { ...parsed.answer, findings },
       malformed: parsed.malformed,
@@ -1016,9 +1026,14 @@ export async function dispatchPackets(
   const answers = new Map<number, PacketAnswerRecord>();
   const verificationOn = packetVerificationEnabled(ctx);
   for (const packet of packets) {
-    const reply = await readPacketReply(deps.fs, snapshotPath, packet.index);
-    if (reply === null) continue;
-    const parsed = parsePacketAnswer(reply, packet, {
+    const persisted = await readPacketReply(deps.fs, snapshotPath, packet.index);
+    if (persisted === null) continue;
+
+    // Parse the reply to get the non-findings answer fields
+    // (verdict, rangesRead, unverified, nonIssues). These are not
+    // affected by verification, so we always need them regardless of
+    // whether we use persisted findings or re-verify.
+    const parsed = parsePacketAnswer(persisted.text, packet, {
       verificationEnabled: verificationOn,
       onUnknownBundle: (rawBundle, fallback, findingId) => {
         deps.errlog?.(
@@ -1034,20 +1049,33 @@ export async function dispatchPackets(
         );
       },
     });
-    // BOOP-320: a resumed packet's reply is re-parsed, not
-    // re-asked — the pool skips completed packets, so nobody else
-    // runs its scripts. Execute here exactly as makePacketExpert
-    // does on the first attempt, or the finding rides downstream
-    // with a pending script and no receipt (and no severity cap).
-    // The raw reply is all the disk kept, so the receipt is
-    // reconstructed by running the script again.
-    const findings = verificationOn
-      ? await verifyFindings(parsed.answer.findings, ctx, deps)
-      : parsed.answer.findings;
+
+    // BOOP-320: if the first attempt wrote verified findings (with
+    // receipts, no scripts), use them directly on resume instead of
+    // re-running verifyFindings. Re-running would re-execute the
+    // scripts, flip a confirmed receipt to unverified, and spend the
+    // per-expert verification budget twice.
+    let findings: Finding[];
+    let malformed: boolean;
+    let reason: string;
+    if (persisted.findings) {
+      findings = persisted.findings;
+      malformed = persisted.malformed ?? false;
+      reason = persisted.reason ?? "";
+    } else {
+      // No persisted findings: verify findings now (backward compatibility
+      // for in-flight runs that wrote only the text before verifyFindings
+      // completed).
+      findings = verificationOn
+        ? await verifyFindings(parsed.answer.findings, ctx, deps)
+        : parsed.answer.findings;
+      malformed = parsed.malformed;
+      reason = parsed.reason;
+    }
     answers.set(packet.index, {
       answer: { ...parsed.answer, findings },
-      malformed: parsed.malformed,
-      reason: parsed.reason,
+      malformed,
+      reason,
     });
   }
 
@@ -1172,25 +1200,48 @@ export function packetReplyPath(
 }
 
 /**
- * writePacketReply keeps a packet's raw reply.
+ * PersistedPacketReply is what writePacketReply writes and
+ * readPacketReply reads: the raw reply text, and optionally the
+ * post-verification findings with their receipts (written after
+ * verifyFindings runs so the resume path can use them directly
+ * instead of re-running the scripts).
+ */
+export type PersistedPacketReply = {
+  index: number;
+  text: string;
+  /** Post-verifyFindings findings with receipts attached. */
+  findings?: Finding[];
+  malformed?: boolean;
+  reason?: string;
+};
+
+/**
+ * writePacketReply keeps a packet's raw reply and optionally its
+ * post-verification findings with receipts attached.
  *
  * Best-effort: a failed write must not fail the packet. The reply is
  * what the crash-resume path re-parses, and a missing file costs one
- * packet's verdict on a retried run.
+ * packet's verdict on a retried run. When findings are supplied the
+ * resume path uses them directly instead of re-running verifyFindings,
+ * so the first attempt's receipt is preserved and the verification
+ * budget is not spent twice.
  */
 async function writePacketReply(
   deps: Deps,
   index: number,
   text: string,
+  findings?: Finding[],
+  malformed?: boolean,
+  reason?: string,
 ): Promise<void> {
   const path = packetReplyPath(deps.dispatchSnapshotPath, index);
   if (!path) return;
+  const payload: PersistedPacketReply = { index, text };
+  if (findings !== undefined) payload.findings = findings;
+  if (malformed !== undefined) payload.malformed = malformed;
+  if (reason !== undefined) payload.reason = reason;
   try {
-    await deps.fs.writeFile(
-      path,
-      JSON.stringify({ index, text }),
-      { mode: 0o600 },
-    );
+    await deps.fs.writeFile(path, JSON.stringify(payload), { mode: 0o600 });
   } catch (err) {
     deps.log?.("packet", "the packet reply could not be written", {
       packet: packetLensName(index),
@@ -1200,23 +1251,36 @@ async function writePacketReply(
 }
 
 /**
- * readPacketReply reads a packet's raw reply back. Null when there
+ * readPacketReply reads a packet's reply record back. Null when there
  * is none, or when it cannot be read.
+ *
+ * Returns the raw text and optionally the verified findings with
+ * receipts already attached — when findings are present the resume
+ * path uses them directly instead of re-running verifyFindings.
  */
 async function readPacketReply(
   fs: Deps["fs"],
   snapshotPath: string | undefined,
   index: number,
-): Promise<string | null> {
+): Promise<PersistedPacketReply | null> {
   const path = packetReplyPath(snapshotPath, index);
   if (!path) return null;
   try {
     const data = await fs.readFile(path, "utf8");
     const raw = typeof data === "string" ? data : data.toString("utf8");
-    const parsed = safeJsonParse<unknown>(raw, null);
+    const parsed = safeJsonParse(raw, {} as PersistedPacketReply);
     if (!isRecord(parsed)) return null;
     const text = parsed["text"];
-    return typeof text === "string" ? text : null;
+    if (typeof text !== "string") return null;
+    // Return everything the file contains: text always, and when
+    // written after verifyFindings also findings + malformed + reason.
+    return {
+      index: parsed["index"] as number,
+      text,
+      findings: parsed["findings"] as Finding[] | undefined,
+      malformed: parsed["malformed"] as boolean | undefined,
+      reason: parsed["reason"] as string | undefined,
+    };
   } catch {
     // A missing file is the normal first run.
     return null;
