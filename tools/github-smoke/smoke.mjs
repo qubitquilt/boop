@@ -13,7 +13,7 @@
 // in a repo covered by the BoopPr App installation (repository_selection
 // "all" on installation 149974124) is the submission path, exactly as a
 // user PR is. See README.md in this directory for modes and secrets.
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 export const BOT_PREFIX = "booppr";
@@ -117,6 +117,33 @@ export function parseRunId(body) {
   return m ? m[1] : null;
 }
 
+// Linear scan of the checklist detail suffix for "<digits><whitespace><label>".
+// Replaces /(\d+)\s+skipped/ and /(\d+)\s+unanchored/ (S8786); each position
+// advances past its whole digit run, so the scan is O(suffix.length).
+const WHITESPACE = /\s/;
+function parseSuffixCount(suffix, label) {
+  for (let i = 0; i < suffix.length; ) {
+    const ch = suffix[i];
+    if (ch === undefined || ch < "0" || ch > "9") {
+      i += 1;
+      continue;
+    }
+    let end = i + 1;
+    while (end < suffix.length && suffix[end] >= "0" && suffix[end] <= "9") {
+      end += 1;
+    }
+    let cursor = end;
+    while (cursor < suffix.length && WHITESPACE.test(suffix[cursor] ?? "")) {
+      cursor += 1;
+    }
+    if (cursor > end && suffix.startsWith(label, cursor)) {
+      return Number(suffix.slice(i, end));
+    }
+    i = end;
+  }
+  return 0;
+}
+
 // inlinesChecklistUpdate (apps/runner/src/lib/workflow_status.ts) renders
 // exactly these detail shapes after "Post inline findings — ":
 //   "none"                                  (attempted 0, unanchored 0)
@@ -136,8 +163,8 @@ export function parseInlineChecklist(statusBody) {
     const posted = Number(m[1]);
     const attempted = m[2] !== undefined ? Number(m[2]) : posted;
     const suffix = m[3] ?? "";
-    const skipped = Number(suffix.match(/(\d+)\s+skipped/)?.[1] ?? 0);
-    const unanchored = Number(suffix.match(/(\d+)\s+unanchored/)?.[1] ?? 0);
+    const skipped = parseSuffixCount(suffix, "skipped");
+    const unanchored = parseSuffixCount(suffix, "unanchored");
     return { posted, attempted, skipped, unanchored };
   }
   const unanchoredOnly = text.match(
@@ -368,7 +395,10 @@ function resolveToken() {
     process.env.BOOP_SMOKE_GH_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
   if (fromEnv) return fromEnv;
   try {
-    return execSync("gh auth token", { encoding: "utf8" }).trim() || null;
+    return execFileSync("gh", ["auth", "token"], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: "/usr/local/bin:/usr/bin:/bin" },
+    }).trim() || null;
   } catch {
     return null;
   }

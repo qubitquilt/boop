@@ -104,7 +104,7 @@ function FlagsInner() {
       setErr("tenant and flag key are required");
       return;
     }
-    const rolloutNum = rollout.trim() === "" ? NaN : Number(rollout);
+    const rolloutNum = rollout.trim() === "" ? Number.NaN : Number(rollout);
     if (!Number.isFinite(rolloutNum) || rolloutNum < 0 || rolloutNum > 100) {
       setErr("rollout % must be a number between 0 and 100");
       return;

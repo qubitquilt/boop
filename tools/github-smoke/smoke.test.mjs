@@ -218,6 +218,23 @@ test("parseInlineChecklist parses every rendered shape", () => {
   assert.equal(parseInlineChecklist(body("posting…")), null);
 });
 
+test("parseInlineChecklist parses skipped and unanchored suffix forms", () => {
+  const body = (detail) => statusComment({ inlineDetail: detail }).body;
+  assert.deepEqual(parseInlineChecklist(body("2/3 posted, 1 skipped")), {
+    posted: 2, attempted: 3, skipped: 1, unanchored: 0,
+  });
+  assert.deepEqual(parseInlineChecklist(body("2/3 posted, 4 unanchored (in summary)")), {
+    posted: 2, attempted: 3, skipped: 0, unanchored: 4,
+  });
+  assert.deepEqual(
+    parseInlineChecklist(body("2/3 posted,  1 skipped,  4 unanchored (in summary)")),
+    { posted: 2, attempted: 3, skipped: 1, unanchored: 4 },
+  );
+  assert.deepEqual(parseInlineChecklist(body("3 posted, 2 skipped")), {
+    posted: 3, attempted: 3, skipped: 2, unanchored: 0,
+  });
+});
+
 test("fraction checklist form reconciles: 2 posted of 3 attempted with 2 bot inlines passes", () => {
   const input = happyInput();
   input.issueComments = [
