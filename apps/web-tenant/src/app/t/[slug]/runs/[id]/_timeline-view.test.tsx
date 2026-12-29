@@ -293,7 +293,7 @@ describe("TimelineView end-to-end transitions & pause persistence", () => {
       expect(requestedUrls.some((url) => url.includes("/events"))).toBe(false);
       expect(renderer.root.findByProps({ "data-testid": "tenant-phase-analyzing" }).props["data-phase-state"]).toBe("current");
 
-      // Only run-status poll (5s) is scheduled — no /events polling
+      // Only run-status poll (5s) is scheduled (no /events polling)
       expect(activeTimers().map((t) => t.delay)).toEqual([RUN_POLL_INTERVAL_MS.running]);
 
       // Trigger next run-status poll -> returns "succeeded" (terminal)

@@ -465,7 +465,7 @@ export function buildTenantTimelineSummary(input: TenantPhaseInput): TenantTimel
   } else {
     tone = "running";
     headline = currentPhase
-      ? `${currentPhase.label} — in progress`
+      ? `${currentPhase.label}: in progress`
       : "Review in progress";
     subline = `${completedCount} of ${totalCount} phases complete`;
   }

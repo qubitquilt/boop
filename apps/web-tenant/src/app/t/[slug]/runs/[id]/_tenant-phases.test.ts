@@ -99,7 +99,7 @@ describe("buildTenantTimelineSummary", () => {
     });
 
     expect(summary.tone).toBe("running");
-    expect(summary.headline).toBe("Analyzing — in progress");
+    expect(summary.headline).toBe("Analyzing: in progress");
     expect(summary.phases.find((p) => p.key === "preparing")?.state).toBe("completed");
     expect(summary.phases.find((p) => p.key === "analyzing")?.state).toBe("current");
     expect(summary.phases.find((p) => p.key === "analyzing")?.durationMs).toBe(60000);

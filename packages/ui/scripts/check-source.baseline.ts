@@ -187,7 +187,6 @@ export const SOURCE_LINT_BASELINE: readonly string[] = [
   "apps/web-tenant/src/app/t/[slug]/prs/[owner]/[repo]/[number]/_review-now.tsx:em-dash:* under the button — a `title` is hover-only, invisible to touch and",
   "apps/web-tenant/src/app/t/[slug]/runs/[id]/_timeline-view.test.tsx:em-dash:// Still paused — no timers scheduled, aria-pressed remains false",
   "apps/web-tenant/src/app/t/[slug]/runs/[id]/_timeline-view.test.tsx:em-dash:expect(statusText).toContain(\"Queued — waiting for an available review slot.\");",
-  "apps/web-tenant/src/app/t/[slug]/runs/[id]/_timeline-view.tsx:em-dash:? \"Run is starting — waiting for execution events.\"",
   "apps/web-tenant/src/app/t/[slug]/runs/[id]/history-tab.tsx:em-dash:return start ? new Date(start).toLocaleString() : \"—\";",
   "apps/web-tenant/src/app/t/[slug]/runs/_runs-view.tsx:em-dash:<span className=\"text-muted-foreground\">—</span>",
   "apps/web-tenant/src/app/t/[slug]/settings/members/page.tsx:em-dash:// Only a real change triggers the PATCH — the",
