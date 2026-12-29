@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -32,17 +33,19 @@ func telemetryLogRecords(t *testing.T, buf *bytes.Buffer) []map[string]any {
 	return out
 }
 
-func findTelemetryRejection(t *testing.T, buf *bytes.Buffer, status float64, reason string) map[string]any {
+func findTelemetryRejection(t *testing.T, buf *bytes.Buffer, status int, reason string) map[string]any {
 	t.Helper()
 	for _, rec := range telemetryLogRecords(t, buf) {
 		if rec["msg"] != "telemetry ingestion rejected" {
 			continue
 		}
-		if rec["status"] == status && rec["reason"] == reason {
+		// slog's JSON handler writes numbers as float64 when decoded
+		// into map[string]any; that decoding detail stays in this helper.
+		if rec["status"] == float64(status) && rec["reason"] == reason {
 			return rec
 		}
 	}
-	t.Fatalf("no telemetry rejection log for status %v / reason %q; logs: %s", status, reason, buf.String())
+	t.Fatalf("no telemetry rejection log for status %d / reason %q; logs: %s", status, reason, buf.String())
 	return nil
 }
 
@@ -118,7 +121,7 @@ func TestTelemetryRejectionsLogReasonAndShape(t *testing.T) {
 		path        string
 		body        string
 		headers     map[string]string
-		status      float64
+		status      int
 		reason      string
 		wantPayload map[string]any
 	}{
@@ -189,8 +192,8 @@ func TestTelemetryRejectionsLogReasonAndShape(t *testing.T) {
 				headers[k] = v
 			}
 			rr := doRequest(t, h, "POST", tc.path, tc.body, headers)
-			if rr.Code != int(tc.status) {
-				t.Fatalf("status = %d, want %d; body = %s", rr.Code, int(tc.status), rr.Body.String())
+			if rr.Code != tc.status {
+				t.Fatalf("status = %d, want %d; body = %s", rr.Code, tc.status, rr.Body.String())
 			}
 			rec := findTelemetryRejection(t, &logs, tc.status, tc.reason)
 			if rec["run"] != "boop-a-b-1-aaaaaaa" {
@@ -216,8 +219,9 @@ func TestTelemetryRejectionsLogReasonAndShape(t *testing.T) {
 // with the same (lens, stage) — decisionLensRow emits no stage, so
 // repeated `decisions:<name>` rows collide on
 // lens_telemetry_run_id_lens_stage_key (SQLSTATE 23505). The store
-// now upserts so a replayed or duplicate POST lands 204 instead of
-// 500, with last-write-wins semantics.
+// now upserts with additive cost/tokens/step_count so a duplicate
+// POST lands 204 and the lens totals reconcile with aggregate
+// telemetry.
 func TestRecordLensTelemetry_DuplicatePostUpserts(t *testing.T) {
 	h := newTestHandlerWithStore(t)
 	ctx := context.Background()
@@ -229,12 +233,14 @@ func TestRecordLensTelemetry_DuplicatePostUpserts(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	body := `{"lenses":[
-		{"lens":"decisions:verdict","model":"typesafe/jev","cost_usd":0.01,"step_count":1},
-		{"lens":"decisions:verdict","model":"typesafe/jev","cost_usd":0.02,"step_count":2},
+		{"lens":"decisions:verdict","model":"typesafe/jev-1.13","provider":"openrouter","input_tokens":100,"output_tokens":20,"cost_usd":0.01,"step_count":1},
+		{"lens":"decisions:verdict","model":"typesafe/jev-1.14","provider":"openrouter","input_tokens":200,"output_tokens":40,"reasoning_tokens":5,"cache_read_tokens":30,"cache_write_tokens":7,"cost_usd":0.02,"step_count":2},
 		{"lens":"decisions:verdict","stage":"dispatch","model":"typesafe/jev","cost_usd":0.03,"step_count":3},
 		{"lens":"security","model":"openrouter/x","cost_usd":0.04,"step_count":1}
 	]}`
-	// First delivery and exact replay must both land 204.
+	// First delivery and exact replay must both land 204; the batch
+	// replace deletes the run's rows before insert, so a replay does
+	// not double the run's totals.
 	for i := 0; i < 2; i++ {
 		rr := doRunnerRequest(t, h, "POST", "/api/runs/"+runID+"/lens_telemetry", body, runID)
 		if rr.Code != http.StatusNoContent {
@@ -248,21 +254,28 @@ func TestRecordLensTelemetry_DuplicatePostUpserts(t *testing.T) {
 	if len(lenses) != 3 {
 		t.Fatalf("lenses = %d, want 3 (unique (lens, stage) rows); got %+v", len(lenses), lenses)
 	}
-	byKey := map[string]float64{}
+	byKey := map[string]store.LensTelemetry{}
 	for _, l := range lenses {
-		byKey[l.Lens+"|"+l.Stage] = l.CostUSD
+		byKey[l.Lens+"|"+l.Stage] = l
 	}
-	if byKey["decisions:verdict|"] != 0.02 {
-		t.Errorf("decisions:verdict (stage '') cost = %v, want 0.02 (last write wins)", byKey["decisions:verdict|"])
+	dup := byKey["decisions:verdict|"]
+	if dup.Model != "typesafe/jev-1.14" || math.Abs(dup.CostUSD-0.03) > 1e-9 ||
+		dup.StepCount != 3 || dup.InputTokens != 300 || dup.OutputTokens != 60 ||
+		dup.ReasoningTokens != 5 || dup.CacheReadTokens != 30 || dup.CacheWriteTokens != 7 {
+		t.Errorf("decisions:verdict (stage '') = %+v, want summed ($0.03, 3 steps, 300/60/5/30/7 tokens, model typesafe/jev-1.14)", dup)
 	}
-	if byKey["decisions:verdict|dispatch"] != 0.03 || byKey["security|"] != 0.04 {
+	if math.Abs(byKey["decisions:verdict|dispatch"].CostUSD-0.03) > 1e-9 ||
+		byKey["decisions:verdict|dispatch"].StepCount != 3 ||
+		math.Abs(byKey["security|"].CostUSD-0.04) > 1e-9 {
 		t.Errorf("distinct rows lost: %+v", byKey)
 	}
-	// A second batch with a fresh cost for the colliding lens
-	// replaces the run's rows cleanly via the upsert.
+	// A second batch with fresh colliding rows replaces the run's
+	// rows cleanly: the first-delivery rows vanish because the batch
+	// replace DELETEs the run's rows before insert, not because of
+	// the upsert (which only sums colliding rows inside this batch).
 	replay := `{"lenses":[
-		{"lens":"decisions:verdict","model":"typesafe/jev","cost_usd":0.05,"step_count":1},
-		{"lens":"decisions:verdict","model":"typesafe/jev","cost_usd":0.06,"step_count":2}
+		{"lens":"decisions:verdict","model":"typesafe/jev-1.13","input_tokens":10,"cost_usd":0.05,"step_count":1},
+		{"lens":"decisions:verdict","model":"typesafe/jev-1.14","input_tokens":20,"cost_usd":0.06,"step_count":2}
 	]}`
 	rr := doRunnerRequest(t, h, "POST", "/api/runs/"+runID+"/lens_telemetry", replay, runID)
 	if rr.Code != http.StatusNoContent {
@@ -272,7 +285,8 @@ func TestRecordLensTelemetry_DuplicatePostUpserts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list after replay: %v", err)
 	}
-	if len(lenses) != 1 || lenses[0].CostUSD != 0.06 {
-		t.Fatalf("after replay: got %+v, want one decisions:verdict row at $0.06", lenses)
+	if len(lenses) != 1 || math.Abs(lenses[0].CostUSD-0.11) > 1e-9 ||
+		lenses[0].StepCount != 3 || lenses[0].InputTokens != 30 || lenses[0].Model != "typesafe/jev-1.14" {
+		t.Fatalf("after replay: got %+v, want one decisions:verdict row at $0.11, 3 steps, 30 input tokens", lenses)
 	}
 }

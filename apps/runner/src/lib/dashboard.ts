@@ -27,6 +27,9 @@ const POST_RETRIES = 1;
 // log line. Receiver http.Error bodies are short, and a proxy HTML
 // error page must not flood the run log.
 const MAX_LOGGED_RESPONSE_BODY_CHARS = 2048;
+// Read one byte past the cap so an over-long body is detectable
+// without pulling the rest of the stream.
+const MAX_LOGGED_RESPONSE_BODY_BYTES = MAX_LOGGED_RESPONSE_BODY_CHARS + 1;
 // BOOP-299: the same bound for the learnings GET. The document can
 // be 2000 lines; it still must not hang the review past its budget,
 // and an unbounded read is how a knowledge feature becomes the
@@ -729,7 +732,7 @@ export async function postRunJson(
     try {
       const ac = new AbortController();
       const timer = setTimeout(() => ac.abort(), POST_TIMEOUT_MS);
-      let res: { status: number; text: () => Promise<string> };
+      let res: { status: number; text: () => Promise<string>; body?: ReadableStream<Uint8Array> | null };
       try {
         res = await (deps.fetchImpl as FetchLike)(url, {
           method: "POST",
@@ -801,14 +804,27 @@ export async function postRunJson(
 
 /**
  * readResponseSnippet reads a bounded excerpt of a non-2xx response
- * body for a failed-post log line (#1129). Never throws: an
- * unreadable body degrades to a short marker rather than losing the
- * status and URL that identify the failure.
+ * body for a failed-post log line (#1129). The fetch's abort timer
+ * was cleared once its headers arrived, so this starts a fresh timer
+ * on POST_TIMEOUT_MS and pulls at most MAX_LOGGED_RESPONSE_BODY_BYTES
+ * from the stream before cancelling it — a stalled or huge error
+ * body cannot hold the end-of-run POST past the same budget.
+ * Never throws: an unreadable body degrades to a short marker rather
+ * than losing the status and URL that identify the failure.
  */
-async function readResponseSnippet(res: { text?: () => Promise<string> }): Promise<string> {
-  if (typeof res.text !== "function") return "";
+async function readResponseSnippet(res: {
+  text?: () => Promise<string>;
+  body?: ReadableStream<Uint8Array> | null;
+}): Promise<string> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), POST_TIMEOUT_MS);
   try {
-    const text = await res.text();
+    const text =
+      res.body && typeof res.body.getReader === "function"
+        ? await readBoundedBody(res.body, ac.signal)
+        : typeof res.text === "function"
+          ? await res.text()
+          : "";
     const trimmed = typeof text === "string" ? text.trim() : "";
     if (!trimmed) return "";
     return trimmed.length > MAX_LOGGED_RESPONSE_BODY_CHARS
@@ -816,7 +832,36 @@ async function readResponseSnippet(res: { text?: () => Promise<string> }): Promi
       : trimmed;
   } catch (err) {
     return `<unreadable: ${String(err instanceof Error ? err.message : err)}>`;
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+async function readBoundedBody(body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<string> {
+  const reader = body.getReader();
+  let timedOut = false;
+  const onAbort = () => {
+    timedOut = true;
+    void reader.cancel().catch(() => {});
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (bytes < MAX_LOGGED_RESPONSE_BODY_BYTES && !signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = value ?? new Uint8Array(0);
+      const take = Math.min(chunk.byteLength, MAX_LOGGED_RESPONSE_BODY_BYTES - bytes);
+      chunks.push(chunk.subarray(0, take));
+      bytes += take;
+    }
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+    await reader.cancel().catch(() => {});
+  }
+  if (timedOut && bytes === 0) throw new Error("response body timed out");
+  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 /**

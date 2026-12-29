@@ -712,10 +712,13 @@ Each chunk's expert pass gets:
 The chunks' lens telemetry is summed per lens before it is posted.
 The receiver's `lens_telemetry` table is `UNIQUE(run_id, lens,
 stage)`, and the batch INSERT upserts on that key (`ON CONFLICT ...
-DO UPDATE`, last write wins) since #1129: duplicate rows for one
-lens at one stage — e.g. two `decisions:<name>` rows without a
-stage — used to raise SQLSTATE 23505, turn the POST into a 500,
-and lose the whole per-lens batch after `POST_RETRIES=1`.
+DO UPDATE`) since #1129: duplicate rows for one lens at one
+stage — e.g. two `decisions:<name>` rows without a stage — used
+to raise SQLSTATE 23505, turn the POST into a 500, and lose the
+whole per-lens batch after `POST_RETRIES=1`. On conflict, cost,
+token counts, and `step_count` sum (so per-lens totals reconcile
+with aggregate telemetry) while `model`, `provider`, and
+`recorded_at` take the latest non-empty value.
 
 The merge owns the id namespace. The expert parser mints a synthetic
 id per response (`<expert>-<index>`), so two chunks produce the same
@@ -1934,8 +1937,9 @@ rows, and findings batch at end-of-run. Artifact uploads
 
 **Telemetry POST failure contract (#1129).** Every dashboard POST
 is best-effort: `POST_RETRIES=1` stays, and a failed write never
-fails the review. `lib/dashboard.ts` reads a bounded (2048-char)
-excerpt of a non-2xx response body and attaches it as
+fails the review. `lib/dashboard.ts` reads at most 2049 bytes of a
+non-2xx response body under the same `POST_TIMEOUT_MS` budget and
+attaches the bounded (2048-char) excerpt as
 `response_body` on `post rejected`, `post failed`, `post exhausted
 retries`, `auth rejected`, and the 413 cap line (in both
 `postWithRetry` and `postRunJson`). A rejected telemetry POST

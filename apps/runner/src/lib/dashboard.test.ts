@@ -783,3 +783,38 @@ test("postRunJson logs the response body on a 400 rejection", async () => {
   assert.ok(rejected, "expected a post rejected log");
   assert.equal(rejected[2].response_body, "goal_id is required");
 });
+
+test("postTelemetry bounds a long failed response body read (#1129/O1)", async () => {
+  // fetch's abort timer is cleared once its headers arrive, so
+  // res.text() on a huge error body would hold the end-of-run POST
+  // open past POST_TIMEOUT_MS. The reader must stop after the
+  // 2049-byte excerpt and cancel the stream.
+  const chunk = new TextEncoder().encode("x".repeat(8192));
+  let pulledBytes = 0;
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulledBytes += chunk.byteLength;
+      controller.enqueue(chunk);
+    },
+    cancel() {
+      canceled = true;
+    },
+  });
+  const logs = [];
+  await postTelemetry(
+    { model: "openrouter/x", costUsd: 0 } as never,
+    makeCtx() as never,
+    {
+      log: (...args) => logs.push(args),
+      errlog: (...args) => logs.push(args),
+      fetchImpl: async () => new Response(body, { status: 400 }),
+    } as never,
+  );
+  const rejected = logs.find((a) => a[1] === "post rejected");
+  assert.ok(rejected, `expected post rejected; got ${JSON.stringify(logs)}`);
+  assert.equal(rejected[2].response_body.length, 2049);
+  assert.ok(rejected[2].response_body.endsWith("…"));
+  assert.ok(pulledBytes < 64 * 1024, `pulled ${pulledBytes} bytes; want a bounded read`);
+  assert.equal(canceled, true, "the response body stream must be cancelled");
+});
