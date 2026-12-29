@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Print the failing Sonar quality gate's conditions and new-code issues
 # to the GitHub Actions job summary when the gate is red (#784).
-# Never prints SONAR_TOKEN; Basic auth uses the token as the username.
+# Never prints SONAR_TOKEN; passes it as a Bearer token header.
 set -euo pipefail
 
 : "${SONAR_TOKEN:?SONAR_TOKEN is required}"
@@ -14,7 +14,7 @@ host="${SONAR_HOST_URL%/}"
 
 sonar_get() {
   local path="$1"
-  curl -fsS --max-time 30 -u "${SONAR_TOKEN}:" "${host}${path}"
+  curl -fsS --max-time 30 -H "Authorization: Bearer ${SONAR_TOKEN}" "${host}${path}"
 }
 
 {
