@@ -53,13 +53,15 @@ export type Finding = {
 
 export type SourceScan =
   | { complete: true; findings: Finding[]; filesScanned: number }
-  | { complete: false; missingRoots: string[] };
+  | { complete: false; missingRoots: string[]; untrackedApps: string[] };
 
 export type BaselineReconciliation = {
   /** Findings beyond the baseline's count for their key, with real line numbers. */
   newFindings: Finding[];
-  /** Baseline keys with more occurrences than the scan found. */
-  resolved: string[];
+  /** Baseline keys whose count exceeds the scan's count (including fixed findings). */
+  stale: string[];
+  /** Baseline keys that are not valid `<file>:<rule>:<line>` identities. */
+  malformed: string[];
   exitCode: 0 | 1;
 };
 
@@ -169,12 +171,38 @@ function scanFile(file: string, repoRoot: string, findings: Finding[]): void {
 /** Scan every app's `src` tree through the shared inventory. */
 export function scanSourceLint(repoRoot: string): SourceScan {
   const missingRoots: string[] = [];
+  const untrackedApps: string[] = [];
   for (const app of APPS) {
     if (!existsSync(join(repoRoot, app.dir, "src"))) {
       missingRoots.push(`${app.dir}/src`);
     }
   }
-  if (missingRoots.length > 0) return { complete: false, missingRoots };
+
+  // Detect web-* directories that exist on disk but are not in the inventory.
+  const inventoryDirs = new Set<string>(APPS.map((a) => a.dir));
+  const appsDir = join(repoRoot, "apps");
+  let appsDirEntries: string[] = [];
+  try {
+    appsDirEntries = readdirSync(appsDir);
+  } catch (err) {
+    // Only a missing apps/ directory is benign; any I/O or permission
+    // error must fail closed rather than skip the untracked-app check.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      missingRoots.push(`apps/ (${(err as Error).message})`);
+    }
+  }
+  for (const entry of appsDirEntries) {
+    if (entry.startsWith("web-") && !inventoryDirs.has(`apps/${entry}`)) {
+      const srcPath = `apps/${entry}/src`;
+      if (existsSync(join(repoRoot, srcPath))) {
+        untrackedApps.push(`apps/${entry} — add to inventory.ts`);
+      }
+    }
+  }
+
+  if (missingRoots.length > 0 || untrackedApps.length > 0) {
+    return { complete: false, missingRoots, untrackedApps };
+  }
 
   const findings: Finding[] = [];
   let filesScanned = 0;
@@ -217,15 +245,25 @@ export function reconcileBaseline(
     seen.set(key, occurrence);
     if (occurrence > (baselineCounts.get(key) ?? 0)) newFindings.push(finding);
   }
-  const resolved: string[] = [];
+  const stale: string[] = [];
+  const malformed: string[] = [];
   for (const [key, count] of baselineCounts) {
+    // A key must be `<file>:<rule>:<trimmed line>` with all three parts
+    // present; a mistyped key is malformed, while a valid key whose
+    // finding was fixed is simply a stale (shrinkable) baseline entry.
+    const parts = key.split(":");
+    if (parts.length < 3 || !parts[0] || !parts[1]) {
+      malformed.push(key);
+      continue;
+    }
     const excess = Math.max(0, count - (scanCounts.get(key) ?? 0));
-    for (let i = 0; i < excess; i += 1) resolved.push(key);
+    for (let i = 0; i < excess; i += 1) stale.push(key);
   }
   return {
     newFindings,
-    resolved,
-    exitCode: newFindings.length > 0 || resolved.length > 0 ? 1 : 0,
+    stale,
+    malformed,
+    exitCode: newFindings.length > 0 || stale.length > 0 || malformed.length > 0 ? 1 : 0,
   };
 }
 
@@ -235,19 +273,25 @@ if (import.meta.main) {
     for (const missing of scan.missingRoots) {
       console.error(`FAIL  ${missing} is missing — the source lint did not read it`);
     }
+    for (const untracked of scan.untrackedApps) {
+      console.error(`FAIL  untracked app: ${untracked}`);
+    }
     process.exit(2);
   }
 
-  const { newFindings, resolved, exitCode } = reconcileBaseline(scan.findings, SOURCE_LINT_BASELINE);
+  const { newFindings, stale, malformed, exitCode } = reconcileBaseline(scan.findings, SOURCE_LINT_BASELINE);
   for (const { file, line, rule, text } of newFindings) {
     console.error(`FAIL  ${file}:${line}: ${rule} — ${text.slice(0, 160)}`);
   }
-  for (const key of resolved) {
+  for (const key of stale) {
     console.error(`FAIL  baseline is stale — remove or update its entry: ${key.slice(0, 160)}`);
+  }
+  for (const key of malformed) {
+    console.error(`FAIL  baseline is malformed — key has no matching scan finding: ${key.slice(0, 160)}`);
   }
   if (exitCode !== 0) {
     console.error(
-      `\n${newFindings.length} new source lint violation(s), ${resolved.length} stale baseline entry(ies). ` +
+      `\n${newFindings.length} new source lint violation(s), ${stale.length} stale baseline entry(ies), ${malformed.length} malformed baseline entry(ies). ` +
         `Fix them, or add \`// boop-allow-source-lint: <rule>\` on the offending line with a reason.`,
     );
     process.exit(1);

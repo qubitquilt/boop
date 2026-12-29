@@ -17,9 +17,8 @@
 # to assert it twice: the point of the control is that the checker can
 # still fail, and the e2e job proves that on every run.
 #
-# Path-filtered: this workflow only ever reads packages/ui and the
-# three web apps' sources, so a change to the receiver or the runner
-# cannot drift it.
+# Path-filtered: this workflow only ever reads packages/ui and apps/,
+# so a change to the receiver or the runner cannot drift it.
 
 name: a11y-gate
 
@@ -27,9 +26,7 @@ on:
   pull_request:
     paths:
       - 'packages/ui/**'
-      - 'apps/web-admin/**'
-      - 'apps/web-tenant/**'
-      - 'apps/web-site/**'
+      - 'apps/**'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'package.json'
@@ -38,9 +35,7 @@ on:
     branches: [main]
     paths:
       - 'packages/ui/**'
-      - 'apps/web-admin/**'
-      - 'apps/web-tenant/**'
-      - 'apps/web-site/**'
+      - 'apps/**'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'package.json'
