@@ -332,3 +332,13 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+      # On a red gate, print the failing conditions and new-code issues
+      # to the job summary so the findings are actionable without a
+      # separate Sonar console session (#784).
+      - name: Report quality gate failure details
+        if: failure()
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        run: bash .github/scripts/sonarqube-gate-report.sh
