@@ -30,12 +30,10 @@ see [README.md design principle 5](./README.md#design-principles).)
 │   on every pull request.               (accent line)     │
 │   subline                    [Get Boop] [sample review]  │
 ├──────────────────────────────────────────────────────────┤
-│ THE PROOF — ARTIFACT CAROUSEL   (#artifact)              │
-│   01 Summary   02 Inline     03 Tiers    04 Re-review    │
-│   [─── real product UI per tab ───]                      │
+│ 02 · INSIDE A REVIEW   (#artifact)                      │
+│   [PR summary card]        [Workspace & Factory card]      │
 ├──────────────────────────────────────────────────────────┤
 │ 01 HOW IT WORKS       Install · Open a PR · Read         │
-│ 02 WHAT BOOP SURFACES  tiers table + inline sample       │
 │ 03 THE HONEST LIST     what Boop will not do             │
 │ 04 BEYOND REVIEW    memory: ledger · summaries · learnings│
 │ 05 PRICING            Free · Team · Business · Enterprise  │
@@ -102,31 +100,23 @@ sitting on the right at ≥1024px, wash behind everything.
   Below 1024px the mascot column drops out entirely and the headline
   runs full width — the wordmark carries the character.
 
-## Section 3 — Artifact carousel (the proof)
+## Section 3 — Artifact grid (the proof)
 
-A numbered carousel in a bordered card (10px radius, one
+A static two-card grid in a bordered card (10px radius, one
 elevation) that fills the width below the hero. Section eyebrow
-`THE PROOF`, heading "What lands on your PR", lead "Real output,
-rendered the way your team reads it."
+`02 · INSIDE A REVIEW`, heading "What Boop actually leaves behind.",
+lead "Severity tiers, line-pinned rationale, and suggested fixes — plus a
+workspace where your repo conventions compound across reviews."
 
-- **Tabs:** `01 Summary` · `02 Inline` · `03 Tiers` · `04 Re-review` —
-  mono uppercase labels with the number in `--boop-accent`, active tab
-  gets a 1px `--boop-accent` underline.
-- **01 Summary:** a real `## 🐾 Boop's review` summary comment
-  (TL;DR + findings table + "What this PR does well"), rendered by
-  `<ReviewSummary>` in GitHub chrome.
-- **02 Inline:** a rendered inline comment on a diff fragment —
-  red/green rows, Boop's plain 2-sentence comment pinned under an
-  added line, `BoopPr[bot]` avatar.
-- **03 Tiers:** the tier table from §02 below, with the caption
-  "Every finding gets a stable ID."
-- **04 Re-review:** the `@BoopPr review` trigger comment and the
-  👀 → 🎉 reaction sequence, showing re-review costs nothing.
+- **Left card:** a real `## 🐾 BoopPr Review Summary` on a PR (#142
+  `feat(auth): rotate session signing key`) — finding pills (1
+  Blocking, 1 Follow-up, 1 Optional), a diff snippet showing the
+  key-rotated line, and a `Blocking · Key rotation outage` finding
+  with rationale.
+- **Right card:** the Workspace & Factory card (Knowledge, Tickets &
+  Goals, Plan & Review) showing the beyond-PR memory story.
 
-Caption under the card: `An actual Boop review. Nothing staged.`
-Tabs auto-advance every 6s and pause on hover; a manual tab click
-stops auto-advance for good, and `prefers-reduced-motion: reduce`
-disables the timer outright.
+Caption under the grid: `Real output. Nothing staged.`
 
 ## Section 4 — 01 · How it works
 
@@ -223,5 +213,5 @@ left, `© 2026 Qubitquilt · Terms · Privacy · Status` on the right.
   rendered from [`assets/og-image.svg`](./assets/og-image.svg) — edit
   the SVG and re-render rather than editing the PNG.
 - **Performance budget:** <100KB fonts (two variable fonts, subset),
-  no client JS framework on the landing page beyond the carousel.
-  The sample review is server-rendered HTML.
+  no client JS framework on the landing page. The sample review is
+  server-rendered HTML.
