@@ -398,7 +398,9 @@ class MigrationCopyWireTest(unittest.TestCase):
         self.assertEqual(dest.objects, {"b-small": small})
 
     def test_non_numeric_max_object_size_fails_preflight(self):
-        for bad in ("2Gi", "0", "-1", "abc", ""):
+        # An empty env var takes the documented default; every other
+        # malformed value must fail preflight instead of disabling the gate.
+        for bad in ("2Gi", "0", "-1", "abc", "1.5", "  "):
             with self.subTest(bad=bad):
                 result, _dest, servers = self.run_migration(
                     sources=[{"a": b"small"}], dest={}, max_object_size=bad)
