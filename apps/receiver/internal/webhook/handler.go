@@ -2600,6 +2600,7 @@ func runAllowsRerun(status store.RunStatus) bool {
 func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submitJobResult, error) {
 	resolved, res, err := h.resolveIntentFromDelivery(ctx, args)
 	if err != nil {
+		h.recordSubmissionFailure(submissionFailureClass(err))
 		return res, err
 	}
 	if res.Outcome != outcomeAccepted {

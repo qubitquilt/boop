@@ -97,9 +97,11 @@ func (h *Handler) enqueueIntent(ctx context.Context, resolved resolvedIntent) (s
 	}
 
 	if h.reviewEnqueuer == nil {
+		h.recordSubmissionFailure(submissionFailWorkflowEnqueue)
 		return res, errors.New("durable orchestrator enqueuer is not configured")
 	}
 	if err := validateIntentForEnqueue(intent); err != nil {
+		h.recordSubmissionFailure(submissionFailBuildSpec)
 		return res, err
 	}
 
@@ -132,6 +134,7 @@ func (h *Handler) enqueueIntent(ctx context.Context, resolved resolvedIntent) (s
 	if h.store != nil {
 		if intent.LineageRerun {
 			if _, err := h.store.CreateRerun(ctx, run, intent.ParentRunID); err != nil {
+				h.recordSubmissionFailure(submissionFailStore)
 				return res, fmt.Errorf("create queued rerun: %w", err)
 			}
 			inserted = true
@@ -139,6 +142,7 @@ func (h *Handler) enqueueIntent(ctx context.Context, resolved resolvedIntent) (s
 			existing, didInsert, err := h.store.InsertQueuedRun(ctx, run)
 			if err != nil {
 				h.logger.Error("insert queued run", "delivery", intent.DeliveryID, "job", runID, "err", err)
+				h.recordSubmissionFailure(submissionFailStore)
 				return res, fmt.Errorf("insert queued run: %w", err)
 			}
 			inserted = didInsert
@@ -151,6 +155,7 @@ func (h *Handler) enqueueIntent(ctx context.Context, resolved resolvedIntent) (s
 					// Idempotent enqueue in case an earlier process crashed
 					// between committing the queued row and calling DBOS.
 					if _, err := h.reviewEnqueuer.EnqueueReview(ctx, workflowID, intent); err != nil {
+						h.recordSubmissionFailure(submissionFailWorkflowEnqueue)
 						return res, fmt.Errorf("enqueue review workflow: %w", err)
 					}
 				}
@@ -177,6 +182,7 @@ func (h *Handler) enqueueIntent(ctx context.Context, resolved resolvedIntent) (s
 			}
 			cancel()
 		}
+		h.recordSubmissionFailure(submissionFailWorkflowEnqueue)
 		return res, fmt.Errorf("enqueue review workflow: %w", err)
 	}
 	if enqueuedID != "" {

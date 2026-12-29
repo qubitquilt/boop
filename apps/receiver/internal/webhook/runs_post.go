@@ -95,6 +95,10 @@ func (h *Handler) telemetryReject(w http.ResponseWriter, r *http.Request, status
 	if h.logger != nil {
 		h.logger.Warn("telemetry ingestion rejected", attrs...)
 	}
+	// #872: every rejected runner telemetry POST lands here (#1129's log
+	// line), so the 4xx/5xx rate is counted at one closed funnel with
+	// bounded endpoint and status-class labels.
+	h.CounterAccess().IncTelemetryReject(telemetryMetricEndpoint(r.URL.Path), metricStatusClass(status))
 	http.Error(w, reason, status)
 }
 
@@ -277,6 +281,18 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 		h.telemetryReject(w, r, http.StatusBadRequest, "invalid stage", shape, nil)
 		return
 	}
+	// #872: only count a distinct terminal transition in the SLO
+	// counters. A retried terminal POST is absorbed by UpdateRunStatus's
+	// regression guard, so read the prior status first to keep retries
+	// from inflating the success-rate denominator. A failed lookup fails
+	// closed (no optimistic count).
+	terminalTransition := false
+	if st == store.StatusSucceeded || st == store.StatusFailed {
+		if prior, perr := h.store.GetRun(r.Context(), id); perr == nil {
+			terminalTransition = prior.Status != store.StatusSucceeded &&
+				prior.Status != store.StatusFailed && prior.Status != store.StatusCanceled
+		}
+	}
 	// The receiver's clock is authoritative for the run's end, the
 	// same rule the stage rows follow. The runner posts the terminal
 	// stage without ended_at, so without this stamp a runner-finalised
@@ -317,6 +333,12 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 			h.logger.Warn("finish review attempt", "run", id, "err", err)
 		}
 		h.CounterAccess().IncRun("orchestrator", string(st))
+		if terminalTransition && run.Status == st {
+			h.CounterAccess().IncReviewTerminal(run.TenantID, st == store.StatusSucceeded)
+			if st == store.StatusFailed && isDeadlineExceededError(body.Error) {
+				h.CounterAccess().IncRunDeadlineExceeded()
+			}
+		}
 		// BOOP-303: fold the runner's end-of-run head observation into
 		// the pending row before waking the workflow or dispatching the
 		// follow-up, so a mid-run push observed by the runner is
@@ -653,6 +675,15 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 		h.CounterAccess().AddCost(l.Lens, l.CostUSD)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// isDeadlineExceededError reports whether a terminal Job condition
+// message or runner error names an active-deadline kill (K8s
+// DeadlineExceeded, BOOP-455). Used only to classify a counter — it
+// never enters a label.
+func isDeadlineExceededError(msg string) bool {
+	return strings.Contains(msg, "DeadlineExceeded") ||
+		strings.Contains(strings.ToLower(msg), "deadline exceeded")
 }
 
 // isForeignKeyError reports whether err is a foreign-key
