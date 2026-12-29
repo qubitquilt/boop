@@ -62,20 +62,22 @@ self.addEventListener("activate", (event) => {
       )
       .then(() => caches.open(CACHE_NAME))
       .then((cache) => precacheAssets(cache))
+      .then((failures) => self.clients.claim().then(() => failures))
       .then((failures) => {
-        if (failures.length > 0) {
-          // Make precache failures observable to the page.  The page can
-          // surface a warning so the operator knows the offline fallback
-          // may be stale.  The fallback still renders because the old
-          // cache entry (if any) remains valid.
-          self.clients.matchAll().then((clients) => {
-            clients.forEach((client) =>
-              client.postMessage({ type: "PRECACHE_FAILED", failures }),
-            );
-          });
-        }
-      })
-      .then(() => self.clients.claim()),
+        if (failures.length === 0) return;
+        // claim() ran first, and includeUncontrolled reaches windows from
+        // a first install too. Return the broadcast into the waitUntil
+        // chain so the lifecycle does not resolve before delivery.
+        return self.clients
+          .matchAll({ type: "window", includeUncontrolled: true })
+          .then((clients) =>
+            Promise.all(
+              clients.map((client) =>
+                client.postMessage({ type: "PRECACHE_FAILED", failures }),
+              ),
+            ),
+          );
+      }),
   );
 });
 

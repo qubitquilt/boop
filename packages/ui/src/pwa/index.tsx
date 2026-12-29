@@ -39,11 +39,26 @@ export function PwaRegistrar({ swUrl = "/sw.js" }: { swUrl?: string }): null {
   useEffect(() => {
     const release = retainPwaWindowListeners();
     if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      const onMessage = (event: MessageEvent) => {
+        const data = event.data as { type?: unknown; failures?: unknown } | null;
+        if (!data || data.type !== "PRECACHE_FAILED" || !Array.isArray(data.failures)) return;
+        const failures = data.failures.filter((url): url is string => typeof url === "string");
+        if (failures.length === 0) return;
+        console.warn("[pwa] service worker failed to precache:", failures);
+        window.dispatchEvent(
+          new CustomEvent("boop:sw-precache-failed", { detail: { failures } }),
+        );
+      };
+      navigator.serviceWorker.addEventListener("message", onMessage);
       navigator.serviceWorker
         .register(swUrl, { scope: "/", updateViaCache: "none" })
         .catch(() => {
           // Ignore registration errors in restricted browsers or test sandboxes.
         });
+      return () => {
+        navigator.serviceWorker.removeEventListener("message", onMessage);
+        release();
+      };
     }
     return release;
   }, [swUrl]);
