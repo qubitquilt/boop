@@ -59,6 +59,26 @@ type LensTelemetry struct {
 // the dashboard sees the old rows or the new ones, never
 // a half-applied mix.
 //
+// #1129: the INSERT upserts on the table's unique key
+// (run_id, lens, stage) — migration v45 dropped the old
+// (run_id, lens) key in favour of the stage-scoped one.
+// The runner's one-shot batch concatenates expert rows,
+// `decisions:<name>` rows (which carry no stage), and an
+// orchestrator row; two entries with the same (lens, stage)
+// previously hit SQLSTATE 23505 and turned the whole POST
+// into a 500 that the runner retried once and dropped.
+// A duplicate now updates the row in place: additive metrics
+// (cost, all five token counts, step_count) sum so a batch's
+// per-lens totals reconcile with the aggregate telemetry row,
+// and descriptive fields (model, provider, recorded_at) take
+// the latest non-empty value. step_count is the number of
+// contributing steps/calls, so it sums as well — both the
+// admin per-skill "count" column and LensCostSummary sum
+// step_count across rows, which would undercount colliding
+// rows if it were overwritten.
+// (`workflow_outcome` is switched off today; that is context,
+// not a reason to skip the accumulation.)
+//
 // An empty batch is allowed and is treated as a "this run
 // had no per-lens attribution" — the table is left empty
 // for the run. The dashboard renders a "-" for the lens
@@ -76,6 +96,9 @@ func (s *Store) ReplaceLensTelemetry(ctx context.Context, runID string, rows []L
 	if len(rows) == 0 {
 		return tx.Commit()
 	}
+	// Keep this INSERT column list and the DO UPDATE SET list below
+	// in sync: a column added to INSERT but missed on conflict would
+	// silently keep its first-written value for colliding rows.
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO lens_telemetry (
 			run_id, lens, stage, model, provider,
@@ -83,6 +106,17 @@ func (s *Store) ReplaceLensTelemetry(ctx context.Context, runID string, rows []L
 			cache_read_tokens, cache_write_tokens,
 			cost_usd, step_count, recorded_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		ON CONFLICT (run_id, lens, stage) DO UPDATE SET
+			model = COALESCE(NULLIF(excluded.model, ''), lens_telemetry.model),
+			provider = COALESCE(NULLIF(excluded.provider, ''), lens_telemetry.provider),
+			input_tokens = lens_telemetry.input_tokens + excluded.input_tokens,
+			output_tokens = lens_telemetry.output_tokens + excluded.output_tokens,
+			reasoning_tokens = lens_telemetry.reasoning_tokens + excluded.reasoning_tokens,
+			cache_read_tokens = lens_telemetry.cache_read_tokens + excluded.cache_read_tokens,
+			cache_write_tokens = lens_telemetry.cache_write_tokens + excluded.cache_write_tokens,
+			cost_usd = lens_telemetry.cost_usd + excluded.cost_usd,
+			step_count = lens_telemetry.step_count + excluded.step_count,
+			recorded_at = excluded.recorded_at
 	`)
 	if err != nil {
 		return fmt.Errorf("store: prepare lens tel: %w", err)

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"math"
 	"os"
 	"regexp"
 	"strings"
@@ -2120,6 +2121,97 @@ func TestReplaceLensTelemetry_AtomicReplace(t *testing.T) {
 	}
 	if got[0].Lens != "security" || got[0].CostUSD != 0.04 {
 		t.Errorf("row = %+v, want security/$0.04", got[0])
+	}
+}
+
+// #1129: a batch with two rows on the same (run_id, lens, stage)
+// used to hit SQLSTATE 23505 on
+// lens_telemetry_run_id_lens_stage_key and turn the POST into a
+// 500 that the runner retried once and dropped. The upsert now
+// sums cost, all five token counts, and step_count, while keeping
+// descriptive fields from the latest non-empty row and distinct
+// stage rows separate (BOOP-372's grain). Every updated column is
+// checked so a column added to INSERT but dropped from DO UPDATE
+// fails here (F2).
+func TestReplaceLensTelemetry_DuplicateKeyUpserts(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	id := "boop-a-b-1-aaaaaaa"
+	now := time.Now().UTC()
+	if _, err := s.UpsertRun(ctx, sampleRun(id, "a", "b", 1, "aaaaaaa", StatusSucceeded, now)); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	rows := []LensTelemetry{
+		{
+			RunID: id, Lens: "decisions:verdict", Stage: "",
+			Model: "typesafe/jev-1.13", Provider: "openrouter",
+			InputTokens: 100, OutputTokens: 20, ReasoningTokens: 3,
+			CacheReadTokens: 40, CacheWriteTokens: 5,
+			CostUSD: 0.01, StepCount: 1,
+		},
+		{
+			RunID: id, Lens: "decisions:verdict", Stage: "",
+			Model: "typesafe/jev-1.14", Provider: "openrouter-v2",
+			InputTokens: 200, OutputTokens: 30, ReasoningTokens: 7,
+			CacheReadTokens: 60, CacheWriteTokens: 9,
+			CostUSD: 0.02, StepCount: 2,
+		},
+		// A trailing colliding row with empty model/provider must
+		// add its usage without erasing the descriptive fields.
+		{
+			RunID: id, Lens: "decisions:verdict", Stage: "",
+			InputTokens: 10, OutputTokens: 5,
+			CostUSD: 0.005, StepCount: 1,
+		},
+		{
+			RunID: id, Lens: "decisions:verdict", Stage: "dispatch",
+			Model: "openrouter/x", Provider: "openrouter",
+			InputTokens: 500, CostUSD: 0.03, StepCount: 3,
+		},
+	}
+	if err := s.ReplaceLensTelemetry(ctx, id, rows); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	got, err := s.ListLensTelemetry(ctx, id)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d rows, want 2; %+v", len(got), got)
+	}
+	for _, r := range got {
+		switch {
+		case r.Lens == "decisions:verdict" && r.Stage == "":
+			if r.Model != "typesafe/jev-1.14" || r.Provider != "openrouter-v2" {
+				t.Errorf("descriptive fields = (%q, %q), want latest non-empty (typesafe/jev-1.14, openrouter-v2)", r.Model, r.Provider)
+			}
+			if r.InputTokens != 310 || r.OutputTokens != 55 || r.ReasoningTokens != 10 ||
+				r.CacheReadTokens != 100 || r.CacheWriteTokens != 14 {
+				t.Errorf("token counts = %+v, want summed (310, 55, 10, 100, 14)", r)
+			}
+			if math.Abs(r.CostUSD-0.035) > 1e-9 || r.StepCount != 4 {
+				t.Errorf("duplicate row = %+v, want summed ($0.035, 4 steps)", r)
+			}
+			if r.RecordedAt.IsZero() {
+				t.Error("duplicate row has no recorded_at")
+			}
+		case r.Lens == "decisions:verdict" && r.Stage == "dispatch":
+			if math.Abs(r.CostUSD-0.03) > 1e-9 || r.StepCount != 3 || r.Model != "openrouter/x" {
+				t.Errorf("stage-scoped row = %+v, want $0.03, 3 steps, openrouter/x", r)
+			}
+		default:
+			t.Errorf("unexpected row %+v", r)
+		}
+	}
+	// The dashboard's rollup sums step_count across rows, so the
+	// reconciled total must include the colliding rows' steps.
+	rollup, err := s.LensCostSummary(ctx, now.Add(-time.Hour), now.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("rollup: %v", err)
+	}
+	if len(rollup) != 1 || math.Abs(rollup[0].CostUSD-0.065) > 1e-9 ||
+		rollup[0].StepCount != 7 || rollup[0].InputTokens != 810 {
+		t.Errorf("rollup = %+v, want one lens at $0.065, 7 steps, 810 input tokens", rollup)
 	}
 }
 

@@ -717,3 +717,104 @@ test("the outcome type covers exactly the three the caller branches on (BOOP-299
     "every outcome the caller branches on must be reachable, and no other",
   );
 });
+
+// --- #1129: the runner logs the receiver's rejection reason ---
+
+test("postTelemetry logs the response body on a 400 post rejected (#1129)", async () => {
+  // The #377 degraded run lost its cost/error telemetry behind a
+  // bare `{url, status: 400}` line. The receiver's "model is
+  // required" reason now rides along so the cause is visible from
+  // the runner log alone.
+  const logs = [];
+  await postTelemetry(
+    { model: "", costUsd: 0, stepCount: 3, error: "all expert calls failed" } as never,
+    makeCtx() as never,
+    {
+      log: (...args) => logs.push(args),
+      errlog: (...args) => logs.push(args),
+      fetchImpl: async () => ({ status: 400, text: async () => "model is required\n" }),
+    } as never,
+  );
+  const rejected = logs.find((a) => a[1] === "post rejected");
+  assert.ok(rejected, `expected a post rejected line; got ${JSON.stringify(logs)}`);
+  assert.equal(rejected[2].status, 400);
+  assert.equal(rejected[2].response_body, "model is required");
+});
+
+test("postTelemetry logs the response body on a 500 post failed and exhaustion (#1129)", async () => {
+  // lens_telemetry's duplicate-key 500 used to be retried once and
+  // dropped with no reason; the log now carries the receiver's body
+  // on both the per-attempt failure and the exhaustion line.
+  const logs = [];
+  let calls = 0;
+  await postTelemetry(
+    { model: "openrouter/x", costUsd: 0 } as never,
+    makeCtx() as never,
+    {
+      log: (...args) => logs.push(args),
+      errlog: (...args) => logs.push(args),
+      fetchImpl: async () => {
+        calls++;
+        return { status: 500, text: async () => `store error ${calls}` };
+      },
+    } as never,
+  );
+  assert.equal(calls, 2, "POST_RETRIES=1 stays");
+  const failed = logs.filter((a) => a[1] === "post failed");
+  assert.equal(failed.length, 2);
+  assert.deepEqual(
+    failed.map((a) => a[2].response_body),
+    ["store error 1", "store error 2"],
+  );
+  const exhausted = logs.find((a) => a[1] === "post exhausted retries");
+  assert.ok(exhausted, "expected an exhaustion line");
+  assert.equal(exhausted[2].response_body, "store error 2");
+});
+
+test("postRunJson logs the response body on a 400 rejection", async () => {
+  const logs = [];
+  const out = await postRunJson(makeCtx(), "plan", {}, {
+    log: (...args) => logs.push(args),
+    errlog: () => {},
+    fetchImpl: async () => ({ status: 400, text: async () => "goal_id is required\n" }),
+  });
+  assert.equal(out, null);
+  const rejected = logs.find((a) => a[1] === "post rejected");
+  assert.ok(rejected, "expected a post rejected log");
+  assert.equal(rejected[2].response_body, "goal_id is required");
+});
+
+test("postTelemetry bounds a long failed response body read (#1129/O1)", async () => {
+  // fetch's abort timer is cleared once its headers arrive, so
+  // res.text() on a huge error body would hold the end-of-run POST
+  // open past POST_TIMEOUT_MS. The reader must stop after the
+  // 2049-byte excerpt and cancel the stream.
+  const chunk = new TextEncoder().encode("x".repeat(8192));
+  let pulledBytes = 0;
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulledBytes += chunk.byteLength;
+      controller.enqueue(chunk);
+    },
+    cancel() {
+      canceled = true;
+    },
+  });
+  const logs = [];
+  await postTelemetry(
+    { model: "openrouter/x", costUsd: 0 } as never,
+    makeCtx() as never,
+    {
+      log: (...args) => logs.push(args),
+      errlog: (...args) => logs.push(args),
+      fetchImpl: async () => new Response(body, { status: 400 }),
+    } as never,
+  );
+  const rejected = logs.find((a) => a[1] === "post rejected");
+  assert.ok(rejected, `expected post rejected; got ${JSON.stringify(logs)}`);
+  assert.equal(rejected[2].response_body.length, 2049);
+  assert.ok(rejected[2].response_body.endsWith("…"));
+  assert.ok(pulledBytes < 64 * 1024, `pulled ${pulledBytes} bytes; want a bounded read`);
+  assert.equal(canceled, true, "the response body stream must be cancelled");
+});

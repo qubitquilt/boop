@@ -23,6 +23,13 @@ import type { TwoDimensionVerdict } from "./review_verdict.ts";
 
 const POST_TIMEOUT_MS = 5000;
 const POST_RETRIES = 1;
+// #1129: bound what a failed POST's response body contributes to the
+// log line. Receiver http.Error bodies are short, and a proxy HTML
+// error page must not flood the run log.
+const MAX_LOGGED_RESPONSE_BODY_CHARS = 2048;
+// Read one byte past the cap so an over-long body is detectable
+// without pulling the rest of the stream.
+const MAX_LOGGED_RESPONSE_BODY_BYTES = MAX_LOGGED_RESPONSE_BODY_CHARS + 1;
 // BOOP-299: the same bound for the learnings GET. The document can
 // be 2000 lines; it still must not hang the review past its budget,
 // and an unbounded read is how a knowledge feature becomes the
@@ -720,11 +727,12 @@ export async function postRunJson(
   const url = runUrl(ctx, suffix);
   const payload = JSON.stringify(body);
   let lastStatus = 0;
+  let lastResponseBody = "";
   for (let attempt = 0; attempt <= POST_RETRIES; attempt++) {
     try {
       const ac = new AbortController();
       const timer = setTimeout(() => ac.abort(), POST_TIMEOUT_MS);
-      let res: { status: number; text: () => Promise<string> };
+      let res: { status: number; text: () => Promise<string>; body?: ReadableStream<Uint8Array> | null };
       try {
         res = await (deps.fetchImpl as FetchLike)(url, {
           method: "POST",
@@ -756,10 +764,17 @@ export async function postRunJson(
         // row exists without learning its id.
         return readPostedBody(res, deps, label, url);
       }
+      // #1129: the receiver's rejection reason rides the response
+      // body. Discarding it left the runner logging only
+      // `{url, status}` — e.g. `400` on an empty-model telemetry
+      // POST — with no way to name the cause from the run log.
+      const responseBody = await readResponseSnippet(res);
+      lastResponseBody = responseBody;
       if (res.status === 401) {
         (deps.errlog || deps.log)(label, "auth rejected: check BOOP_DASHBOARD_TOKEN matches the receiver's secret", {
           url,
           status: 401,
+          response_body: responseBody,
         });
         return null;
       }
@@ -767,14 +782,15 @@ export async function postRunJson(
         (deps.errlog || deps.log)(label, "post rejected: payload exceeds the receiver's cap", {
           url,
           bytes: Buffer.byteLength(payload),
+          response_body: responseBody,
         });
         return null;
       }
       if (res.status < 500 && res.status !== 202) {
-        deps.log(label, "post rejected", { url, status: res.status });
+        deps.log(label, "post rejected", { url, status: res.status, response_body: responseBody });
         return null;
       }
-      deps.log(label, "post failed", { url, status: res.status, attempt });
+      deps.log(label, "post failed", { url, status: res.status, attempt, response_body: responseBody });
     } catch (err) {
       deps.log(label, "post error", { url, err: String(err instanceof Error ? err.message : err), attempt });
     }
@@ -782,8 +798,70 @@ export async function postRunJson(
       await sleep(200 * (attempt + 1));
     }
   }
-  (deps.errlog || deps.log)(label, "post exhausted retries", { url, status: lastStatus });
+  (deps.errlog || deps.log)(label, "post exhausted retries", { url, status: lastStatus, response_body: lastResponseBody });
   return null;
+}
+
+/**
+ * readResponseSnippet reads a bounded excerpt of a non-2xx response
+ * body for a failed-post log line (#1129). The fetch's abort timer
+ * was cleared once its headers arrived, so this starts a fresh timer
+ * on POST_TIMEOUT_MS and pulls at most MAX_LOGGED_RESPONSE_BODY_BYTES
+ * from the stream before cancelling it — a stalled or huge error
+ * body cannot hold the end-of-run POST past the same budget.
+ * Never throws: an unreadable body degrades to a short marker rather
+ * than losing the status and URL that identify the failure.
+ */
+async function readResponseSnippet(res: {
+  text?: () => Promise<string>;
+  body?: ReadableStream<Uint8Array> | null;
+}): Promise<string> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), POST_TIMEOUT_MS);
+  try {
+    const text =
+      res.body && typeof res.body.getReader === "function"
+        ? await readBoundedBody(res.body, ac.signal)
+        : typeof res.text === "function"
+          ? await res.text()
+          : "";
+    const trimmed = typeof text === "string" ? text.trim() : "";
+    if (!trimmed) return "";
+    return trimmed.length > MAX_LOGGED_RESPONSE_BODY_CHARS
+      ? trimmed.slice(0, MAX_LOGGED_RESPONSE_BODY_CHARS) + "…"
+      : trimmed;
+  } catch (err) {
+    return `<unreadable: ${String(err instanceof Error ? err.message : err)}>`;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readBoundedBody(body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<string> {
+  const reader = body.getReader();
+  let timedOut = false;
+  const onAbort = () => {
+    timedOut = true;
+    void reader.cancel().catch(() => {});
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (bytes < MAX_LOGGED_RESPONSE_BODY_BYTES && !signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = value ?? new Uint8Array(0);
+      const take = Math.min(chunk.byteLength, MAX_LOGGED_RESPONSE_BODY_BYTES - bytes);
+      chunks.push(chunk.subarray(0, take));
+      bytes += take;
+    }
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+    await reader.cancel().catch(() => {});
+  }
+  if (timedOut && bytes === 0) throw new Error("response body timed out");
+  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 /**
@@ -852,6 +930,7 @@ export async function postWithRetry(
   opts: PostRetryOptions = {},
 ): Promise<boolean> {
   let lastStatus = 0;
+  let lastResponseBody = "";
   for (let attempt = 0; attempt <= POST_RETRIES; attempt++) {
     try {
       const ac = new AbortController();
@@ -877,11 +956,17 @@ export async function postWithRetry(
         !(res.status === 202 && opts.requiresCommittedWrite);
       if (committed) return true;
       lastStatus = res.status;
+      // #1129: include the receiver's reason in every failure log
+      // field, so a 400/500 is diagnosable from the runner log
+      // alone. The snippet is bounded and never throws.
+      const responseBody = await readResponseSnippet(res);
+      lastResponseBody = responseBody;
       if (res.status === 401) {
         const emit = deps.errlog || deps.log;
         emit(label, "auth rejected: check BOOP_DASHBOARD_TOKEN matches the receiver's secret", {
           url,
           status: 401,
+          response_body: responseBody,
         });
         return false;
       }
@@ -892,15 +977,15 @@ export async function postWithRetry(
         (deps.errlog || deps.log)(
           label,
           "post rejected: payload exceeds the receiver's cap",
-          { url, bytes: Buffer.byteLength(body) },
+          { url, bytes: Buffer.byteLength(body), response_body: responseBody },
         );
         return false;
       }
       if (res.status < 500 && res.status !== 202) {
-        deps.log(label, "post rejected", { url, status: res.status });
+        deps.log(label, "post rejected", { url, status: res.status, response_body: responseBody });
         return false;
       }
-      deps.log(label, "post failed", { url, status: res.status, attempt });
+      deps.log(label, "post failed", { url, status: res.status, attempt, response_body: responseBody });
     } catch (err) {
       deps.log(label, "post error", { url, err: String(err instanceof Error ? err.message : err), attempt });
     }
@@ -912,6 +997,6 @@ export async function postWithRetry(
   // unconditionally turns every one of these into a silent no-op.
   // `errlog` is optional on the deps bag (tests pass only log +
   // fetchImpl), so fall back the same way the 401 branch does.
-  (deps.errlog || deps.log)(label, "post exhausted retries", { url, status: lastStatus });
+  (deps.errlog || deps.log)(label, "post exhausted retries", { url, status: lastStatus, response_body: lastResponseBody });
   return false;
 }
