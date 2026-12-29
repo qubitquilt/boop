@@ -104,26 +104,6 @@ chmod +x "${work}/bin/curl"
 EXPECTED_KEY="$(grep -E '^sonar\.projectKey=' "${PROPS}" | head -n1 | cut -d= -f2)"
 [ -n "${EXPECTED_KEY}" ] || fail "could not parse sonar.projectKey from ${PROPS}"
 
-# --- Helper: run the script with stub curl, capture exit + output -------
-run_script() {
-  local mode="$1" exit_code expected_rc log
-  local exit_code_var expected_rc_var
-  mode="$1"; shift
-  log="${work}/run-${mode}.log"
-
-  CONTRACT_MODE="${mode}" \
-  CONTRACT_AUTH_LOG="${AUTH_LOG}" \
-  CONTRACT_EXIT_CODE="${CONTRACT_EXIT_CODE:-2}" \
-  SONAR_TOKEN="test-token-$(date +%s)" \
-  SONAR_HOST_URL="${CONTRACT_HOST:-https://sonar.example.com}" \
-  GITHUB_STEP_SUMMARY="${work}/summary-${mode}" \
-  PATH="${work}/bin:${PATH}" \
-    bash "${SCRIPT}" > "${log}" 2>&1 || true
-
-  echo "Exit code: $?" >> "${log}"
-  printf '%s' "$(<"${log}")"
-}
-
 # === Test 1: Auth header carries Bearer token =============================
 auth_log="${work}/auth-header-check"
 > "${auth_log}"
