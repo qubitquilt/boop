@@ -3231,7 +3231,7 @@ type TenantReviewContextResponse struct {
 	PersonaJson         *string       `json:"persona_json,omitempty"`
 	PersonaSlug         *string       `json:"persona_slug,omitempty"`
 	PrTypeExpertsJson   *string       `json:"pr_type_experts_json,omitempty"`
-	RepoLearnings       *RepoLearning `json:"repo_learnings"`
+	RepoLearnings       *RepoLearning `json:"repo_learnings,omitempty"`
 	SkillQuota          *string       `json:"skill_quota,omitempty"`
 	SkillsJson          *string       `json:"skills_json,omitempty"`
 	SkillsTierMin       *string       `json:"skills_tier_min,omitempty"`

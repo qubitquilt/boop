@@ -40,8 +40,9 @@ func (h *Handler) TenantReviewContext(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
 
+	userID, _ := tenantSubjectUserID(r)
 	inline := h.resolveTenantConfigInline(ctx, tenantID)
-	runFlags := h.resolveFeatureFlagSetForSubmit(ctx, tenantID, owner, repo, 0)
+	runFlags := h.resolveFeatureFlagSetForSubmit(ctx, tenantID, owner, repo, userID)
 	featureFlagsJSON := marshalFeatureFlags(runFlags)
 	prTypeExpertsJSON := h.resolvePRTypeExpertsJSON(ctx)
 

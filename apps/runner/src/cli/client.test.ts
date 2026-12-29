@@ -4,8 +4,11 @@ import { test } from "node:test";
 import { ApiError, BoopCliClient, buildQuery } from "./client.ts";
 import type { SessionData } from "./session.ts";
 
-test("buildQuery omits undefined, empty, and false values", () => {
-  assert.equal(buildQuery({ a: "1", b: undefined, c: "", d: false, e: true, f: 5 }), "?a=1&e=true&f=5");
+test("buildQuery omits undefined and empty values, preserves false booleans", () => {
+  assert.equal(
+    buildQuery({ a: "1", b: undefined, c: "", d: false, e: true, f: 5 }),
+    "?a=1&d=false&e=true&f=5",
+  );
   assert.equal(buildQuery({}), "");
 });
 
@@ -86,6 +89,33 @@ test("BoopCliClient prefers admin_cookie_value on /api/admin/*", async () => {
   });
   await client.requestJson("GET", "/api/admin/system/health");
   assert.equal(seenCookie, "boop_admin_session=admin-jwt");
+});
+
+test("BoopCliClient does not run tenant refresh on admin 401", async () => {
+  let refreshCalled = false;
+  const client = new BoopCliClient({
+    baseUrl: "https://app.booppr.com",
+    session: {
+      cookie_value: "tenant-jwt",
+      admin_cookie_value: "admin-jwt",
+      tenant_id: "acme",
+      role: "member",
+      issued_at: "2026-01-01T00:00:00Z",
+      expires_at: "2027-01-01T00:00:00Z",
+    },
+    fetchImpl: async (url) => {
+      if (String(url).includes("/refresh")) {
+        refreshCalled = true;
+        return new Response("{}", { status: 200 });
+      }
+      return new Response("unauthorized", { status: 401 });
+    },
+  });
+  await assert.rejects(
+    () => client.requestJson("GET", "/api/admin/system/health"),
+    (err: unknown) => err instanceof ApiError && err.status === 401,
+  );
+  assert.equal(refreshCalled, false);
 });
 
 test("BoopCliClient throws typed ApiError on 4xx", async () => {

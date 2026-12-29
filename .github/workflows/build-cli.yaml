@@ -24,6 +24,8 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+env:
+  IMAGE: ghcr.io/qubitquilt/boop-cli
 
 jobs:
   test:
@@ -60,15 +62,41 @@ jobs:
       - name: Install
         working-directory: apps/runner
         run: rm -rf node_modules && bun install --frozen-lockfile
-      - name: Compute version stamp
+      - name: Compute version stamp and image tags
         id: stamp
+        env:
+          IMAGE: ${{ env.IMAGE }}
         run: |
           set -euo pipefail
           SHORT_SHA="$(printf %s "$GITHUB_SHA" | cut -c1-7)"
           if [ "$GITHUB_REF_TYPE" = "tag" ] && [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            VERSION="${GITHUB_REF_NAME#v}"
+            echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
+            echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            {
+              echo "TAGS<<EOF"
+              echo "${IMAGE}:${VERSION}"
+              echo "${IMAGE}:v${VERSION}"
+              echo "${IMAGE}:stable"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF_TYPE" = "branch" ] && [ "$GITHUB_REF_NAME" = "main" ]; then
+            echo "VERSION=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            {
+              echo "TAGS<<EOF"
+              echo "${IMAGE}:main"
+              echo "${IMAGE}:main-${SHORT_SHA}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
           else
             echo "VERSION=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            {
+              echo "TAGS<<EOF"
+              echo "${IMAGE}:dev-${SHORT_SHA}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
           fi
       - name: Build CLI binary (host)
         working-directory: apps/runner

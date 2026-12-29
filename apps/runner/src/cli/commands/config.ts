@@ -56,10 +56,12 @@ export async function cmdConfig(ctx: CliContext, args: readonly string[]): Promi
       );
       return;
     }
-    case "path":
+    case "path": {
       if (args.length > 1) throw new UsageError("boop config path: takes no arguments");
-      renderOutput(ctx.stdout, configPath(ctx.env), ctx.asJSON);
+      const p = configPath(ctx.env);
+      renderOutput(ctx.stdout, { path: p }, ctx.asJSON, () => `${p}\n`);
       return;
+    }
     case "set": {
       const parsed = parseFlags(args.slice(1), {
         valueFlags: ["--api-url", "--session-file", "--oauth-client-id"],

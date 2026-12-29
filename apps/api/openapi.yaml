@@ -6634,10 +6634,7 @@ components:
         approved_mined_rules:
           type: array
           items: { $ref: "#/components/schemas/MinedRule" }
-        repo_learnings:
-          nullable: true
-          allOf:
-            - { $ref: "#/components/schemas/RepoLearning" }
+        repo_learnings: { $ref: "#/components/schemas/RepoLearning" }
     RiskArea:
       type: object
       required: [owner, repo, path, line_start, line_end, fixing_pr, bug_kind, severity_at_fix, created_at]

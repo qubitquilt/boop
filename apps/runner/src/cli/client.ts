@@ -60,7 +60,7 @@ function sleep(ms: number): Promise<void> {
 export function buildQuery(params: Record<string, string | number | boolean | undefined>): string {
   const sp = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
-    if (v === undefined || v === "" || v === false) continue;
+    if (v === undefined || v === "") continue;
     sp.set(k, String(v));
   }
   const enc = sp.toString();
@@ -193,12 +193,14 @@ export class BoopCliClient {
       }
       clearTimeout(timer);
 
+      const isAdminRequest = authMode === "admin" || (authMode === "auto" && path.startsWith("/api/admin/"));
       if (
         resp.status === 401 &&
         !opts.noRefresh &&
         !refreshed &&
         !path.startsWith("/auth/") &&
-        authMode !== "none"
+        authMode !== "none" &&
+        !isAdminRequest
       ) {
         refreshed = true;
         if (await this.tryRefreshSession()) {

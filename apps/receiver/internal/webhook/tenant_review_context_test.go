@@ -64,6 +64,14 @@ func TestTenantReviewContext(t *testing.T) {
 	if _, err := st.ApproveMinedRule(ctx, "acme", rule.ID, "alice"); err != nil {
 		t.Fatalf("approve mined rule: %v", err)
 	}
+	if _, err := st.CreateMinedRule(ctx, store.MinedRule{
+		TenantID:   "acme",
+		RuleBody:   "Unapproved candidate rule must not be returned.",
+		SourcePRs:  []byte("[13]"),
+		Confidence: 0.5,
+	}); err != nil {
+		t.Fatalf("seed candidate mined rule: %v", err)
+	}
 
 	wh := &Handler{
 		cfg:    Config{JobTokenSecret: "test-job-token-secret", ModelRoutingJSON: `{"small":"fast-model"}`},

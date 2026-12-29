@@ -16,8 +16,8 @@ export async function cmdAdmin(ctx: CliContext, args: readonly string[]): Promis
         "  boop admin metrics [summary|series|by-tenant|models] [--from T] [--to T] [--bucket B]",
         "  boop admin billing",
         "  boop admin audit [--action A] [--tenant T] [--from T] [--to T] [--limit N] [--cursor C]",
-        "  boop admin tenants list|get|config|pause|resume|repos|members|runs|prs|reports|audit|kpis ...",
-        "  boop admin runs list|get|events|lifecycle|logs|artifact|rerun|cancel ...",
+        "  boop admin tenants list|get|config get <id>|config set <id> <field> <json>|pause|resume|repos|members|runs|prs|reports|audit|kpis ...",
+        "  boop admin runs list|get|events|lifecycle|logs|artifact|rerun <id> --reason <text> [--yes]|cancel <id> --reason <text> ...",
         "  boop admin retros list|get|themes ...",
         "  boop admin flags list | set <tenant> <flag> --json-body <json> | delete <tenant> <flag>",
         "  boop admin admins list | add --json-body <json> | remove <sub>",
@@ -311,6 +311,11 @@ async function cmdAdminRuns(ctx: CliContext, args: readonly string[]): Promise<v
           await client.requestJson("GET", `${base}/rerun-preview`, { authMode: "admin" }),
           ctx.asJSON,
         );
+        if (!ctx.asJSON) {
+          ctx.stdout(
+            `\nto confirm, re-run with --yes and a --reason:\n  boop admin runs rerun ${id} --reason ${JSON.stringify(reason)} --yes\n`,
+          );
+        }
         return;
       }
       renderOutput(

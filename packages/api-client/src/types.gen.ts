@@ -5036,7 +5036,7 @@ export interface components {
             pr_type_experts_json?: string;
             feature_flags_json?: string;
             approved_mined_rules: components["schemas"]["MinedRule"][];
-            repo_learnings?: components["schemas"]["RepoLearning"] | null;
+            repo_learnings?: components["schemas"]["RepoLearning"];
         };
         RiskArea: {
             owner: string;
