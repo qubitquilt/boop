@@ -261,8 +261,8 @@ jobs:
     # on main, and scanning a red tree publishes coverage Sonar cannot
     # trust. These are the same suites the per-component workflows gate
     # merges with, so a red here is rare; staleness is the accepted
-    # cost while no quality gate is wired (the block below stays
-    # commented out).
+    # cost while no quality gate is wired; since #784 the quality
+    # gate step is enabled and fails this job when the gate is red.
     needs: [coverage-go-receiver, coverage-go-cli, coverage-ts]
     runs-on: boop-runner-set
     timeout-minutes: 30
@@ -331,3 +331,4 @@ jobs:
         timeout-minutes: 5
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
