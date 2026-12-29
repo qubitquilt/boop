@@ -336,3 +336,29 @@ func (s *Store) DeletePendingReview(ctx context.Context, owner, repo string, prN
 	}
 	return nil
 }
+
+// ParkedCleanup transitions a run created for a parked submission
+// (no Job was submitted) to StatusCanceled and deletes its pending
+// review row. It is called only in DBOS mode where the queue drain
+// does not run; in non-DBOS mode a parked run is left for the drain
+// to eventually dispatch.
+func (s *Store) ParkedCleanup(ctx context.Context, runID string, owner, repo string, prNumber int, headSHA string) error {
+	if runID == "" {
+		return errors.New("store: ParkedCleanup: empty run id")
+	}
+	now := time.Now().UTC()
+	// Transition the parked run to canceled. The run may already be
+	// terminal (e.g., if it was canceled while we were deciding), in
+	// which case UpdateRunStatus is a no-op and we still proceed to
+	// clean the pending row.
+	_, err := s.UpdateRunStatus(ctx, runID, StatusCanceled, &now, nil, "parked: review was not submitted")
+	if err != nil && !errors.Is(err, ErrUnknownRun) {
+		return fmt.Errorf("store: parked cleanup: update run status: %w", err)
+	}
+	// Free the pending row. If it was already superseded by a later
+	// push, DeletePendingReview is a no-op (the WHERE won't match).
+	if err := s.DeletePendingReview(ctx, owner, repo, prNumber, headSHA); err != nil {
+		return fmt.Errorf("store: parked cleanup: delete pending review: %w", err)
+	}
+	return nil
+}

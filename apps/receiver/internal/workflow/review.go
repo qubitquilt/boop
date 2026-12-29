@@ -102,6 +102,11 @@ type ReviewStore interface {
 	UpdateRunStatus(ctx context.Context, id string, status store.RunStatus, endedAt *time.Time, durationMS *int64, errMsg string) (store.Run, error)
 	FinishLatestRunAttempt(ctx context.Context, runID, status string) error
 	DeletePendingReview(ctx context.Context, owner, repo string, prNumber int, headSHA string) error
+	// ParkedCleanup transitions a run for a parked submission (no Job
+	// created) to StatusCanceled and frees its pending row. It is called
+	// only in DBOS mode where the queue drain does not run; a parked
+	// run in non-DBOS mode is left for the drain.
+	ParkedCleanup(ctx context.Context, runID string, owner, repo string, prNumber int, headSHA string) error
 }
 
 // Runner holds the workflow's collaborators.
@@ -113,16 +118,20 @@ type ReviewStore interface {
 type Runner struct {
 	submit         SubmitEdge
 	store          ReviewStore
+	dbosMode       bool
 	now            func() time.Time
 	receiveTimeout func(activeDeadlineSeconds int64) time.Duration
 	logger         *slog.Logger
 }
 
-// NewRunner builds the review workflow's runner.
-func NewRunner(submit SubmitEdge, s ReviewStore) *Runner {
+// NewRunner builds the review workflow's runner.  dbosMode is the
+// OrchestratorDBOS flag: when true the workflow cleans up a parked
+// submission itself since the queue drain does not run.
+func NewRunner(submit SubmitEdge, s ReviewStore, dbosMode bool) *Runner {
 	return &Runner{
 		submit:         submit,
 		store:          s,
+		dbosMode:       dbosMode,
 		now:            time.Now,
 		receiveTimeout: ReceiveTimeout,
 		logger:         slog.Default(),
@@ -178,11 +187,20 @@ func (r *Runner) review(ctx dbos.Context, in webhook.ReviewIntent) (TerminalOutc
 			// A held per-repo Lease, the tenant's concurrency budget,
 			// or same-stack serialization parked the review in
 			// pr_pending_reviews. There is no Job to wait on and no
-			// submit failure to project: end cleanly without a
-			// receive, leaving the pending row intact for the queue
-			// drain rather than marking the run failed.
-			r.log().Info("workflow: submission parked; leaving the pending review intact",
+			// submit failure to project. In DBOS mode the queue drain
+			// does not run, so transition the run to canceled and free
+			// the pending row. In non-DBOS mode the drain handles it.
+			// Always log the park so it is observable.
+			r.log().Info("workflow: submission parked; cleaning up the parked run",
 				"run", in.JobName(), "err", err)
+			if r.dbosMode {
+				if _, parkErr := dbos.RunAsStep(ctx, func(ctx context.Context) (bool, error) {
+					return true, r.store.ParkedCleanup(ctx, in.JobName(), in.Owner, in.Repo, in.PRNumber, in.HeadSHA)
+				}, dbos.WithStepName("parked-cleanup")); parkErr != nil {
+					r.log().Warn("workflow: parked cleanup failed",
+						"run", in.JobName(), "park_err", parkErr)
+				}
+			}
 			return TerminalOutcome{}, nil
 		}
 		// Project submit failure only when the workflow is active (not
@@ -331,9 +349,11 @@ func (r *Runner) reconcile(ctx context.Context, in webhook.ReviewIntent, status 
 // registers partition concurrency 1 because the per-repo Lease
 // serializes Job creation over the shared checkout; isolated mode
 // registers ReviewPartitionConcurrency. extraQueueOptions is a narrow
-// seam for queue polling settings in tests.
-func ReviewOptions(submit SubmitEdge, s ReviewStore, repoMode string, extraQueueOptions ...dbos.QueueOption) []Option {
-	return reviewOptionsWithRunner(NewRunner(submit, s), repoMode, extraQueueOptions...)
+// seam for queue polling settings in tests.  dbosMode is the
+// OrchestratorDBOS flag: when true the workflow cleans up a parked
+// submission itself since the queue drain does not run.
+func ReviewOptions(submit SubmitEdge, s ReviewStore, repoMode string, dbosMode bool, extraQueueOptions ...dbos.QueueOption) []Option {
+	return reviewOptionsWithRunner(NewRunner(submit, s, dbosMode), repoMode, extraQueueOptions...)
 }
 
 func reviewOptionsWithRunner(runner *Runner, repoMode string, extraQueueOptions ...dbos.QueueOption) []Option {
