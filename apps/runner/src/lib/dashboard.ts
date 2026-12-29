@@ -831,7 +831,7 @@ async function readResponseSnippet(res: {
               // readBoundedBody handles the body-present case above.
               const textFn = res.text; // narrowed by typeof check above
               const raceResult = await Promise.race([
-                textFn(),
+                textFn!(),
                 new Promise<never>((_, reject) =>
                   ac.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
                 ),
