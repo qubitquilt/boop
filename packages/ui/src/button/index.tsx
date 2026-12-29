@@ -69,9 +69,22 @@ const VARIANT: Record<NonNullable<ButtonProps["variant"]>, string> = {
  * would leave the button without an accessible name, so fall back to
  * `children` in that case.
  */
-function hasContent(node: ReactNode): boolean {
-  if (node === undefined || node === null || typeof node === "boolean") return false;
+function isNonEmpty(node: ReactNode): boolean {
+  if (node === undefined || node === null || typeof node === "boolean")
+    return false;
   if (typeof node === "string") return node.trim() !== "";
+  if (Array.isArray(node)) {
+    return node.some(isNonEmpty);
+  }
+  // ReactElement or ReactFragment with actual children to check
+  if (typeof node === "object" && node !== null) {
+    const element = node as { props?: { children?: ReactNode } };
+    if ("children" in (element.props ?? {})) {
+      return isNonEmpty(element.props!.children as ReactNode);
+    }
+    // Element has no props or no children key - consider it empty
+    return false;
+  }
   return true;
 }
 
@@ -124,7 +137,7 @@ export function Button({
           className="size-4 animate-spin motion-reduce:animate-none"
         />
       ) : null}
-      {loading && hasContent(loadingLabel) ? loadingLabel : children}
+      {loading && isNonEmpty(loadingLabel) ? loadingLabel : children}
     </button>
   );
 }

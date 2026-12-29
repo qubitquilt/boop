@@ -81,7 +81,14 @@ describe("Button loading state", () => {
     expect(node).toContain("Working…");
     expect(node).not.toContain(">Refresh<");
 
-    for (const empty of ["", "   ", undefined, null] as const) {
+    for (const empty of [
+      "",
+      "   ",
+      undefined,
+      null,
+      [],
+      <></>,
+    ] as const) {
       const html = renderToStaticMarkup(
         <Button loading loadingLabel={empty}>
           Refresh
@@ -89,6 +96,16 @@ describe("Button loading state", () => {
       );
       expect(html).toContain(">Refresh<");
     }
+  });
+
+  test("falls back to children for array with only empty elements", () => {
+    const html = renderToStaticMarkup(
+      <Button loading loadingLabel={[<span key="1"></span>, <span key="2"></span>]}>
+        Save
+      </Button>,
+    );
+    expect(html).toContain(">Save<");
+    expect(html).not.toContain("disabled=");
   });
 
   test("still disables explicitly disabled buttons", () => {
