@@ -6,7 +6,9 @@ package webhook
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -221,5 +223,33 @@ func TestBOOP525_ARerReviewGetsTheLongerDeadline(t *testing.T) {
 	}
 	if sub.ActiveDeadlineSeconds != 2700 {
 		t.Errorf("activeDeadlineSeconds = %d, want 2700 (re-review)", sub.ActiveDeadlineSeconds)
+	}
+}
+
+// TestSubmitIntent_ParkedSubmissionReturnsSentinel pins the outcomeQueued
+// arm of the submit edge: a held Lease parks the review in
+// pr_pending_reviews and returns ErrSubmissionParked, so the workflow can
+// treat it as non-terminal instead of a failed submit.
+func TestSubmitIntent_ParkedSubmissionReturnsSentinel(t *testing.T) {
+	h, kube, st := boop525Setup(t)
+	holder := "another-job"
+	lease, err := kube.CoordinationV1().Leases("dev-tools").Get(context.Background(), boop525Lease, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("read the Lease: %v", err)
+	}
+	lease.Spec.HolderIdentity = &holder
+	if _, err := kube.CoordinationV1().Leases("dev-tools").Update(context.Background(), lease, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("hold the Lease: %v", err)
+	}
+
+	// Bound the Lease acquire so contention returns errLeaseHeld promptly.
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	intent := boop525Intent()
+	if _, err := h.SubmitIntent(ctx, intent); !errors.Is(err, ErrSubmissionParked) {
+		t.Fatalf("SubmitIntent error = %v, want ErrSubmissionParked", err)
+	}
+	if _, err := st.GetPendingReview(context.Background(), intent.Owner, intent.Repo, intent.PRNumber); err != nil {
+		t.Errorf("the parked review was not recorded: %v", err)
 	}
 }

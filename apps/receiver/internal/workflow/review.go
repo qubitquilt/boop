@@ -31,9 +31,9 @@ import (
 
 const (
 	// ReviewQueue is the partitioned queue review workflows run on.
-	// Its partition key is the tenant/repo pair; partition concurrency
-	// ReviewPartitionConcurrency allows up to ten reviews of one
-	// repository in flight at once (ADR-WORKFLOW-B-02).
+	// Its partition key is the tenant/repo pair; the registered
+	// partition concurrency follows the working-tree mode (see the doc
+	// on ReviewPartitionConcurrency and ADR-WORKFLOW-B-02).
 	ReviewQueue = "review"
 	// ReviewPartitionConcurrency is the maximum number of review
 	// workflows per {tenant_id}/{owner}/{repo} partition in flight at
@@ -174,6 +174,17 @@ func (r *Runner) review(ctx dbos.Context, in webhook.ReviewIntent) (TerminalOutc
 		return sub, nil
 	}, dbos.WithStepName("submit-review-job"))
 	if err != nil {
+		if errors.Is(err, webhook.ErrSubmissionParked) {
+			// A held per-repo Lease, the tenant's concurrency budget,
+			// or same-stack serialization parked the review in
+			// pr_pending_reviews. There is no Job to wait on and no
+			// submit failure to project: end cleanly without a
+			// receive, leaving the pending row intact for the queue
+			// drain rather than marking the run failed.
+			r.log().Info("workflow: submission parked; leaving the pending review intact",
+				"run", in.JobName(), "err", err)
+			return TerminalOutcome{}, nil
+		}
 		// Project submit failure only when the workflow is active (not
 		// during a receiver shutdown/drain). Leaves pr_pending_reviews
 		// intact so a coalesced push is not lost.
@@ -315,13 +326,24 @@ func (r *Runner) reconcile(ctx context.Context, in webhook.ReviewIntent, status 
 // The registrations are options because they have to happen before the
 // launch (see Orchestrator's Option). A workflow recovered at boot needs
 // its definition already registered.
-func ReviewOptions(submit SubmitEdge, s ReviewStore) []Option {
-	return reviewOptionsWithRunner(NewRunner(submit, s))
+//
+// repoMode is the working-tree mode from webhook.Config: shared mode
+// registers partition concurrency 1 because the per-repo Lease
+// serializes Job creation over the shared checkout; isolated mode
+// registers ReviewPartitionConcurrency. extraQueueOptions is a narrow
+// seam for queue polling settings in tests.
+func ReviewOptions(submit SubmitEdge, s ReviewStore, repoMode string, extraQueueOptions ...dbos.QueueOption) []Option {
+	return reviewOptionsWithRunner(NewRunner(submit, s), repoMode, extraQueueOptions...)
 }
 
-func reviewOptionsWithRunner(runner *Runner) []Option {
+func reviewOptionsWithRunner(runner *Runner, repoMode string, extraQueueOptions ...dbos.QueueOption) []Option {
+	concurrency := 1
+	if webhook.IsIsolatedMode(repoMode) {
+		concurrency = ReviewPartitionConcurrency
+	}
+	queueOpts := append([]dbos.QueueOption{dbos.WithPartitionConcurrency(concurrency)}, extraQueueOptions...)
 	return []Option{
-		WithQueue(ReviewQueue, dbos.WithPartitionConcurrency(ReviewPartitionConcurrency)),
+		WithQueue(ReviewQueue, queueOpts...),
 		WithWorkflow(runner.Workflow(), dbos.WithWorkflowName(ReviewWorkflowName)),
 	}
 }
@@ -366,9 +388,10 @@ func (o *Orchestrator) EnqueueReview(_ context.Context, workflowID string, inten
 // CancelReview cancels a run's durable review workflow (#1602).
 //
 // A canceled run's workflow is still parked on its terminal receive, and
-// ReviewQueue runs up to ReviewPartitionConcurrency workflows per
-// tenant/repo partition: until the workflow is canceled, it occupies
-// one of those slots, whatever the run row or the Lease says.
+// ReviewQueue runs up to the mode's partition concurrency (1 in shared
+// mode, ReviewPartitionConcurrency in isolated mode) per tenant/repo
+// partition: until the workflow is canceled, it occupies one of those
+// slots, whatever the run row or the Lease says.
 //
 // DBOS cancels a running or enqueued workflow by setting its status to
 // CANCELLED and keeps its queue and partition key. A workflow that

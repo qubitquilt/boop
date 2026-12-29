@@ -76,8 +76,8 @@ type workflowRegistration struct {
 // WithQueue registers a DBOS queue before the launch.
 //
 // The review queue is what the review workflows run on. Its
-// partition key is the tenant/repo pair, so two reviews of the same
-// repository run one after the other.
+// partition key is the tenant/repo pair; ReviewOptions sets the
+// partition concurrency from the working-tree mode.
 func WithQueue(name string, opts ...dbos.QueueOption) Option {
 	return func(r *registrations) {
 		r.queues = append(r.queues, queueRegistration{name: name, opts: opts})

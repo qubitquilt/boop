@@ -401,10 +401,12 @@ they keep the old 500 + GitHub-redelivery path.
 
 When `BOOP_ORCHESTRATOR_DBOS=1`, per-repo concurrency is bounded by the
 durable partitioned DBOS queue (`workflow.ReviewQueue`, partition key
-`{tenant_id}/{owner}/{repo}`, `workflow.ReviewPartitionConcurrency` = 10).
-All six ingress paths ack HTTP `202` after enqueuing the workflow rather
-than contending on the Lease inside the HTTP request. The reconciler does not drain
-`pr_pending_reviews` into new Jobs while `BOOP_ORCHESTRATOR_DBOS=1`
+`{tenant_id}/{owner}/{repo}`): concurrency 1 in shared mode, matching
+the per-repo Lease, and `workflow.ReviewPartitionConcurrency` (10) in
+isolated mode. All six ingress paths ack HTTP `202` after enqueuing the
+workflow rather than contending on the Lease inside the HTTP request.
+The reconciler does not drain `pr_pending_reviews` into new Jobs while
+`BOOP_ORCHESTRATOR_DBOS=1`
 (see [The durable orchestrator](#the-durable-orchestrator-boop-523boop-530)
 below).
 
@@ -916,10 +918,12 @@ it (`ADR-WORKFLOW-B-02`).
 
 **The review workflow and status projection (BOOP-525, BOOP-529).** The
 receiver registers one durable workflow (`review`) on the partitioned
-`review` queue (`workflow.ReviewQueue`,
-`dbos.WithPartitionConcurrency(workflow.ReviewPartitionConcurrency)` = 10,
-partition key `{tenant_id}/{owner}/{repo}`). Its deterministic
-`workflow_id` is `review:{run_id}` (`intent.WorkflowID()`), distinct
+`review` queue (`workflow.ReviewQueue`, partition key
+`{tenant_id}/{owner}/{repo}`), with partition concurrency 1 in shared
+mode and `dbos.WithPartitionConcurrency(workflow.ReviewPartitionConcurrency)`
+= 10 in isolated mode (see the doc on `ReviewPartitionConcurrency`).
+Its deterministic `workflow_id` is `review:{run_id}`
+(`intent.WorkflowID()`), distinct
 from the run ID (`boop-{facet}-{owner[:10]}-{repo[:10]}-{d10}`) and
 stored on `runs.workflow_id` at enqueue time. It takes a `ReviewIntent`
 and owns a run across its lifecycle:
@@ -933,7 +937,11 @@ and owns a run across its lifecycle:
    while the workflow is active (`ctx.Err() == nil`), a
    `project-submit-failure` step marks `runs.status = failed` with
    `ended_at` and the error message while leaving `pr_pending_reviews`
-   intact so a coalesced push is not lost.
+   intact so a coalesced push is not lost. A contended submit parks the
+   review (`webhook.ErrSubmissionParked`, from a held Lease, the tenant
+   budget, or same-stack denial): step 1 ends the workflow cleanly
+   without a receive and without projecting failure, leaving
+   `pr_pending_reviews` intact.
 2. **Project running (`project-running`).** Immediately after Job
    acceptance, projects `runs.status = running` via `UpdateRunStatus` in
    its own step so a transient store error never fails step 1 or triggers
@@ -963,10 +971,12 @@ and owns a run across its lifecycle:
    row stays in place.
 
 **Cancel frees a partition slot (#1602).** A canceled run's workflow
-is still parked on its terminal receive, and the queue runs up to
-`ReviewPartitionConcurrency` (10) reviews per tenant/repo partition, so
-the workflow holds one of those slots until it is canceled or the
-receive times out (35 minutes for a first review, 50 for a re-review).
+is still parked on its terminal receive, and the queue runs up to its
+mode's partition concurrency (1 in shared mode,
+`ReviewPartitionConcurrency` = 10 in isolated mode) per tenant/repo
+partition, so the workflow holds one of those slots until it is
+canceled or the receive times out (35 minutes for a first review, 50
+for a re-review).
 `POST /api/admin/runs/{id}/cancel` therefore cancels the
 workflow (`dbos.CancelWorkflow`, through the `ReviewEnqueuer` seam)
 before it releases the repository Lease and drains the queue, so the
@@ -1015,20 +1025,22 @@ marking orphans so it never races a parked workflow:
   orphaned Leases (`reapOrphanedLeases`). With `BOOP_ORCHESTRATOR_DBOS`
   off, legacy reconciler behavior is unchanged.
 
-**Concurrency contract under `BOOP_ORCHESTRATOR_DBOS=1`.** Exactly one
-layer bounds per-repo review workflows when the durable orchestrator is
-on: DBOS queue partitioning (`dbos.WithPartitionConcurrency(10)` on
-`workflow.ReviewQueue`, partitioned by `{tenant_id}/{owner}/{repo}`).
+**Concurrency contract under `BOOP_ORCHESTRATOR_DBOS=1`.** DBOS queue
+partitioning (`workflow.ReviewQueue`, partitioned by
+`{tenant_id}/{owner}/{repo}`) bounds per-repo review workflows; the
+registered partition concurrency is chosen from `BOOP_REPO_MODE` by
+`workflow.ReviewOptions`.
 
-- **Shared mode (`BOOP_REPO_MODE=shared`, code default).** DBOS queue
-  partitioning permits up to ten workflows per repository from enqueue
-  through terminal reconciliation, but the per-repo K8s Lease
-  (`boop-<tenant>-<owner>-<repo>-lock`) still serializes Job creation
-  over the shared PVC working tree, so only one review of a repository
-  actually runs at a time. Contended submissions park in
-  `pr_pending_reviews`; the reconciler never drains Lease-contended rows
-  into new Jobs under the flag. The Lease is released once on terminal
-  Job completion or via `reapOrphanedLeases` with holder-identity CAS.
+- **Shared mode (`BOOP_REPO_MODE=shared`, code default).** The queue
+  registers `dbos.WithPartitionConcurrency(1)`, so workflows serialize
+  per repository from enqueue through terminal reconciliation, matching
+  the per-repo K8s Lease (`boop-<tenant>-<owner>-<repo>-lock`) that
+  still serializes Job creation over the shared PVC working tree.
+  Contended submissions park in `pr_pending_reviews` and end the
+  workflow non-terminally (`webhook.ErrSubmissionParked`); the
+  reconciler never drains Lease-contended rows into new Jobs under the
+  flag. The Lease is released once on terminal Job completion or via
+  `reapOrphanedLeases` with holder-identity CAS.
 - **Isolated mode (`BOOP_REPO_MODE=isolated`, deployed).** Each review
   uses its own emptyDir working tree, so `submitIntent` takes no
   per-repo Lease and up to ten reviews of one repository run at once.

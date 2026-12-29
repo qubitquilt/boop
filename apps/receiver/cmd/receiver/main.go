@@ -1392,7 +1392,7 @@ func main() {
 	// today.
 	var orchestrator *workflow.Orchestrator
 	if cfg.OrchestratorDBOS {
-		orchestrator, err = attachOrchestrator(ctx, h, logger)
+		orchestrator, err = attachOrchestrator(ctx, h, repoMode, logger)
 		if err != nil {
 			logger.Error("the durable orchestrator could not start", "err", err)
 			stop()
@@ -1471,11 +1471,11 @@ func main() {
 // The pieces are tested separately (the context, the verification,
 // the health handler); the wiring between them is what this
 // exercises.
-func attachOrchestrator(ctx context.Context, h *webhook.Handler, logger *slog.Logger) (*workflow.Orchestrator, error) {
+func attachOrchestrator(ctx context.Context, h *webhook.Handler, repoMode string, logger *slog.Logger) (*workflow.Orchestrator, error) {
 	// BOOP-574 (#1084): the handler is the dispatch executor (coder
 	// Job env filling + foreman handoff) and the foreman workflow's
 	// slice submitter, replacing the acceptance-only nil executor.
-	opts := append(workflow.ReviewOptions(h, h.Store()), workflow.DispatchOptions(h)...)
+	opts := append(workflow.ReviewOptions(h, h.Store(), repoMode), workflow.DispatchOptions(h)...)
 	opts = append(opts, workflow.ForemanOptions(h, h.Store())...)
 	orchestrator, err := workflow.New(ctx, workflow.FromEnv(
 		os.Getenv(workflow.EnvSystemDatabaseURL),

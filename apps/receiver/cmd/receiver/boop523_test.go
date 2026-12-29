@@ -45,7 +45,7 @@ func TestBOOP523_TheEnabledPathReportsTheAttachedProbe(t *testing.T) {
 	t.Setenv(workflow.EnvApplicationName, "boop-receiver-test")
 	t.Setenv(workflow.EnvApplicationVersion, workflow.DefaultApplicationVersion)
 
-	orchestrator, err := attachOrchestrator(context.Background(), h, logger)
+	orchestrator, err := attachOrchestrator(context.Background(), h, webhook.RepoModeShared, logger)
 	if err != nil {
 		t.Fatalf("attach the orchestrator: %v", err)
 	}

@@ -12,11 +12,12 @@
   distinct `workflow_id = review:{run_id}` stored on `runs.workflow_id`,
   six-path ingress enqueue, `RecordStatus` wake bridge, reconciler gating,
   and workflow status projection into `runs.status`.
-- **Amended 2026-12-29:** partition concurrency raised from 1 to 10
-  (`workflow.ReviewPartitionConcurrency`) and the deployed `boop-config`
-  switched to `BOOP_REPO_MODE=isolated`, so up to ten reviews of one
-  repository run at once, bounded further by the tenant's concurrency
-  budget.
+- **Amended 2026-12-29:** partition concurrency is mode-aware in
+  `workflow.ReviewOptions` — 1 in shared mode (matching the per-repo
+  Lease) and 10 (`workflow.ReviewPartitionConcurrency`) in isolated
+  mode — and the deployed `boop-config` switched to
+  `BOOP_REPO_MODE=isolated`, so up to ten reviews of one repository run
+  at once, bounded further by the tenant's concurrency budget.
 
 ---
 
@@ -111,10 +112,11 @@ them is portable.
   workflow by a stored column rather than by reconstructing a name.
 - **Serialization:** a partitioned queue (`workflow.ReviewQueue` =
   `"review"`) with partition key `{tenant_id}/{owner}/{repo}` and
-  `dbos.WithPartitionConcurrency(1)` (amended 2026-12-29 to
-  `workflow.ReviewPartitionConcurrency` = 10 with isolated working
-  trees; see Status). DBOS does not allow a partition key and a
-  deduplication ID together, so the workflow ID carries dedupe.
+  `dbos.WithPartitionConcurrency(1)` (amended 2026-12-29 to mode-aware
+  concurrency: 1 in shared mode, `workflow.ReviewPartitionConcurrency`
+  = 10 in isolated working trees; see Status). DBOS does not allow a
+  partition key and a deduplication ID together, so the workflow ID
+  carries dedupe.
 - **Ingress:** the receiver persists `prs` (`ensurePR`) and the initial
   `runs` row (`status = queued`, `workflow_id`, `enqueued_at`) atomically
   in one transaction (`InsertQueuedRun` / `CreateRerun`) on the shared
