@@ -21,14 +21,9 @@ package store
 import (
 	"context"
 	"fmt"
-	"hash/fnv"
 	"time"
 )
 
-// LensTelemetry is one lens's contribution to a run's
-// aggregate telemetry. RunID+Lens is the natural key; the
-// runner's batch replace drops + re-inserts on each delivery
-// so the dashboard never sees a half-applied batch.
 // LensTelemetry is one lens's contribution to a run's
 // aggregate telemetry. RunID+Lens is the natural key; the
 // runner's batch replace drops + re-inserts on each delivery
@@ -90,9 +85,7 @@ type LensTelemetry struct {
 // rather than a row lock keeps the DELETE/INSERT atomic without
 // requiring the rows to exist first.
 func lensTelemetryLockKey(runID string) int64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte("lens_telemetry:" + runID))
-	return int64(h.Sum64())
+	return advisoryLockKey("lens_telemetry:", runID)
 }
 
 func (s *Store) ReplaceLensTelemetry(ctx context.Context, runID string, rows []LensTelemetry) error {

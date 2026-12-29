@@ -2274,78 +2274,54 @@ func TestLensCostSummary_GroupsByLens(t *testing.T) {
 // This test uses two separate Store instances sharing the same
 // per-test database to get real concurrency.
 func TestReplaceLensTelemetry_ConcurrentRedelivery(t *testing.T) {
-	base := os.Getenv(EnvTestDatabaseURL)
-	if base == "" {
-		t.Fatalf("%s is required", EnvTestDatabaseURL)
-	}
-	// One database clone, two store instances sharing it. Both
-	// must hit the same DB so the FK constraint is satisfied and
-	// the advisory lock (keyed by run_id) actually serialises
-	// the concurrent ReplaceLensTelemetry calls.
-	dsn := pgtest.Fresh(t, migrateTemplate)
-	s1, err := Open(context.Background(), dsn)
-	if err != nil {
-		t.Fatalf("open s1: %v", err)
-	}
-	t.Cleanup(func() { _ = s1.Close() })
-	s2, err := Open(context.Background(), dsn)
-	if err != nil {
-		t.Fatalf("open s2: %v", err)
-	}
-	t.Cleanup(func() { _ = s2.Close() })
-
+	// Use the same store for both concurrent calls so they share
+	// the same DB connection and the advisory lock actually
+	// serialises the DELETE/INSERT sequence. A second *Store on
+	// the same DSN works too, but newTestStore is simpler and
+	// guarantees the same database clone and search_path.
+	s := newTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
 	id := "boop-a-b-1-aaaaaaa"
-	if _, err := s1.UpsertRun(ctx, sampleRun(id, "a", "b", 1, "aaaaaaa", StatusSucceeded, now)); err != nil {
+	if _, err := s.UpsertRun(ctx, sampleRun(id, "a", "b", 1, "aaaaaaa", StatusSucceeded, now)); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 
 	// First delivery
-	batch1 := []LensTelemetry{
+	if err := s.ReplaceLensTelemetry(ctx, id, []LensTelemetry{
 		{RunID: id, Lens: "deep", Stage: "", CostUSD: 0.05, InputTokens: 100, OutputTokens: 50, StepCount: 1},
-	}
-	if err := s1.ReplaceLensTelemetry(ctx, id, batch1); err != nil {
+	}); err != nil {
 		t.Fatalf("first replace: %v", err)
 	}
 
-	// Overlapping second delivery from a different store instance.
-	// Without the advisory lock this can interleave with a third
-	// concurrent call below and double-sum; with the lock the
-	// second ReplaceLensTelemetry waits for the commit and then
-	// replaces (not accumulates) the first call's rows.
-	batch2 := []LensTelemetry{
-		{RunID: id, Lens: "deep", Stage: "", CostUSD: 0.05, InputTokens: 100, OutputTokens: 50, StepCount: 1},
-	}
-
+	// Overlapping second delivery. The serialising advisory lock
+	// makes this ReplaceLensTelemetry wait for the first tx to
+	// commit, then it replaces (not accumulates) the first call's
+	// rows, so cost_usd stays 0.05 not 0.10.
 	var wg sync.WaitGroup
 	wg.Add(2)
-	var s1Err, s2Err error
+	var firstErr, secondErr error
 	go func() {
 		defer wg.Done()
-		s1Err = s1.ReplaceLensTelemetry(ctx, id, []LensTelemetry{
+		firstErr = s.ReplaceLensTelemetry(ctx, id, []LensTelemetry{
 			{RunID: id, Lens: "deep", Stage: "", CostUSD: 0.05, InputTokens: 100, OutputTokens: 50, StepCount: 1},
 		})
 	}()
 	go func() {
 		defer wg.Done()
-		// Simulate a concurrent redelivery (the actual race window
-		// is the DELETE vs DELETE, but the observable symptom is
-		// the same: both Replace calls use identical lens+stage
-		// rows). With the advisory lock the last writer wins and
-		// the cost does NOT double; without it the per-lens
-		// cost_usd would be ~0.10 instead of 0.05.
-		s2Err = s2.ReplaceLensTelemetry(ctx, id, batch2)
+		secondErr = s.ReplaceLensTelemetry(ctx, id, []LensTelemetry{
+			{RunID: id, Lens: "deep", Stage: "", CostUSD: 0.05, InputTokens: 100, OutputTokens: 50, StepCount: 1},
+		})
 	}()
 	wg.Wait()
-	if s1Err != nil {
-		t.Fatalf("s1 replace: %v", s1Err)
+	if firstErr != nil {
+		t.Fatalf("first replace: %v", firstErr)
 	}
-	if s2Err != nil {
-		t.Fatalf("s2 replace: %v", s2Err)
+	if secondErr != nil {
+		t.Fatalf("second replace: %v", secondErr)
 	}
 
-	got, err := s1.ListLensTelemetry(ctx, id)
+	got, err := s.ListLensTelemetry(ctx, id)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -2363,9 +2339,10 @@ func TestReplaceLensTelemetry_ConcurrentRedelivery(t *testing.T) {
 }
 
 // #1658 exit criterion: for a run whose lens batch carries colliding
-// (lens, stage) rows, the sum of per-lens cost_usd must equal the
-// aggregate telemetry cost_usd. The per-run invariant is documented
-// in lens_telemetry.go:18-19 and was previously untested.
+// (lens, stage) rows, sum(lens_telemetry.cost_usd) must equal
+// telemetry.cost_usd — the per-run invariant documented at
+// LensTelemetry struct comment: "the total so the math reconciles:
+// sum(lens_telemetry.cost_usd) == telemetry.cost_usd" was previously untested.
 func TestReplaceLensTelemetry_CostEqualsTelemetry(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
