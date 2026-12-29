@@ -53,14 +53,14 @@ export type Finding = {
 
 export type SourceScan =
   | { complete: true; findings: Finding[]; filesScanned: number }
-  | { complete: false; missingRoots: string[] };
+  | { complete: false; missingRoots: string[]; untrackedApps: string[] };
 
 export type BaselineReconciliation = {
   /** Findings beyond the baseline's count for their key, with real line numbers. */
   newFindings: Finding[];
-  /** Baseline keys whose count exceeds the scan's count (key exists in both). */
+  /** Baseline keys whose count exceeds the scan's count (including fixed findings). */
   stale: string[];
-  /** Baseline keys with zero scan occurrences — malformed entries. */
+  /** Baseline keys that are not valid `<file>:<rule>:<line>` identities. */
   malformed: string[];
   exitCode: 0 | 1;
 };
@@ -171,6 +171,7 @@ function scanFile(file: string, repoRoot: string, findings: Finding[]): void {
 /** Scan every app's `src` tree through the shared inventory. */
 export function scanSourceLint(repoRoot: string): SourceScan {
   const missingRoots: string[] = [];
+  const untrackedApps: string[] = [];
   for (const app of APPS) {
     if (!existsSync(join(repoRoot, app.dir, "src"))) {
       missingRoots.push(`${app.dir}/src`);
@@ -178,24 +179,30 @@ export function scanSourceLint(repoRoot: string): SourceScan {
   }
 
   // Detect web-* directories that exist on disk but are not in the inventory.
-  const trackedDirs = new Set<string>(APPS.map((a) => a.dir as string));
+  const inventoryDirs = new Set<string>(APPS.map((a) => a.dir));
   const appsDir = join(repoRoot, "apps");
   let appsDirEntries: string[] = [];
   try {
     appsDirEntries = readdirSync(appsDir);
-  } catch {
-    // apps/ does not exist — not our problem; the repo structure is not this lint's concern.
+  } catch (err) {
+    // Only a missing apps/ directory is benign; any I/O or permission
+    // error must fail closed rather than skip the untracked-app check.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      missingRoots.push(`apps/ (${(err as Error).message})`);
+    }
   }
   for (const entry of appsDirEntries) {
-    if (entry.startsWith("web-") && !trackedDirs.has(`apps/${entry}`)) {
+    if (entry.startsWith("web-") && !inventoryDirs.has(`apps/${entry}`)) {
       const srcPath = `apps/${entry}/src`;
       if (existsSync(join(repoRoot, srcPath))) {
-        missingRoots.push(`${srcPath} (untracked app — add to inventory.ts)`);
+        untrackedApps.push(`apps/${entry} — add to inventory.ts`);
       }
     }
   }
 
-  if (missingRoots.length > 0) return { complete: false, missingRoots };
+  if (missingRoots.length > 0 || untrackedApps.length > 0) {
+    return { complete: false, missingRoots, untrackedApps };
+  }
 
   const findings: Finding[] = [];
   let filesScanned = 0;
@@ -241,14 +248,16 @@ export function reconcileBaseline(
   const stale: string[] = [];
   const malformed: string[] = [];
   for (const [key, count] of baselineCounts) {
-    const scanCount = scanCounts.get(key) ?? 0;
-    if (scanCount === 0) {
-      // Key is in the baseline but never appeared in the scan — malformed entry.
+    // A key must be `<file>:<rule>:<trimmed line>` with all three parts
+    // present; a mistyped key is malformed, while a valid key whose
+    // finding was fixed is simply a stale (shrinkable) baseline entry.
+    const parts = key.split(":");
+    if (parts.length < 3 || !parts[0] || !parts[1]) {
       malformed.push(key);
-    } else {
-      const excess = Math.max(0, count - scanCount);
-      for (let i = 0; i < excess; i += 1) stale.push(key);
+      continue;
     }
+    const excess = Math.max(0, count - (scanCounts.get(key) ?? 0));
+    for (let i = 0; i < excess; i += 1) stale.push(key);
   }
   return {
     newFindings,
@@ -262,11 +271,10 @@ if (import.meta.main) {
   const scan = scanSourceLint(repoRoot);
   if (!scan.complete) {
     for (const missing of scan.missingRoots) {
-      if (missing.includes("untracked")) {
-        console.error(`FAIL  ${missing}`);
-      } else {
-        console.error(`FAIL  ${missing} is missing — the source lint did not read it`);
-      }
+      console.error(`FAIL  ${missing} is missing — the source lint did not read it`);
+    }
+    for (const untracked of scan.untrackedApps) {
+      console.error(`FAIL  untracked app: ${untracked}`);
     }
     process.exit(2);
   }

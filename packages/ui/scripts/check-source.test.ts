@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   countKeys,
@@ -114,6 +115,19 @@ describe("scanSourceLint", () => {
       expect(scanSourceLint(root)).toEqual({
         complete: false,
         missingRoots: ["apps/web-site/src"],
+        untrackedApps: [],
+      });
+    });
+  });
+
+  test("fails closed when an on-disk web app is missing from the inventory", () => {
+    withFixture({}, (root) => {
+      mkdirSync(join(root, "apps/web-extra/src"), { recursive: true });
+      writeFileSync(join(root, "apps/web-extra/src/page.tsx"), "export const x = 1;\n");
+      expect(scanSourceLint(root)).toEqual({
+        complete: false,
+        missingRoots: [],
+        untrackedApps: ["apps/web-extra — add to inventory.ts"],
       });
     });
   });
@@ -171,16 +185,34 @@ describe("reconcileBaseline", () => {
     expect(result.malformed).toEqual([]);
   });
 
-  test("a baseline key with zero scan occurrences is malformed", () => {
+  test("a fixed baseline key (zero scan occurrences) is stale, not malformed", () => {
     const result = reconcileBaseline([], [key]);
     expect(result.exitCode).toBe(1);
     expect(result.newFindings).toEqual([]);
+    expect(result.stale).toEqual([key]);
+    expect(result.malformed).toEqual([]);
+  });
+
+  test("a mistyped baseline key is malformed", () => {
+    const result = reconcileBaseline([], ["not-a-valid-key"]);
+    expect(result.exitCode).toBe(1);
     expect(result.stale).toEqual([]);
-    expect(result.malformed).toEqual([key]);
+    expect(result.malformed).toEqual(["not-a-valid-key"]);
   });
 
   test("a clean reconciliation exits 0", () => {
     const result = reconcileBaseline([findingAt(9)], [key]);
     expect(result).toEqual({ newFindings: [], stale: [], malformed: [], exitCode: 0 });
+  });
+});
+
+describe("design-gate workflow path filters", () => {
+  test("cover every directory under apps/, not just web-* names", () => {
+    const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+    for (const workflow of ["theme-drift.yaml", "a11y-gate.yaml"]) {
+      const text = readFileSync(join(repoRoot, ".github/workflows", workflow), "utf8");
+      expect(text).toContain("- 'apps/**'");
+      expect(text).not.toContain("- 'apps/web-*/**'");
+    }
   });
 });
