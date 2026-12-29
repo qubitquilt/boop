@@ -829,8 +829,9 @@ async function readResponseSnippet(res: {
               // can cancel it rather than letting a stalled text() call
               // hold the end-of-run POST past POST_TIMEOUT_MS.
               // readBoundedBody handles the body-present case above.
+              const textFn = res.text; // narrowed by typeof check above
               const raceResult = await Promise.race([
-                res.text(),
+                textFn(),
                 new Promise<never>((_, reject) =>
                   ac.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
                 ),
