@@ -137,7 +137,6 @@ export function CommandPalette({
             }}
             placeholder={placeholder}
             aria-label="Search commands"
-            autoFocus
             className="h-8 w-full border-0 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
           />
           <kbd className="hidden rounded-sm border border-border bg-muted px-1.5 py-0.5 font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground sm:inline">
