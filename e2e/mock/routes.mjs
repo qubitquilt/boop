@@ -37,6 +37,7 @@ import {
 RECEIVER_VERSION,
   OTHER_TENANT_SUMMARY,
   RUN_99,
+  RUN_99_ACCEPTANCE_RESULTS,
   RUN_99_FEEDBACK,
   RUN_99_FINDINGS,
   RUN_99_FIX_PROMPT,
@@ -106,6 +107,10 @@ export const ROUTES = new Map([
   ["/api/tenants/acme/kpis", TENANT_KPIS],
   ["/api/tenants/acme/runs", TENANT_RUNS],
   ["/api/tenants/acme/runs/run-99", RUN_99],
+  // BOOP-479 + BOOP-556 (#1066): Summary is the default tab on run open,
+  // so this slice belongs to the open-time set alongside /summary,
+  // /findings, and /telemetry.
+  ["/api/tenants/acme/runs/run-99/acceptance-results", RUN_99_ACCEPTANCE_RESULTS],
   ["/api/tenants/acme/runs/run-99/findings", RUN_99_FINDINGS],
   ["/api/tenants/acme/runs/run-99/telemetry", RUN_99_TELEMETRY],
   ["/api/tenants/acme/runs/run-99/events", eventPage("run-99", [
