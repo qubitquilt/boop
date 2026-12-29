@@ -160,18 +160,12 @@ const outcomes: Record<Outcome, OutcomeShape> = {
 /**
  * The outcome of one criterion.
  *
- * The `met` flag is the authoritative result from the receiver, computed
- * in float64 precision. The console re-derives only when `met` is
- * absent (an older schema or a caller that bypassed the API). Relying
- * on re-derivation from the wire numbers would make the console disagree
- * with the API on borderline cases: the receiver narrowed the confidence
- * to float32 on the wire, and a value a hair under the threshold in
- * float64 can round up to the threshold in float32.
+ * A measurement decides the outcome, and the caller's `met` flag only
+ * agrees with it. The strip reads the number against the bar rather
+ * than trusting the flag, so a caller cannot render a met criterion
+ * the measurement does not support.
  */
 export function acceptanceOutcome(criterion: AcceptanceCriterion): Outcome {
-  if (criterion.met !== undefined) {
-    return criterion.met ? "met" : "not-met";
-  }
   if (criterion.confidence === undefined || !Number.isFinite(criterion.confidence)) {
     return "not-measured";
   }
