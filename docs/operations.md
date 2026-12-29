@@ -1095,6 +1095,20 @@ unchanged. Cutover is a later, separate PR (step 6). Do not run any step
 here from a developer workstation against the live cluster without an
 approved freeze window.
 
+**Scratch space and maximum object size.** The Job's `scratch` emptyDir
+(`/tmp`) carries a `sizeLimit: 2Gi` and the container has an
+`ephemeral-storage` limit of `2Gi`; the two are matched so a single
+oversized object cannot fill the volume and trigger eviction without
+the script recording a `FAIL key=` line first. The per-object size gate
+in `copy-legacy-to-ec.sh` defaults to `MAX_OBJECT_SIZE=2080374784`
+(2 GiB minus 64 MiB of headroom for the listing page and entries file
+sharing `/tmp`) and rejects an object at or above that byte limit before
+downloading it. `MAX_OBJECT_SIZE` must be a positive integer number of
+bytes; a malformed value fails preflight with exit 2. An object above
+the limit must be handled separately (e.g. by splitting it or copying
+it through an alternative path); it will appear in the `FAIL key=`
+rerun work list and does not block the rest of the migration.
+
 The Job lists each legacy pod by its pod IP (the legacy `rustfs` Service
 load-balances across three single-drive pods, so listing the Service would
 show only one pod's objects), paginates `list-objects-v2`, skips a key
