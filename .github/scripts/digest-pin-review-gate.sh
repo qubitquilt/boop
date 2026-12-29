@@ -48,6 +48,14 @@ CODEOWNER_LOGIN="qubit-quilt-agent"
 # Resolved dynamically below (see resolve_owner_login) with this
 # constant as the fallback for bare-JSON or network failures.
 REPO_OWNER_LOGIN_FALLBACK="michaelruelas"
+# Top-level REPO_OWNER_LOGIN is set to the fallback; resolve_owner_login()
+# overwrites it at runtime with the API-resolved owner and also
+# repopulates APPROVER_LOGINS / APPROVER_DISPLAY.
+REPO_OWNER_LOGIN="${REPO_OWNER_LOGIN_FALLBACK}"
+# Static APPROVER_LOGINS so test-sync-gate.sh can resolve the tokens;
+# resolve_owner_login() overwrites this at runtime with the actual owner.
+APPROVER_LOGINS=("${CODEOWNER_LOGIN}" "${REPO_OWNER_LOGIN_FALLBACK}")
+APPROVER_DISPLAY="@${CODEOWNER_LOGIN} or @${REPO_OWNER_LOGIN_FALLBACK}"
 
 # resolve_owner_login fetches the repository owner login from the GitHub
 # API and stores it in REPO_OWNER_LOGIN. Falls back to
