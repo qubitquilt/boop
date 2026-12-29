@@ -689,6 +689,45 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 	return resolvedIntent{Intent: intent, Inline: inline}, nil
 }
 
+// Closed failure-class vocabulary for
+// boop_job_submission_failures_total (#872). Bounded cardinality:
+// never key on a PR title, run id, error text or tenant credential.
+const (
+	submissionFailIntent          = "intent"
+	submissionFailBuildSpec       = "build_spec"
+	submissionFailEmptySkillSet   = "empty_skill_set"
+	submissionFailCredentials     = "credentials"
+	submissionFailProfile         = "profile"
+	submissionFailStore           = "store"
+	submissionFailLease           = "lease"
+	submissionFailCreateJob       = "create_job"
+	submissionFailSecret          = "secret"
+	submissionFailWorkflowEnqueue = "workflow_enqueue"
+	submissionFailOther           = "other"
+)
+
+// recordSubmissionFailure increments the submission-failure counter at
+// the actual error branch. Kept separate from the returned error so
+// every existing caller's error chain and HTTP status mapping stay
+// unchanged.
+func (h *Handler) recordSubmissionFailure(class string) {
+	h.CounterAccess().IncJobSubmissionFailure(class)
+}
+
+// submissionFailureClass maps an intent-resolution error onto the
+// closed vocabulary (the finer classes are recorded at their sites in
+// submitIntent / enqueueIntent).
+func submissionFailureClass(err error) string {
+	switch {
+	case errors.Is(err, errBuildJobSpec):
+		return submissionFailBuildSpec
+	case errors.Is(err, errEmptySkillSet):
+		return submissionFailEmptySkillSet
+	default:
+		return submissionFailIntent
+	}
+}
+
 // submitIntent creates the Job for an intent.
 //
 // It is the only code that calls buildJob and createJob (BOOP-524),
@@ -756,6 +795,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		providerBundle, byokKey, providerErr = h.resolveReviewCredentials(ctx, intent.TenantID)
 		if providerErr != nil {
 			h.logger.Error("tenant provider credentials failed; refusing submit", "tenant", intent.TenantID, "delivery", intent.DeliveryID, "err", providerErr)
+			h.recordSubmissionFailure(submissionFailCredentials)
 			// The run row is not yet written and no Job exists — the
 			// vectors are clean. GitHub's 5xx retry policy replays the
 			// delivery once the KMS issue clears; the on-demand POST
@@ -773,6 +813,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 			tenant, terr := h.store.GetTenant(ctx, intent.TenantID)
 			if terr != nil {
 				h.logger.Error("billing mode lookup failed; refusing submit", "tenant", intent.TenantID, "delivery", intent.DeliveryID, "err", terr)
+				h.recordSubmissionFailure(submissionFailStore)
 				return res, terr
 			}
 			if tenant.EffectiveBillingMode() == store.BillingModePlatform {
@@ -787,6 +828,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 	// it cannot describe.
 	profile, perr := h.resolveProfile(ctx, intent.Profile)
 	if perr != nil {
+		h.recordSubmissionFailure(submissionFailProfile)
 		return res, perr
 	}
 
@@ -927,6 +969,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		// failure: caller renders 411 (the sentinel
 		// submitJobCore returns here so the webhook
 		// wrapper can distinguish 411 from 500).
+		h.recordSubmissionFailure(submissionFailBuildSpec)
 		return res, fmt.Errorf("%w: %v", errBuildJobSpec, err)
 	}
 	// BOOP-525: the workflow derives its receive timeout from the
@@ -1077,6 +1120,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		}
 		if err != nil {
 			h.logger.Error("upsert run", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+			h.recordSubmissionFailure(submissionFailStore)
 			return res, fmt.Errorf("upsert run: %w", err)
 		}
 	}
@@ -1101,6 +1145,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		copied, cerr := h.store.CopyRunStageState(ctx, intent.ParentRunID, intent.JobName())
 		if cerr != nil {
 			h.logger.Error("rerun stage state copy", "prior", intent.ParentRunID, "new", intent.JobName(), "err", cerr)
+			h.recordSubmissionFailure(submissionFailStore)
 			return res, fmt.Errorf("copy rerun stage state: %w", cerr)
 		}
 		if copied > 0 {
@@ -1194,11 +1239,13 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 				if qerr != nil {
 					h.logger.Warn("waiting on lease failed; queue park failed",
 						"delivery", intent.DeliveryID, "lease", intent.LeaseName, "job", intent.JobName(), "err", qerr)
+					h.recordSubmissionFailure(submissionFailLease)
 					h.closePendingRunIfPending(ctx, intent.JobName(),
 						"canceled: submission failed before the Job landed")
 					return res, fmt.Errorf("acquire lease: queue parked review: %w", qerr)
 				}
 				h.logger.Warn("waiting on lease failed", "delivery", intent.DeliveryID, "lease", intent.LeaseName, "job", intent.JobName(), "err", err)
+				h.recordSubmissionFailure(submissionFailLease)
 				return res, fmt.Errorf("acquire lease: %w", err)
 			} else {
 				// The Lease API failed, not the Lease being busy.
@@ -1214,6 +1261,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 				h.closePendingRunIfPending(ctx, intent.JobName(),
 					"canceled: submission failed before the Job landed")
 				h.logger.Error("lease api error; not queueing", "delivery", intent.DeliveryID, "lease", intent.LeaseName, "job", intent.JobName(), "err", err)
+				h.recordSubmissionFailure(submissionFailLease)
 				return res, fmt.Errorf("acquire lease: %w", err)
 			}
 		} else {
@@ -1259,6 +1307,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		h.closePendingRunIfPending(ctx, intent.JobName(),
 			"canceled: submission failed before the Job landed")
 		h.logger.Error("mint installation token", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", mintErr)
+		h.recordSubmissionFailure(submissionFailCredentials)
 		return res, mintErr
 	}
 
@@ -1324,6 +1373,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 			"the Job could not be created; waiting for the delivery to be retried")
 		cancelPark()
 		h.logger.Error("create job", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+		h.recordSubmissionFailure(submissionFailCreateJob)
 		return res, fmt.Errorf("create job: %w", err)
 	}
 
@@ -1336,6 +1386,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 	// update on its own (BOOP-564, adversarial review TRAP-1).
 	if err := h.writeGitHubTokenSecretOrRollback(ctx, created, installationToken); err != nil {
 		h.logger.Error("create github token secret", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+		h.recordSubmissionFailure(submissionFailSecret)
 		h.closeRolledBackRun(ctx, intent.JobName(),
 			"canceled: the Job was rolled back after the token Secret write failed")
 		return res, err
@@ -1350,6 +1401,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 	if providerBundle.ConfigJSON != "" {
 		if err := h.writeTenantProviderSecretOrRollback(ctx, created, providerBundle.ConfigJSON, providerBundle.Key); err != nil {
 			h.logger.Error("create tenant provider secret", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+			h.recordSubmissionFailure(submissionFailSecret)
 			h.closeRolledBackRun(ctx, intent.JobName(),
 				"canceled: the Job was rolled back after the provider Secret write failed")
 			return res, err
@@ -1358,6 +1410,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 	if byokKey != "" {
 		if err := h.writeTenantKeySecretOrRollback(ctx, created, byokKey); err != nil {
 			h.logger.Error("create tenant key secret", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+			h.recordSubmissionFailure(submissionFailSecret)
 			h.closeRolledBackRun(ctx, intent.JobName(),
 				"canceled: the Job was rolled back after the tenant key Secret write failed")
 			return res, err

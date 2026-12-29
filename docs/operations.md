@@ -13,6 +13,114 @@ See also: [deployment.md](./deployment.md),
 
 ## Runbooks
 
+### Receiver SLO metrics and alerts (#872)
+
+The receiver exposes `GET /metrics` in Prometheus text format
+(`apps/receiver/internal/webhook/metrics.go`, hand-rolled, no external
+client library and no DB round-trip on a scrape). HI-3 added cluster
+alerting, but nothing watched the product: review success rate,
+telemetry ingestion gaps (BOOP-118), Job deadline deaths (BOOP-455)
+and reconciler stalls (BOOP-438) were only visible in logs.
+
+**Scope boundary.** The Prometheus scrape config and the
+PrometheusRule CRD live in `homelab-infra` and are **not in this PR**.
+The alert definitions below are intents for that repository; each one
+must carry a `runbook_url` annotation naming the section of this file
+listed below. No scrape, alert firing, or live cluster
+verification has been performed for these counters.
+
+#### Exposed SLO series
+
+| Metric                               | Type    | Labels                     | Where it is counted                                                                          |
+| ------------------------------------ | ------- | -------------------------- | -------------------------------------------------------------------------------------------- |
+| `boop_review_total`                  | counter | `tenant`                   | Distinct terminal transitions in `RecordStatus` and the reconciler's `reconcileJobRunStatus` |
+| `boop_review_success_total`          | counter | `tenant`                   | Same transitions when the outcome is `succeeded`                                             |
+| `boop_job_submission_failures_total` | counter | `failure_class`            | Real error branches of `submitJobCore`, `submitIntent` and `enqueueIntent`                   |
+| `boop_telemetry_rejected_total`      | counter | `endpoint`, `status_class` | `telemetryReject`, the single rejection funnel behind #1129's log line                       |
+| `boop_run_deadline_exceeded_total`   | counter | none                       | Terminal `DeadlineExceeded` Job conditions and deadline-named runner errors                  |
+
+Two counters (`boop_review_total` and `boop_review_success_total`)
+give the success ratio without a division-by-zero or NaN gauge;
+labeled series omit empty rows, and the single-series deadline
+counter starts at 0. All counters are in-memory and reset on a
+receiver restart.
+
+Cardinality and PII bounds:
+
+- `tenant` is the tenant slug/id only, restricted to
+  `[a-zA-Z0-9_.-]`, capped at 64 characters, with `(unknown)` for an
+  empty value. No emails, PR titles, run ids, tokens or DSNs enter a
+  label.
+- `failure_class` is closed: `intent`, `build_spec`,
+  `empty_skill_set`, `credentials`, `profile`, `store`, `lease`,
+  `create_job`, `secret`, `workflow_enqueue`, `other`. Unknown values
+  collapse to `other`.
+- `endpoint` is closed: `telemetry`, `status`, `stages`, `heartbeat`,
+  `lens_telemetry`, `stats`, `other` (the raw request path never
+  enters a label). `status_class` is `4xx`, `5xx` or `other`.
+
+#### Four Golden Signals / SLO alert intents
+
+The alert names below are the proposed `PrometheusRule` names for
+`homelab-infra`. Thresholds are starting intents for that PR, not
+active alerts today.
+
+1. **Review success rate by tenant** (availability) —
+   `BoopReviewSuccessRateLow`:
+
+   ```promql
+   sum by (tenant) (rate(boop_review_success_total[15m]))
+     / sum by (tenant) (rate(boop_review_total[15m]))
+   ```
+
+   Page when the ratio stays below 0.95 for 10m with at least five
+   terminal reviews in the window. Runbook sections the alert must
+   name: **OpenRouter account out of credits (BOOP-387)** for
+   model/credit failures, and **SubmitJob contends on Lease
+   (BOOP-16)** when reviews are backing up behind a long run.
+
+2. **Job submission failures** (availability) —
+   `BoopJobSubmissionFailures`:
+
+   ```promql
+   sum by (failure_class) (rate(boop_job_submission_failures_total[5m]))
+   ```
+
+   Page on sustained nonzero rate; `failure_class` picks the branch.
+   Runbook sections the alert must name: **SubmitJob contends on Lease
+   (BOOP-16)**, **Receiver cannot find tenant PVC + Lease (BOOP-16)**,
+   and **gVisor node install (BOOP-566)** for `create_job` failures.
+
+3. **Telemetry 4xx rate** (errors / ingestion gap, BOOP-118) —
+   `BoopTelemetry4xxHigh`:
+
+   ```promql
+   sum by (endpoint) (rate(boop_telemetry_rejected_total{status_class="4xx"}[5m]))
+   ```
+
+   Page on sustained rejections (start at > 0.02/s). The receiver's
+   `telemetry ingestion rejected` log line (#1129) gives the run,
+   endpoint, status, reason and payload shape without leaking payload
+   values; a 401 points at a token mismatch. Runbook sections the
+   alert must name: **Per-Job token rotation** and **Receiver SLO
+   metrics and alerts (#872)**.
+
+4. **30-minute deadline rate** (latency / saturation, BOOP-455) —
+   `BoopRunDeadlineExceeded`:
+
+   ```promql
+   rate(boop_run_deadline_exceeded_total[15m])
+   ```
+
+   Page on sustained nonzero rate. This counts runs killed at the
+   K8s Job's `activeDeadlineSeconds` (30 min default; tenant
+   overrides can raise it, e.g. re-reviews), which often leave no
+   terminal runner status POST — the reconciler's terminal-Job pass
+   is the fallback counter (BOOP-438). Runbook sections the alert
+   must name: **OpenRouter account out of credits (BOOP-387)**,
+   **Auto-fix lease queueing (BOOP-157/BOOP-162)**, and **SubmitJob
+   contends on Lease (BOOP-16)**.
+
 ### gVisor node install (BOOP-566)
 
 **Background.** Runner Jobs can run under gVisor, a userspace kernel:

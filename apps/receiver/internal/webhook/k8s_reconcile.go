@@ -863,6 +863,9 @@ func (h *Handler) reconcileJobRunStatus(ctx context.Context, job *batchv1.Job, n
 	}
 	if written {
 		h.logger.Info("reconciled orphaned run", "job", name, "status", status)
+		// written=true means the runner never finalised the row, so
+		// this is the only terminal count for the run (#872).
+		h.recordReconciledTerminalOutcome(ctx, name, status, errMsg)
 	}
 	done = true
 	switch status {
@@ -882,6 +885,23 @@ func (h *Handler) reconcileJobRunStatus(ctx context.Context, job *batchv1.Job, n
 		}
 	}
 	return true, done
+}
+
+// recordReconciledTerminalOutcome folds a reconciler-finalised run into
+// the #872 SLO counters. The tenant comes from the run row; a read
+// failure skips the count rather than recording an optimistic one.
+func (h *Handler) recordReconciledTerminalOutcome(ctx context.Context, id string, status store.RunStatus, errMsg string) {
+	if h.store == nil || (status != store.StatusSucceeded && status != store.StatusFailed) {
+		return
+	}
+	run, err := h.store.GetRun(ctx, id)
+	if err != nil {
+		return
+	}
+	h.CounterAccess().IncReviewTerminal(run.TenantID, status == store.StatusSucceeded)
+	if status == store.StatusFailed && isDeadlineExceededError(errMsg) {
+		h.CounterAccess().IncRunDeadlineExceeded()
+	}
 }
 
 // dispatchPendingHeadIfIdle is the BOOP-303 post-exit re-dispatch. A
