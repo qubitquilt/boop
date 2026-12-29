@@ -25,6 +25,40 @@ import {
   isRiskyPath,
   selectReviewDepth,
 } from "./review_depth.ts";
+
+/**
+ * diffHasSecurityRelevantFiles reports whether the diff touches a
+ * path the risk list names — authentication, credentials,
+ * migrations, CI, or similar. These paths are never fully mechanical
+ * even when the classifier says the change is a version bump or a
+ * lockfile update.
+ */
+function diffHasSecurityRelevantFiles(fingerprint: {
+  files: string[];
+}): boolean {
+  return (fingerprint.files || []).some((f) => isRiskyPath(f));
+}
+
+/**
+ * isSecurityLensName reports whether a lens name is security-relevant.
+ * A lens whose name or description mentions security, auth, credentials,
+ * cryptography, or similar concerns is never a safe skip on a mechanical gate.
+ */
+function isSecurityLensName(name: string): boolean {
+  const s = name.toLowerCase();
+  return (
+    s.includes("security") ||
+    s.includes("auth") ||
+    s.includes("credential") ||
+    s.includes("crypto") ||
+    s.includes("permission") ||
+    s.includes("rbac") ||
+    s.includes("session") ||
+    s.includes("token") ||
+    s.includes("password") ||
+    s.includes("vuln")
+  );
+}
 import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
 import {
   chunkOptionsFromEnv,
@@ -119,12 +153,15 @@ async function applyDispatchDecisions(
   ctx: Ctx,
   deps: Deps,
   state: State,
+  names: string[],
 ): Promise<boolean> {
   // BOOP-94 decisions 1 and 2. Both read the diff fingerprint, so
   // the read is behind the switches — a run with the decisions off
   // pays nothing.
   const env = deps.env ?? {};
-  if (!isDecisionEnabled("bot_bump", env) && !isDecisionEnabled("complexity", env)) {
+  const bbEnabled = isDecisionEnabled("bot_bump", env);
+  const cpEnabled = isDecisionEnabled("complexity", env);
+  if (!bbEnabled && !cpEnabled) {
     return false;
   }
   const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
@@ -145,7 +182,36 @@ async function applyDispatchDecisions(
   // code, version bump) does not need the expert panel at all.
   // The largest cost lever in the pipeline and the largest
   // quality risk, so the answer must clear a high threshold.
-  if ((await isBotBump(fingerprint, ctx, deps)) !== true) return false;
+  const bbResult = await isBotBump(fingerprint, ctx, deps);
+  if (bbResult !== true) return false;
+  // BOOP-1671: a change the classifier called mechanical still needs
+  // the security lens when the diff touches a security-relevant path.
+  // The mechanical gate suppresses cost on lockfile/version-bump
+  // changes but cannot suppress coverage on paths that risk ledger
+  // violations. Filter to security lenses and continue dispatch rather
+  // than skipping the panel entirely.
+  if (diffHasSecurityRelevantFiles(fingerprint)) {
+    const securityNames = names.filter(isSecurityLensName);
+    if (securityNames.length > 0) {
+      deps.log("dispatch", "mechanical change still runs security lens", {
+        names: securityNames,
+      });
+      state.findings = [];
+      state.lensTelemetry = [];
+      // Record partial coverage: the mechanical gate still fired, but
+      // security lenses run so this is not a full empty-panel skip.
+      recordEmptyPanel(
+        deps,
+        state,
+        "mechanical change; security lens only",
+        { cause: "mechanical-gate" },
+      );
+      // Continue dispatch with only the security lenses.
+      state.dispatchedExperts = securityNames;
+      return false;
+    }
+  }
+  // No security-relevant files in the diff: skip the full panel.
   state.dispatchedExperts = [];
   state.findings = [];
   state.lensTelemetry = [];
@@ -387,7 +453,12 @@ export async function skillDispatchSubStage(ctx: Ctx, deps: Deps, overrides: Ove
   const run = overrides.runExperts || runExperts;
   let names = pick(state.classification || { type: "unknown", confidence: "low" });
   names = applyTenantSkillSet(ctx, deps, names);
-  if (await applyDispatchDecisions(ctx, deps, state)) return;
+  if (await applyDispatchDecisions(ctx, deps, state, names)) return;
+  // BOOP-1671: a mechanical gate on security-relevant paths filters the
+  // panel to security lenses; run only that filtered panel. Keep the
+  // mechanical-gate partial-failure marker across the expert dispatch.
+  const mechanicalPartialFailure = state.failedExperts;
+  if (state.dispatchedExperts) names = state.dispatchedExperts;
   // BOOP-341: the cap is applied after the BOOP-94 block above on
   // purpose: that block sets the ceiling, so capping first would let
   // a complexity decision narrow the ceiling with no second pass to
@@ -407,6 +478,7 @@ export async function skillDispatchSubStage(ctx: Ctx, deps: Deps, overrides: Ove
   // from this list — the pre-2026-09-16-fix rows all recorded
   // 0/0 because the row builder read a State field that never
   // existed.
+  //
   state.dispatchedExperts = names;
   const shared = {
     classification: state.classification,
@@ -449,7 +521,7 @@ export async function skillDispatchSubStage(ctx: Ctx, deps: Deps, overrides: Ove
   const { findings, lensTelemetry, failed: expertFailed } = normalizeDispatchResult(result);
   state.findings = findings;
   state.lensTelemetry = lensTelemetry;
-  state.failedExperts = expertFailed;
+  state.failedExperts = [...(mechanicalPartialFailure ?? []), ...expertFailed];
   deps.log("dispatch", "experts returned", {
     count: findings.length,
     names,

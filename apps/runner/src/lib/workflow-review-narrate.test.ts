@@ -349,6 +349,79 @@ test("#1136: the mechanical gate degrades the review instead of approving it", a
   assert.equal(state.review.confidence, "low");
 });
 
+test("BOOP-1671: a security-relevant file in a mechanical change still runs the security lens", async () => {
+  // The BOOP-94 mechanical gate fires when isBotBump returns true.
+  // BOOP-1671: when the diff touches a security-relevant path (auth,
+  // credentials, crypto, etc.) the gate must not suppress the security
+  // lens. The security lens name is filtered by isSecurityLensName
+  // (auth, security, credential, crypto, permission, rbac, session,
+  // token, password, vuln). The test uses "auth-check" which matches.
+  // Identical deps setup to the working #1136 test, but with a
+  // security-relevant file in the diff and a panel that includes
+  // a security-named lens.
+  const deps = recordingDeps({
+    env: { OPENROUTER_API_KEY: "test-key", BOOP_DECISION_BOT_BUMP: "1" },
+    decide: async () => ({
+      answers: { bot_bump: { type: "noul", noul: 0.95 } },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+  const state: State = {
+    providerApiKey: "fake",
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    findings: [],
+  };
+  const securityLens = "auth-check";
+  let expertsRan = 0;
+  let ranLensNames: string[] = [];
+  // Mirroring the #1136 test pattern: provide scope.changedFiles
+  // directly on ctx so scopeForRun returns it without calling git.
+  await skillDispatchSubStage(
+    {
+      ...fakeCtx,
+      scope: {
+        range: "main...head",
+        // Security-relevant file: the auth directory triggers the
+        // security lens exception even though the change overall is
+        // classified as mechanical.
+        changedFiles: ["package-lock.json", "src/auth/session.ts"],
+        crossChecked: false,
+      },
+    } as never,
+    deps as never,
+    {
+      pickExperts: () => ["regression-hunter", securityLens],
+      runExperts: async (names: string[]) => {
+        expertsRan += 1;
+        ranLensNames = names;
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  // The mechanical gate fired (isBotBump=true) but the security lens
+  // still ran because the diff touches a security-relevant path.
+  assert.equal(expertsRan, 1, "the security lens must run, not be skipped");
+  assert.deepEqual(
+    ranLensNames,
+    [securityLens],
+    "only the security lens runs; non-security lenses are suppressed by the mechanical gate",
+  );
+  assert.deepEqual(
+    state.dispatchedExperts,
+    [securityLens],
+    "the dispatched panel is the security lens only",
+  );
+  // The mechanical gate reason is still recorded as a partial failure.
+  assert.equal(state.failedExperts?.length, 1, "the mechanical gate still records partial failure");
+  assert.match(
+    String((state.failedExperts![0]!.err as Error).message),
+    /mechanical change; security lens only/,
+    "the failure text distinguishes the partial mechanical skip",
+  );
+});
+
 test("QUB-130: overrides.runNarrator wins over the placeholder when findings is empty", async () => {
   // The lib-split hook (overrides.runNarrator) is the
   // highest precedence. A test or legacy caller that
