@@ -6,7 +6,7 @@
 set -euo pipefail
 
 missing=()
-for tool in curl unzip gpg dirmngr; do
+for tool in curl jq unzip gpg dirmngr; do
   command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
 done
 

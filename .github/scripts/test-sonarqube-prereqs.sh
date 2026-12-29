@@ -28,7 +28,7 @@ SH
 # --- 1. Every tool present: no install --------------------------------
 present="${work}/present"
 mkdir -p "${present}"
-for tool in curl unzip gpg dirmngr; do
+for tool in curl jq unzip gpg dirmngr; do
   make_tool "${present}/${tool}"
 done
 out="$(PATH="${present}" /bin/bash "$SCRIPT" 2>&1)" || fail "present tools should pass: ${out}"
@@ -39,7 +39,7 @@ echo "ok: a complete runner installs nothing"
 # --- 2. One tool missing: install exactly it through sudo ------------
 missing="${work}/missing"
 mkdir -p "${missing}"
-for tool in curl unzip gpg; do
+for tool in curl jq unzip gpg; do
   make_tool "${missing}/${tool}"
 done
 cat > "${missing}/id" <<'SH'
