@@ -171,8 +171,8 @@ describe("acceptance strip", () => {
     for (const name of dimensions) {
       expect(ACCEPTANCE_DIMENSION_LABELS[name]).toBeTruthy();
     }
-    expect(Object.keys(ACCEPTANCE_DIMENSION_LABELS).sort()).toEqual(
-      [...dimensions].sort(),
+    expect(Object.keys(ACCEPTANCE_DIMENSION_LABELS).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(
+      [...dimensions].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     );
   });
 

@@ -41,6 +41,7 @@ import { preExistingGateSubStage } from "./workflow_findings_stages.ts";
 import { inlinesStage, summaryStage } from "./workflow_macro_stages.ts";
 import { anchorReviewInlines } from "./workflow_narrate_stages.ts";
 import type { Ctx, Deps, ExecFileLike, Finding, OctokitLike, Review, State } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 const execFileAsync = promisify(execFileCb);
 
@@ -961,7 +962,7 @@ describe("validator, kill-filter, and line_anchor under stack ownership (#1366)"
       assert.equal(anchored.review.inlineComments[0]!.narratorId, "F2");
       assert.equal(anchored.review.inlineComments[0]!.line, 10);
 
-      const foldedIds = anchored.unanchored.map((c) => c.narratorId).sort();
+      const foldedIds = anchored.unanchored.map((c) => c.narratorId).sort(compareCodeUnit);
       assert.deepEqual(foldedIds, ["B1", "F1", "O1"]);
     } finally {
       await repo.cleanup();

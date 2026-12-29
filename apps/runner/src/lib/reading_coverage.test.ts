@@ -34,6 +34,7 @@ import {
   unreadReviewedPaths,
 } from "./reading_coverage.ts";
 import type { PacketAnswer, PacketResult, Plan } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 test("a fresh tracker reports every selected path unread", () => {
   const coverage = createReadCoverage();
@@ -97,7 +98,7 @@ test("an absolute path returned by read_file still matches selection", () => {
   markPathRead(coverage, "/work/repo/src/a.ts", "/work/repo");
   markPathRead(coverage, "./src/b.ts", "/work/repo");
   markPathRead(coverage, "../secrets/key.ts", "/work/repo");
-  assert.deepEqual([...coverage.readFiles].sort(), ["src/a.ts", "src/b.ts"]);
+  assert.deepEqual([...coverage.readFiles].sort(compareCodeUnit), ["src/a.ts", "src/b.ts"]);
 });
 
 // --- BOOP-1379: the units and the published coverage report -------------

@@ -36,7 +36,7 @@ function tenantRoutes(): string[] {
         .map((part) => DYNAMIC[part] ?? part);
       return `/t/acme${seg.length ? `/${seg.join("/")}` : ""}`;
     })
-    .sort();
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /**

@@ -29,6 +29,7 @@ import {
   type RunIndexRow,
 } from "./prior_findings.ts";
 import type { PriorAdjudication, PriorFindingStatus } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 const CURRENT_REVIEW_ID = "current-run-uuid";
 const CURRENT_HEAD_SHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -1121,8 +1122,8 @@ test("the never-suppress lens list matches the receiver's Go mirror", async () =
   assert.ok(block, "could not find the Go never-suppress list");
   const goLenses = [...block![1].matchAll(/"([^"]+)":\s*true/g)].map((m) => m[1]);
   assert.deepEqual(
-    [...NEVER_SUPPRESS_LENSES].sort(),
-    goLenses.sort(),
+    [...NEVER_SUPPRESS_LENSES].sort(compareCodeUnit),
+    goLenses.sort(compareCodeUnit),
     "the Go and TypeScript never-suppress lists must agree",
   );
 });
@@ -1249,7 +1250,7 @@ test("readPriorFindingsFromMetaDir: verified non-issue rows ride nonIssues, neve
   // skipped — re-derived each run by design, unchanged.
   assert.equal(seeded.nonIssues.length, 3);
   assert.deepEqual(
-    seeded.nonIssues.map((r) => r.id).sort(),
+    seeded.nonIssues.map((r) => r.id).sort(compareCodeUnit),
     [
       "cmc-nonissue-fieldname-pairing",
       "posted-kind-pathless",

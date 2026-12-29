@@ -131,10 +131,10 @@ describe("buildRetroEvidenceOnline", () => {
     assert.strictEqual(ev.run.prNumber, 42);
     // The autopsy pass reads these by name; a half-mapped row would read as
     // zero and be reported as a pipeline fact.
-    assert.strictEqual(ev.telemetry?.costUsd, 0.044);
+    assert.ok(Math.abs((ev.telemetry?.costUsd ?? Number.NaN) - 0.044) < 1e-9);
     assert.strictEqual(ev.telemetry?.inputTokens, 51000);
     assert.strictEqual(ev.lensTelemetry[0]?.lens, "correctness");
-    assert.strictEqual(ev.lensTelemetry[0]?.costUsd, 0.02);
+    assert.ok(Math.abs((ev.lensTelemetry[0]?.costUsd ?? Number.NaN) - 0.02) < 1e-9);
   });
 
   // A gap in the packet must be REPORTED, not silently short: "the analyzer

@@ -604,7 +604,7 @@ test("the written file carries exactly the contract's keys, with pr equal to the
 
     const written = JSON.parse(await readFile(env.RB_OUT ?? "", "utf8")) as Record<string, unknown>;
     // The contract's top-level keys — no extras, no omissions.
-    assert.deepEqual(Object.keys(written).sort(), ["agent", "findings", "pr", "usage"]);
+    assert.deepEqual(Object.keys(written).sort(compareCodeUnit), ["agent", "findings", "pr", "usage"]);
     // The identity record the judge cross-checks against the manifest:
     // canonical repo URL, the PR number, the base and the head commit.
     assert.deepEqual(written.pr, {
@@ -617,7 +617,7 @@ test("the written file carries exactly the contract's keys, with pr equal to the
     const rows = written.findings as Array<Record<string, unknown>>;
     assert.ok(rows.length > 0);
     for (const row of rows) {
-      assert.deepEqual(Object.keys(row).sort(), ["end_line", "file", "message", "producer", "start_line"]);
+      assert.deepEqual(Object.keys(row).sort(compareCodeUnit), ["end_line", "file", "message", "producer", "start_line"]);
     }
     // The bytes on disk are the adapter's own file, and strict-valid.
     assert.deepEqual(written, result.file);
@@ -630,6 +630,7 @@ test("the written file carries exactly the contract's keys, with pr equal to the
 // --- the emission profile end to end (BOOP-465) -------------------------------
 
 import type { Finding } from "./types.ts";
+import { compareCodeUnit } from "./lib/strings.ts";
 
 const PROFILE_INLINES = [
   { path: "src/pool.ts", line: 42, body: "Narrator prose for B1." },

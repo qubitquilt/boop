@@ -17,6 +17,7 @@ import {
   renderChecklist,
   type RenderedChecklistRow,
 } from "./checklist.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 function allPending(): RenderedChecklistRow[] {
   return initialChecklistRows();
@@ -216,7 +217,7 @@ test("failureSweep: closes out only pending and in-progress rows", () => {
   // Terminal rows get no update — done rows keep state + detail.
   // plan is in_progress in this fixture, so it is swept too.
   assert.equal(
-    Object.keys(sweep).sort().join(","),
+    Object.keys(sweep).sort(compareCodeUnit).join(","),
     "context,fix,inlines,lenses,plan,retire,summary,verify,write",
   );
   assert.deepEqual(sweep.summary, { state: "skipped", detail: "run failed" });
