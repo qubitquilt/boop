@@ -14,6 +14,7 @@
 // "all" on installation 149974124) is the submission path, exactly as a
 // user PR is. See README.md in this directory for modes and secrets.
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 export const BOT_PREFIX = "booppr";
@@ -394,11 +395,14 @@ function resolveToken() {
   const fromEnv =
     process.env.BOOP_SMOKE_GH_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
   if (fromEnv) return fromEnv;
+  // Resolve gh by absolute path so the fallback never depends on an
+  // inherited PATH (javascript:S4036).
+  const ghBin = ["/usr/local/bin/gh", "/opt/homebrew/bin/gh", "/usr/bin/gh"].find(
+    (candidate) => existsSync(candidate),
+  );
+  if (!ghBin) return null;
   try {
-    return execFileSync("gh", ["auth", "token"], {
-      encoding: "utf8",
-      env: { ...process.env, PATH: "/usr/local/bin:/usr/bin:/bin" },
-    }).trim() || null;
+    return execFileSync(ghBin, ["auth", "token"], { encoding: "utf8" }).trim() || null;
   } catch {
     return null;
   }
