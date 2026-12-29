@@ -2,6 +2,8 @@ import { notFound } from "next/navigation";
 import { ServerApiError, serverGet } from "@/lib/server-api";
 import { tenantServerError } from "@/lib/action-error";
 import type {
+  AcceptanceResult,
+  TenantAcceptanceResultsResponse,
   TenantGoalsResponse,
   TenantInitiativesResponse,
 } from "@boop/api-client/tenant";
@@ -49,11 +51,30 @@ export default async function TenantGoalsPage(props: {
     initialError = tenantServerError(err, "load goals and initiatives");
   }
 
+  // BOOP-556: progress and the "Blocked" reading come from recorded
+  // acceptance results, never from inventing a criterion pass result.
+  const acceptanceEntries = await Promise.all(
+    goals.map(async (goal): Promise<[string, AcceptanceResult[]]> => {
+      const body = await serverGet<TenantAcceptanceResultsResponse>(
+        `/api/tenants/${encodeURIComponent(slug)}/goals/${encodeURIComponent(goal.id)}/acceptance-results`,
+      ).catch((err: unknown) => {
+        if (err instanceof ServerApiError && err.status === 404) {
+          return { results: [] };
+        }
+        throw err;
+      });
+      return [goal.id, body.results];
+    }),
+  );
+  const initialAcceptanceResults: Record<string, AcceptanceResult[]> =
+    Object.fromEntries(acceptanceEntries);
+
   return (
     <GoalsView
       slug={slug}
       initialGoals={goals}
       initialInitiatives={initiatives}
+      initialAcceptanceResults={initialAcceptanceResults}
       initialError={initialError}
       initialTab={initialTab}
     />

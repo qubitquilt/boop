@@ -3,6 +3,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
+  AcceptanceStrip,
   Alert,
   AlertDescription,
   Badge,
@@ -14,10 +15,10 @@ import {
   Surface,
   SurfaceHeaderTitle,
   Tabs,
-  formatConfidence,
 } from "@boop/ui";
 import {
   BoopApiError,
+  type AcceptanceResult,
   type Goal,
   type GoalState,
   type Initiative,
@@ -25,6 +26,11 @@ import {
   type PlanItem,
   type Ticket,
 } from "@boop/api-client/tenant";
+import {
+  acceptanceCriteriaFromResults,
+  displayGoalState,
+  goalAcceptanceProgress,
+} from "@/lib/acceptance";
 import { tenantApi } from "@/lib/client-api";
 import { tenantActionError } from "@/lib/action-error";
 import {
@@ -33,7 +39,6 @@ import {
   GOAL_STATE_CONTROL_COPY,
   GOAL_STATE_DESCRIPTIONS,
   GOAL_STATE_LABELS,
-  criterionDimensionLabel,
   formatCriteriaProgress,
   goalStateBadgeVariant,
   validateCriterionDrafts,
@@ -97,6 +102,7 @@ export function GoalDetailClient({
   tickets,
   initialPlan = null,
   initialPlanError = null,
+  initialAcceptanceResults = [],
 }: {
   slug: string;
   initialGoal: Goal;
@@ -104,6 +110,7 @@ export function GoalDetailClient({
   tickets: Ticket[];
   initialPlan?: Plan | null;
   initialPlanError?: string | null;
+  initialAcceptanceResults?: AcceptanceResult[];
 }) {
   const [goal, setGoal] = useState<Goal>(initialGoal);
   const [activeTab, setActiveTab] = useState<DetailTab>("progress");
@@ -145,7 +152,17 @@ export function GoalDetailClient({
     : undefined;
 
   const totalCriteria = goal.criteria.length;
-  const progressLabel = formatCriteriaProgress(0, totalCriteria);
+  const progress = goalAcceptanceProgress(initialAcceptanceResults ?? []);
+  const progressLabel = formatCriteriaProgress(progress.met, totalCriteria);
+  const displayedState = displayGoalState(goal.state, progress);
+  const stripCriteria =
+    initialAcceptanceResults && initialAcceptanceResults.length > 0
+      ? acceptanceCriteriaFromResults(initialAcceptanceResults)
+      : goal.criteria.map((c) => ({
+          dimension: c.dimension,
+          question: c.question,
+          threshold: c.threshold,
+        }));
 
   async function handleKickoffPlan() {
     setKickoffBusy(true);
@@ -311,8 +328,8 @@ export function GoalDetailClient({
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs text-muted-foreground">
             <div className="flex flex-wrap items-center gap-3">
-              <Badge variant={goalStateBadgeVariant(goal.state)}>
-                {GOAL_STATE_LABELS[goal.state]}
+              <Badge variant={goalStateBadgeVariant(displayedState)}>
+                {GOAL_STATE_LABELS[displayedState]}
               </Badge>
               <span
                 data-testid="goal-detail-progress"
@@ -326,10 +343,15 @@ export function GoalDetailClient({
                   aria-label="Goal criteria progress"
                   aria-valuemin={0}
                   aria-valuemax={totalCriteria}
-                  aria-valuenow={0}
+                  aria-valuenow={progress.met}
                   className="h-1.5 w-28 overflow-hidden rounded-sm bg-muted"
                 >
-                  <div className="h-full w-0 bg-primary" />
+                  <div
+                    className="h-full bg-primary"
+                    style={{
+                      width: `${Math.round((progress.met / totalCriteria) * 100)}%`,
+                    }}
+                  />
                 </div>
               ) : null}
               {goal.deadline ? (
@@ -455,31 +477,7 @@ export function GoalDetailClient({
                 </p>
               </div>
             ) : (
-              <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
-                {goal.criteria.map((c) => (
-                  <li
-                    key={c.id}
-                    data-testid={`goal-criterion-${c.dimension}`}
-                    className="flex min-w-0 flex-col gap-1 py-3 first:pt-0 last:pb-0"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-foreground">
-                        {criterionDimensionLabel(c.dimension)}
-                      </span>
-                      <Badge variant="outline" className="font-mono text-xs">
-                        {c.dimension}
-                      </Badge>
-                      <Badge variant="outline">Not measured</Badge>
-                    </div>
-                    <p className="m-0 break-words text-sm text-muted-foreground">
-                      {c.question}
-                    </p>
-                    <p className="m-0 font-mono text-xs text-muted-foreground">
-                      Threshold: {formatConfidence(c.threshold)} ({c.threshold})
-                    </p>
-                  </li>
-                ))}
-              </ul>
+              <AcceptanceStrip criteria={stripCriteria} />
             )}
           </Surface>
         </div>

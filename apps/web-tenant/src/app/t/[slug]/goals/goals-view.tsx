@@ -19,9 +19,14 @@ import {
 } from "@boop/ui";
 import {
   BoopApiError,
+  type AcceptanceResult,
   type Goal,
   type Initiative,
 } from "@boop/api-client/tenant";
+import {
+  displayGoalState,
+  goalAcceptanceProgress,
+} from "@/lib/acceptance";
 import { tenantApi } from "@/lib/client-api";
 import { tenantActionError } from "@/lib/action-error";
 import {
@@ -51,12 +56,14 @@ export function GoalsView({
   slug,
   initialGoals,
   initialInitiatives,
+  initialAcceptanceResults,
   initialError,
   initialTab = "goals",
 }: {
   slug: string;
   initialGoals: Goal[];
   initialInitiatives: Initiative[];
+  initialAcceptanceResults?: Record<string, AcceptanceResult[]>;
   initialError: string | null;
   initialTab?: "goals" | "initiatives";
 }) {
@@ -111,6 +118,15 @@ export function GoalsView({
   const [initiativeFormError, setInitiativeFormError] = useState<string | null>(
     null,
   );
+
+  const progressByGoal = new Map(
+    initialGoals.map((g) => [
+      g.id,
+      goalAcceptanceProgress(initialAcceptanceResults?.[g.id] ?? []),
+    ]),
+  );
+  const displayedState = (goal: Goal) =>
+    displayGoalState(goal.state, progressByGoal.get(goal.id) ?? { blocked: false });
 
   const initiativeById = new Map(initiatives.map((i) => [i.id, i]));
   const eligibleParents = topLevelInitiatives(initiatives);
@@ -640,7 +656,16 @@ export function GoalsView({
                     ? initiativeById.get(goal.initiative_id)
                     : undefined;
                   const total = goal.criteria.length;
-                  const progressLabel = formatCriteriaProgress(0, total);
+                  const progress = progressByGoal.get(goal.id) ?? {
+                    met: 0,
+                    total,
+                    blocked: false,
+                  };
+                  const progressLabel = formatCriteriaProgress(
+                    progress.met,
+                    total,
+                  );
+                  const state = displayedState(goal);
                   return (
                     <li
                       key={goal.id}
@@ -655,8 +680,8 @@ export function GoalsView({
                           >
                             {goal.title}
                           </Link>
-                          <Badge variant={goalStateBadgeVariant(goal.state)}>
-                            {GOAL_STATE_LABELS[goal.state]}
+                          <Badge variant={goalStateBadgeVariant(state)}>
+                            {GOAL_STATE_LABELS[state]}
                           </Badge>
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -684,10 +709,15 @@ export function GoalsView({
                             aria-label={`${goal.title} criteria progress`}
                             aria-valuemin={0}
                             aria-valuemax={total}
-                            aria-valuenow={0}
+                            aria-valuenow={progress.met}
                             className="h-1.5 w-28 overflow-hidden rounded-sm bg-muted"
                           >
-                            <div className="h-full w-0 bg-primary" />
+                            <div
+                              className="h-full bg-primary"
+                              style={{
+                                width: `${total > 0 ? Math.round((progress.met / total) * 100) : 0}%`,
+                              }}
+                            />
                           </div>
                         ) : null}
                       </div>
@@ -750,14 +780,16 @@ export function GoalsView({
                             <div className="flex items-center gap-2">
                               <span className="font-mono text-xs text-muted-foreground">
                                 {formatCriteriaProgress(
-                                  0,
+                                  progressByGoal.get(goal.id)?.met ?? 0,
                                   goal.criteria.length,
                                 )}
                               </span>
                               <Badge
-                                variant={goalStateBadgeVariant(goal.state)}
+                                variant={goalStateBadgeVariant(
+                                  displayedState(goal),
+                                )}
                               >
-                                {GOAL_STATE_LABELS[goal.state]}
+                                {GOAL_STATE_LABELS[displayedState(goal)]}
                               </Badge>
                             </div>
                           </li>
@@ -800,10 +832,10 @@ export function GoalsView({
                                       </Link>
                                       <Badge
                                         variant={goalStateBadgeVariant(
-                                          goal.state,
+                                          displayedState(goal),
                                         )}
                                       >
-                                        {GOAL_STATE_LABELS[goal.state]}
+                                        {GOAL_STATE_LABELS[displayedState(goal)]}
                                       </Badge>
                                     </li>
                                   ))}
@@ -851,8 +883,8 @@ export function GoalsView({
                     >
                       {goal.title}
                     </Link>
-                    <Badge variant={goalStateBadgeVariant(goal.state)}>
-                      {GOAL_STATE_LABELS[goal.state]}
+                    <Badge variant={goalStateBadgeVariant(displayedState(goal))}>
+                      {GOAL_STATE_LABELS[displayedState(goal)]}
                     </Badge>
                   </li>
                 ))}

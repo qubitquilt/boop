@@ -8,7 +8,12 @@ import type {
 import { fmtUSD } from "@/lib/client-api";
 import { githubPullURL } from "@/lib/github";
 import { filesTouchedLine } from "@/lib/summary-files";
-import { Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { AcceptanceStrip, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import type {
+  AcceptanceResult,
+  TenantAcceptanceResultsResponse,
+} from "@boop/api-client/tenant";
+import { acceptanceCriteriaFromResults } from "@/lib/acceptance";
 import { runSlicePath } from "./_run-api";
 
 /**
@@ -31,6 +36,21 @@ async function readSummary(
   }
 }
 
+async function readAcceptanceResults(
+  slug: string,
+  runID: string,
+): Promise<AcceptanceResult[]> {
+  try {
+    const body = await serverGet<TenantAcceptanceResultsResponse>(
+      runSlicePath(slug, runID, "acceptance-results"),
+    );
+    return body.results;
+  } catch (err) {
+    if (err instanceof ServerApiError && err.status === 404) return [];
+    throw err;
+  }
+}
+
 export async function SummaryTab({
   slug,
   runID,
@@ -40,12 +60,14 @@ export async function SummaryTab({
   runID: string;
   run: TenantRun;
 }) {
-  const [summary, findingsRes, telemetry] = await Promise.all([
+  const [summary, findingsRes, telemetry, acceptanceResults] = await Promise.all([
     readSummary(slug, runID),
     serverGet<TenantFindingsResponse>(runSlicePath(slug, runID, "findings")),
     serverGet<TenantRunTelemetry>(runSlicePath(slug, runID, "telemetry")),
+    readAcceptanceResults(slug, runID),
   ]);
   const findings = findingsRes.findings;
+  const acceptanceCriteria = acceptanceCriteriaFromResults(acceptanceResults);
 
   const severityCounts: Record<string, number> = {};
   for (const f of findings) {
@@ -116,6 +138,19 @@ export async function SummaryTab({
           <SummaryStat label="Cost" value={fmtUSD(run.cost_usd)} />
         </dl>
       </Surface>
+
+      {acceptanceCriteria.length > 0 ? (
+        <Surface
+          header={
+            <SurfaceHeaderTitle
+              title="Acceptance"
+              subtitle="This run's criteria results, matching the pull request hub"
+            />
+          }
+        >
+          <AcceptanceStrip criteria={acceptanceCriteria} />
+        </Surface>
+      ) : null}
 
       {summary?.narrative ? (
         <Surface

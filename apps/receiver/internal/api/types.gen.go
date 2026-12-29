@@ -668,6 +668,30 @@ const (
 	StartTenantLoginParamsCliN1 StartTenantLoginParamsCli = "1"
 )
 
+// AcceptanceResult One criterion's answer on one review (BOOP-556, #1066), projected from
+// the runner's durable verdict and the goal's criteria. `confidence` is
+// absent when the criterion was not measured; `answer` is the plain
+// answer, and `evidence` carries the findings or reasons that decided it.
+type AcceptanceResult struct {
+	Answer     string   `json:"answer"`
+	Attempt    int      `json:"attempt"`
+	Confidence *float32 `json:"confidence,omitempty"`
+
+	// Dimension Closed platform-fixed criterion evaluation dimension (BOOP-552,
+	// BOOP-551). Mirrors apps/runner/src/lib/decisions/criteria.ts and
+	// docs/design/styleguide.md §7.4.
+	Dimension  CriterionDimension `json:"dimension"`
+	Evidence   []string           `json:"evidence"`
+	Met        bool               `json:"met"`
+	Question   string             `json:"question"`
+	RecordedAt time.Time          `json:"recorded_at"`
+	RunId      string             `json:"run_id"`
+	Source     *string            `json:"source,omitempty"`
+
+	// Threshold Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+	Threshold CriterionThreshold `json:"threshold"`
+}
+
 // AdminAdminGrantRequest Adds a managed list entry. BOOP-87: this does not grant sign-in access.
 type AdminAdminGrantRequest struct {
 	DisplayName *string `json:"display_name,omitempty"`
@@ -2837,6 +2861,11 @@ type SystemHealthWindow struct {
 	SuccessRate   float32  `json:"success_rate"`
 }
 
+// TenantAcceptanceResultsResponse defines model for TenantAcceptanceResultsResponse.
+type TenantAcceptanceResultsResponse struct {
+	Results []AcceptanceResult `json:"results"`
+}
+
 // TenantAuditResponse defines model for TenantAuditResponse.
 type TenantAuditResponse struct {
 	Events     []LegacyAuditEvent `json:"events"`
@@ -2932,6 +2961,11 @@ type TenantMemberRole string
 // TenantMembersResponse defines model for TenantMembersResponse.
 type TenantMembersResponse struct {
 	Members []TenantMember `json:"members"`
+}
+
+// TenantMergeRecordsResponse defines model for TenantMergeRecordsResponse.
+type TenantMergeRecordsResponse struct {
+	Records []MergeRecord `json:"records"`
 }
 
 // TenantMinedRulesResponse defines model for TenantMinedRulesResponse.

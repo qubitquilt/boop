@@ -12,7 +12,8 @@ export type RunSlice =
   | "findings"
   | "telemetry"
   | "feedback"
-  | "lifecycle";
+  | "lifecycle"
+  | "acceptance-results";
 
 /** The run row itself: the detail page's own read. */
 export function runApiPath(slug: string, runID: string): string {

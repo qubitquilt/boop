@@ -1292,6 +1292,31 @@ A foreman run reports each merge attempt at
 blocks the item in the same transaction — the distinct outcome, never a
 generic failure.
 
+## Tenant acceptance results and merge record reads (BOOP-556, #1066)
+
+The runner stays the only publisher: `POST /api/runs/{id}/verdict` and
+`POST /api/runs/{id}/merge-record` write the durable rows. The tenant
+console reads a projection of those rows (`internal/store/acceptance.go`)
+over four session + `member`-gated endpoints:
+
+| Method | Path                                                               | Purpose                                                                   |
+| ------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| `GET`  | `/api/tenants/{id}/runs/{runID}/acceptance-results`                | Both verdict dimensions on one run's latest verdict; `[]` when no verdict |
+| `GET`  | `/api/tenants/{id}/prs/{owner}/{repo}/{number}/acceptance-results` | The newest review verdict's results on a pull request                     |
+| `GET`  | `/api/tenants/{id}/goals/{goalId}/acceptance-results`              | Latest result per goal criterion in criterion order                       |
+| `GET`  | `/api/tenants/{id}/prs/{owner}/{repo}/{number}/merge-records`      | Durable merge attempts for a pull request, oldest first                   |
+
+Each `AcceptanceResult` carries the criterion (dimension, question and
+threshold), the plain answer, the measured confidence, `met`, the evidence
+that decided it, its source, and `recorded_at`. Goal criteria supply the
+question and threshold when a run is linked to a planned goal; otherwise
+the platform defaults apply. `met` is derived from the confidence against
+the criterion's threshold, so a criterion with no recorded verdict has
+`confidence` omitted and `met: false` — unmeasured is never met, and the
+goal's progress and "Blocked" reading are derived from these results in
+the console without mutating the tenant-controlled `goals.state`. Unknown
+or cross-tenant runs, goals, or pull requests return `404`.
+
 ## Learning runs and knowledge entries (BOOP-575)
 
 Migration v82 seeds the `learning` runner profile read-only:

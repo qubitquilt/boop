@@ -1158,6 +1158,52 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/prs/{owner}/{repo}/{number}/acceptance-results:
+    get:
+      tags: [tenant]
+      operationId: getTenantPRAcceptanceResults
+      summary: |
+        The acceptance results of the newest review verdict on a pull request
+        (BOOP-556, #1066; tenant member). Empty when no verdict was recorded.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: owner, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: repo, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The pull request's acceptance results.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantAcceptanceResultsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/prs/{owner}/{repo}/{number}/merge-records:
+    get:
+      tags: [tenant]
+      operationId: listTenantPRMergeRecords
+      summary: |
+        The durable merge attempts recorded for a pull request
+        (BOOP-556, #1066; tenant member), oldest first.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: owner, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: repo, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The pull request's merge records.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantMergeRecordsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/prs/{owner}/{repo}/{number}/review:
     post:
       tags: [tenant]
@@ -1219,6 +1265,27 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TenantPRFixPromptResponse" }
         "400": { $ref: "#/components/responses/BadParam" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/runs/{runID}/acceptance-results:
+    get:
+      tags: [tenant]
+      operationId: getTenantRunAcceptanceResults
+      summary: |
+        The acceptance results recorded for one run's latest verdict
+        (BOOP-556, #1066; tenant member). Empty when the run has no verdict.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: runID, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: The run's acceptance results.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantAcceptanceResultsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/runs/{runID}/summary:
@@ -1826,6 +1893,29 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/goals/{goalId}/acceptance-results:
+    get:
+      tags: [tenant]
+      operationId: getTenantGoalAcceptanceResults
+      summary: |
+        The latest recorded acceptance result for each of a goal's criteria
+        (BOOP-556, #1066; tenant member). A criterion with no recorded verdict
+        is returned with `confidence` omitted and `met: false`, so unmeasured
+        never counts as met.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: goalId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: One acceptance result per goal criterion, in criterion order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantAcceptanceResultsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/goals/{goalId}/plan:
     get:
@@ -6904,6 +6994,48 @@ components:
         outcome:
           type: string
           enum: [merged, merge_refused_by_branch_protection]
+    AcceptanceResult:
+      type: object
+      additionalProperties: false
+      required: [run_id, attempt, dimension, question, threshold, answer, met, evidence, recorded_at]
+      description: |
+        One criterion's answer on one review (BOOP-556, #1066), projected from
+        the runner's durable verdict and the goal's criteria. `confidence` is
+        absent when the criterion was not measured; `answer` is the plain
+        answer, and `evidence` carries the findings or reasons that decided it.
+      properties:
+        run_id: { type: string }
+        attempt: { type: integer, minimum: 1 }
+        dimension: { $ref: "#/components/schemas/CriterionDimension" }
+        question: { type: string }
+        threshold: { $ref: "#/components/schemas/CriterionThreshold" }
+        answer: { type: string }
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        met: { type: boolean }
+        evidence:
+          type: array
+          items: { type: string }
+        source: { type: string }
+        recorded_at: { type: string, format: date-time }
+    TenantAcceptanceResultsResponse:
+      type: object
+      additionalProperties: false
+      required: [results]
+      properties:
+        results:
+          type: array
+          items: { $ref: "#/components/schemas/AcceptanceResult" }
+    TenantMergeRecordsResponse:
+      type: object
+      additionalProperties: false
+      required: [records]
+      properties:
+        records:
+          type: array
+          items: { $ref: "#/components/schemas/MergeRecord" }
     ForemanSliceResultRequest:
       type: object
       additionalProperties: false
