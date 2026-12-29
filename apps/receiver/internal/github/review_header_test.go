@@ -114,7 +114,7 @@ func TestExtractPriorReviewSHA(t *testing.T) {
 	// must never anchor the next review's delta.
 	degraded := ReviewSummaryHeader(2) + "\n\nbody\n\n" +
 		"<!-- boop-head-sha: " + fullSHA + " -->\n" +
-		"<!-- boop-review-degraded: 2 failed experts -->"
+		RenderDegradedMarker("2 failed experts")
 	if got := extractPriorReviewSHA(degraded); got != "" {
 		t.Errorf("degraded-marker extract = %q, want empty", got)
 	}
@@ -141,7 +141,7 @@ func TestCountPriorReviewsAnchorRules(t *testing.T) {
 		return ReviewSummaryHeader(2) + "\n\nbody\n<!-- boop-head-sha: " + sha + " -->"
 	}
 	degraded := func(sha, reason string) string {
-		return complete(sha) + "\n<!-- boop-review-degraded: " + reason + " -->"
+		return complete(sha) + "\n" + RenderDegradedMarker(reason)
 	}
 	legacyDegraded := ReviewSummaryHeader(1) + "\n\nThe multi-expert review could not run to completion. This is not an approval.\n<!-- boop-head-sha: " + shaA + " -->"
 
