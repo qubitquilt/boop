@@ -48,9 +48,10 @@ announces `aria-busy`, suppresses repeat activations, absorbs the click
 (`preventDefault` and `stopPropagation`) so ancestors do not fire, and
 swaps `children` for a non-empty `loadingLabel` (`ReactNode`), falling back
 to `children` when the label is contentless (undefined, null, booleans,
-whitespace-only strings, empty arrays, empty fragments, or elements with
-no text under `props.children`; custom elements that render their own text
-without a `children` prop are also treated as contentless). The explicit
+whitespace-only strings, empty arrays, empty fragments, or DOM elements
+whose `children` carry neither text nor an `aria-label`/`alt`/`title`).
+Elements that name themselves or render their own content (custom
+components) are kept even without a `children` prop. The explicit
 `disabled` prop is unaffected.
 
 ## The theme layer

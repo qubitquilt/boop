@@ -108,6 +108,23 @@ describe("Button loading state", () => {
     expect(html).toContain('aria-busy="true"');
   });
 
+  test("keeps elements that name themselves or render their own content", () => {
+    const Spinner = () => <svg aria-label="Saving" />;
+    for (const loadingLabel of [
+      <img key="img" alt="Saving" src="/spinner.png" />,
+      <span key="aria" aria-label="Working" />,
+      <Spinner key="component" />,
+    ]) {
+      const html = renderToStaticMarkup(
+        <Button loading loadingLabel={loadingLabel}>
+          Save
+        </Button>,
+      );
+      expect(html).not.toContain(">Save<");
+      expect(html).toContain('aria-busy="true"');
+    }
+  });
+
   test("uses the array label when any array element has text", () => {
     const html = renderToStaticMarkup(
       <Button loading loadingLabel={[<span key="1"></span>, <span key="2">Working…</span>]}>

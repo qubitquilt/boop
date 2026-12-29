@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from "react";
+import { Fragment, type MouseEvent, type ReactNode } from "react";
 import { LoaderCircleIcon } from "lucide-react";
 
 import { cn } from "../lib/utils";
@@ -66,26 +66,32 @@ const VARIANT: Record<NonNullable<ButtonProps["variant"]>, string> = {
 
 /**
  * A contentless `loadingLabel` (undefined, null, booleans, whitespace-only
- * strings, empty arrays, fragments, or elements whose `children` carry no
- * text) would leave the button without an accessible name, so fall back to
- * `children` in that case. Emptiness is structural: a custom element whose
- * own render supplies text without a `children` prop is treated as empty too.
+ * strings, empty arrays, empty fragments, and DOM elements whose `children`
+ * carry no text or accessible-name attribute) would leave the button without
+ * an accessible name, so fall back to `children` in that case. Elements that
+ * name themselves via `aria-label`/`alt`/`title` or render their own content
+ * (custom components) are kept even without a `children` prop.
  */
 function isNonEmpty(node: ReactNode): boolean {
   if (node === undefined || node === null || typeof node === "boolean")
     return false;
   if (typeof node === "string") return node.trim() !== "";
+  if (typeof node === "number" || typeof node === "bigint") return true;
   if (Array.isArray(node)) {
     return node.some(isNonEmpty);
   }
-  // ReactElement or ReactFragment with actual children to check
-  if (typeof node === "object" && node !== null) {
-    const element = node as { props?: { children?: ReactNode } };
-    if ("children" in (element.props ?? {})) {
-      return isNonEmpty(element.props!.children as ReactNode);
+  if (typeof node === "object") {
+    const element = node as { type?: unknown; props?: Record<string, unknown> };
+    const props = element.props ?? {};
+    if (element.type === Fragment || "children" in props) {
+      return isNonEmpty(props.children as ReactNode);
     }
-    // Element has no props or no children key - consider it empty
-    return false;
+    // A component element renders its own content; a DOM element with no
+    // children still carries an accessible name if it has aria-label/alt/title.
+    if (typeof element.type !== "string") return true;
+    return ["aria-label", "alt", "title"].some(
+      (key) => typeof props[key] === "string" && (props[key] as string).trim() !== "",
+    );
   }
   return true;
 }
