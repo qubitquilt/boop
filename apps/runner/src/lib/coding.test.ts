@@ -329,6 +329,18 @@ test("detectRepoTestCommand matches only a line-start Makefile test target (#784
     null,
   );
   assert.equal(
+    await detectRepoTestCommand(dir, fsWithMakefile("test ::= value\n")),
+    null,
+  );
+  assert.equal(
+    await detectRepoTestCommand(dir, fsWithMakefile("test :::= value\n")),
+    null,
+  );
+  assert.equal(
+    await detectRepoTestCommand(dir, fsWithMakefile("test::\n\tgo test ./...\n")),
+    "make test",
+  );
+  assert.equal(
     await detectRepoTestCommand(
       dir,
       fsWithMakefile("test  := something\ntest:\n\tgo test ./...\n"),
