@@ -41,6 +41,12 @@
 # that catches that case; do not flip the live selector until it
 # is clean.
 set -u
+# Maximum object size the scratch space can hold: 2 GiB (2 GiB limit on
+# the scratch emptyDir, shared with the page and entries files which
+# together are well under 1 MiB). An object at or above this size would
+# fill the scratch dir and trigger pod eviction before the download
+# completes, leaving no FAIL line in the rerun work list.
+MAX_OBJECT_SIZE=${MAX_OBJECT_SIZE:-2147483648}
 failures=0
 tmp_object=""
 failure_list=$(mktemp /tmp/rustfs-migration-failures.XXXXXX)
@@ -160,6 +166,14 @@ copy_object() {
         return 1
         ;;
     esac
+  fi
+
+  # Reject an object too large for the scratch space before downloading
+  # it, so the pod is never evicted mid-copy and the FAIL line is in the
+  # rerun work list.
+  if [ "$co_source_size" -ge "$MAX_OBJECT_SIZE" ]; then
+    record_failure key "$co_key" "object size $co_source_size exceeds scratch limit; not copied"
+    return 1
   fi
 
   tmp_object=$(mktemp /tmp/rustfs-migration-object.XXXXXX)

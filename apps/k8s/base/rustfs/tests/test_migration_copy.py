@@ -349,6 +349,26 @@ class MigrationCopyWireTest(unittest.TestCase):
         for server in servers:
             self.assertEqual(server.calls, [])
 
+    def test_oversized_object_is_rejected_with_fail_line_and_other_objects_still_copy(self):
+        # Use MAX_OBJECT_SIZE=100 so a 200-byte object triggers the size gate
+        # without allocating a multi-gigabyte test fixture.  The production
+        # default (2147483648) would require a 2 GiB stub object.
+        MAX_OBJECT_SIZE = 100
+        small = b"small-content"
+        oversized = b"x" * 200  # 200 > MAX_OBJECT_SIZE
+        result, dest, _servers = self.run_migration(
+            sources=[{"a-oversized": oversized, "b-small": small}, {}, {}],
+            dest={},
+            endpoint_overrides={"MAX_OBJECT_SIZE": str(MAX_OBJECT_SIZE)},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        # The oversized object must appear in FAIL output, not silently evict the pod.
+        self.assertIn("FAIL key=a-oversized", result.stderr)
+        self.assertIn("exceeds scratch limit", result.stderr)
+        # The normal object is copied despite the oversized object's failure.
+        self.assertEqual(result.stdout.splitlines(), [hash_line("b-small", small)])
+        self.assertEqual(dest.objects, {"b-small": small})
+
 
 class MigrationSweepWireTest(unittest.TestCase):
     """Run the runbook's step-5 sweep shell against a stub EC endpoint."""

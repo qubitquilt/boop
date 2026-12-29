@@ -87,7 +87,8 @@ spec:
           type: RuntimeDefault
       volumes:
         - name: scratch
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 2Gi
         - name: script
           configMap:
             name: rustfs-migration-copy-script
