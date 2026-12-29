@@ -120,6 +120,7 @@ assert_disarmed() {
 
 reviews_none='[]'
 reviews_other_user='[{"user":{"login":"someone-else"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"}]'
+reviews_lookalike='[{"user":{"login":"michaelruelas-bot"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"}]'
 reviews_stale_commit='[{"user":{"login":"qubit-quilt-agent"},"state":"APPROVED","commit_id":"'${STALE_SHA}'"}]'
 reviews_changes_requested='[{"user":{"login":"qubit-quilt-agent"},"state":"CHANGES_REQUESTED","commit_id":"'${HEAD_SHA}'"}]'
 reviews_approved='[{"user":{"login":"qubit-quilt-agent"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"}]'
@@ -336,5 +337,16 @@ assert_merge_armed "check codeowner upper approved arms"
 run_gate "check owner mixed-case then cr" 0 "waiting for @qubit-quilt-agent or @michaelruelas approval" \
   "${HEAD_SHA}" "${reviews_owner_mixed_case_then_cr}" 0 false check "${REPO}" "${PR}"
 assert_merge_not_armed "check owner mixed-case then cr"
+
+# 36. A login that extends a qualifying approver (prefix match hazard)
+# must not arm in check mode; the check is exact after lowercasing.
+run_gate "check lookalike login waits" 0 "waiting for @qubit-quilt-agent or @michaelruelas approval" \
+  "${HEAD_SHA}" "${reviews_lookalike}" 0 false check "${REPO}" "${PR}"
+assert_merge_not_armed "check lookalike login waits"
+
+# 37. Same lookalike login must not arm in arm mode.
+run_gate "arm lookalike login waits" 0 "is not from a qualifying approver (@qubit-quilt-agent or @michaelruelas); auto-merge not armed" \
+  "${HEAD_SHA}" "${reviews_none}" 0 false arm "${REPO}" "${PR}" "${HEAD_SHA}" "michaelruelas-bot"
+assert_merge_not_armed "arm lookalike login waits"
 
 echo "PASS: all digest-pin-review-gate.sh contract tests passed"
