@@ -21,6 +21,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"time"
 )
 
@@ -83,12 +84,31 @@ type LensTelemetry struct {
 // had no per-lens attribution" — the table is left empty
 // for the run. The dashboard renders a "-" for the lens
 // breakdown in that case rather than a stale row.
+
+// lensTelemetryLockKey is the advisory lock key for serialising
+// ReplaceLensTelemetry calls per run. Using an advisory lock
+// rather than a row lock keeps the DELETE/INSERT atomic without
+// requiring the rows to exist first.
+func lensTelemetryLockKey(runID string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("lens_telemetry:" + runID))
+	return int64(h.Sum64())
+}
+
 func (s *Store) ReplaceLensTelemetry(ctx context.Context, runID string, rows []LensTelemetry) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin lens tel tx: %w", err)
 	}
 	defer tx.Rollback()
+
+	// #1658: serialise per-run so overlapping re-deliveries of the
+	// same batch cannot interleave DELETE/INSERT and double-sum the
+	// per-lens cost and token totals. pg_advisory_xact_lock is
+	// released on commit or rollback.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lensTelemetryLockKey(runID)); err != nil {
+		return fmt.Errorf("store: advisory lock for run %q: %w", runID, err)
+	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM lens_telemetry WHERE run_id = $1`, runID); err != nil {
 		return fmt.Errorf("store: clear lens tel: %w", err)
