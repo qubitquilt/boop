@@ -395,25 +395,41 @@ function log(message) {
 // non-executable shim earlier in the list cannot mask a working gh
 // (javascript:S4036 note: the absolute-path approach also prevents
 // PATH inheritance).
-export const GH_CANDIDATES = ["/usr/local/bin/gh", "/opt/homebrew/bin/gh", "/usr/bin/gh"];
-export function resolveToken() {
-  const fromEnv =
-    process.env.BOOP_SMOKE_GH_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+const GH_CANDIDATES = ["/usr/local/bin/gh", "/opt/homebrew/bin/gh", "/usr/bin/gh"];
+
+/**
+ * Resolve the smoke tool's GitHub token.
+ *
+ * Returns one of four self-describing shapes:
+ *   - `string` — token from BOOP_SMOKE_GH_TOKEN / GH_TOKEN / GITHUB_TOKEN or `gh auth token`
+ *   - `{ kind: "notFound", candidates: string[] }` — no executable gh at any probed path
+ *   - `{ kind: "authFailed", path: string, error: unknown }` — gh ran but `auth token` failed
+ *   - `{ kind: "empty", path: string }` — `gh auth token` succeeded with empty output
+ *
+ * Callers must narrow with `typeof result === "string"` before using a token.
+ */
+export function resolveToken({
+  candidates = GH_CANDIDATES,
+  access = accessSync,
+  exec = execFileSync,
+  env = process.env,
+} = {}) {
+  const fromEnv = env.BOOP_SMOKE_GH_TOKEN || env.GH_TOKEN || env.GITHUB_TOKEN;
   if (fromEnv) return fromEnv;
-  const found = GH_CANDIDATES.find((candidate) => {
+  const found = candidates.find((candidate) => {
     try {
-      accessSync(candidate, constants.X_OK);
+      access(candidate, constants.X_OK);
       return true;
     } catch {
       return false;
     }
   });
-  if (!found) return { notFound: GH_CANDIDATES };
+  if (!found) return { kind: "notFound", candidates };
   try {
-    const token = execFileSync(found, ["auth", "token"], { encoding: "utf8" }).trim();
-    return token || null;
+    const token = exec(found, ["auth", "token"], { encoding: "utf8" }).trim();
+    return token || { kind: "empty", path: found };
   } catch (err) {
-    return { authFailed: found, error: err };
+    return { kind: "authFailed", path: found, error: err };
   }
 }
 
@@ -746,9 +762,11 @@ async function main(argv = process.argv.slice(2)) {
   if (args.mode === "dry-run") {
     log(`dry-run plan: org=${cfg.org} repo=${cfg.repo} app=${cfg.appSlug} ticketRepo=${cfg.ticketRepo}`);
     const tokenResult = resolveToken();
-    const tokenDesc = tokenResult == null || typeof tokenResult !== "string"
-      ? `resolveToken()=${JSON.stringify(tokenResult)}`
-      : "token present";
+    const tokenDesc = typeof tokenResult === "string"
+      ? "token present"
+      : tokenResult.kind === "authFailed"
+        ? `resolveToken()=${JSON.stringify({ kind: tokenResult.kind, path: tokenResult.path, error: String(tokenResult.error?.message ?? tokenResult.error) })}`
+        : `resolveToken()=${JSON.stringify(tokenResult)}`;
     log(`dry-run plan: ${tokenDesc} timeout=${cfg.timeoutSecs}s poll=${cfg.pollSecs}s`);
     log("dry-run plan: ensure repo -> check App all-repos install -> fixture branch+files -> PR -> poll assertions -> teardown (success deletes repo, failure retains)");
     return 0;
@@ -759,15 +777,21 @@ async function main(argv = process.argv.slice(2)) {
   const tokenResult = resolveToken();
   const token = typeof tokenResult === "string" ? tokenResult : null;
   if (!token) {
-    if (tokenResult?.notFound) {
+    if (tokenResult.kind === "notFound") {
       console.error(
-        `[smoke] BLOCKER: no executable \`gh\` found at any of: ${tokenResult.notFound.join(", ")}. ` +
+        `[smoke] BLOCKER: no executable \`gh\` found at any of: ${tokenResult.candidates.join(", ")}. ` +
           `Install gh at one of those paths (or a compatible shim), or set BOOP_SMOKE_GH_TOKEN. ` +
           `Not inventing credentials.`,
       );
-    } else if (tokenResult?.authFailed) {
+    } else if (tokenResult.kind === "authFailed") {
       console.error(
-        `[smoke] BLOCKER: gh at ${tokenResult.authFailed} exists but \`gh auth token\` failed (${tokenResult.error?.message ?? tokenResult.error}). ` +
+        `[smoke] BLOCKER: gh at ${tokenResult.path} exists but \`gh auth token\` failed (${tokenResult.error?.message ?? tokenResult.error}). ` +
+          `Authenticate gh locally (run \`gh auth login\`), or set BOOP_SMOKE_GH_TOKEN. ` +
+          `Not inventing credentials.`,
+      );
+    } else if (tokenResult.kind === "empty") {
+      console.error(
+        `[smoke] BLOCKER: gh at ${tokenResult.path} returned an empty token. ` +
           `Authenticate gh locally (run \`gh auth login\`), or set BOOP_SMOKE_GH_TOKEN. ` +
           `Not inventing credentials.`,
       );

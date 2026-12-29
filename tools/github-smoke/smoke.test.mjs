@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  GH_CANDIDATES,
   resolveToken,
   UsageError,
   evaluateAssertions,
@@ -399,8 +398,43 @@ test("findManifestArtifact matches s3_key basename, ignoring freeze-manifest dec
 
 // --- gh token resolution (PR #1668) -------------------------------------
 
-test("GH_CANDIDATES lists the three absolute paths in order", () => {
-  assert.deepEqual(GH_CANDIDATES, ["/usr/local/bin/gh", "/opt/homebrew/bin/gh", "/usr/bin/gh"]);
+test("resolveToken probes executability and names the failure mode", () => {
+  const env = {};
+  const candidates = ["/fake/non-executable", "/fake/working"];
+  const access = (path) => {
+    if (path === "/fake/non-executable") throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+  };
+  const exec = (path) => {
+    if (path === "/fake/working") return "probed-token\n";
+    throw new Error("unexpected candidate");
+  };
+  assert.equal(resolveToken({ env, candidates, access, exec }), "probed-token");
+
+  const none = resolveToken({ env, candidates: ["/fake/a", "/fake/b"], access: () => { throw new Error("ENOENT"); }, exec });
+  assert.deepEqual(none, { kind: "notFound", candidates: ["/fake/a", "/fake/b"] });
+
+  const authErr = new Error("not logged in");
+  const failed = resolveToken({
+    env,
+    candidates: ["/fake/working"],
+    access: () => {},
+    exec: () => { throw authErr; },
+  });
+  assert.equal(failed.kind, "authFailed");
+  assert.equal(failed.path, "/fake/working");
+  assert.equal(failed.error, authErr);
+
+  const empty = resolveToken({ env, candidates: ["/fake/empty"], access: () => {}, exec: () => "  \n" });
+  assert.deepEqual(empty, { kind: "empty", path: "/fake/empty" });
+});
+
+test("resolveToken honors GITHUB_TOKEN as the third env fallback", () => {
+  const result = resolveToken({
+    env: { GITHUB_TOKEN: "github-env-token" },
+    access: () => { throw new Error("not reached"); },
+    exec: () => { throw new Error("not reached"); },
+  });
+  assert.equal(result, "github-env-token");
 });
 
 test("resolveToken returns BOOP_SMOKE_GH_TOKEN env var when set", () => {
