@@ -30,6 +30,7 @@ import {
   isEnabled,
   parseFeatureFlags,
 } from "./flags.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 describe("parseFeatureFlags", () => {
   it("absent / empty resolve to an empty set", () => {
@@ -363,8 +364,8 @@ describe("runner feature-flag keys", () => {
 
   it("declares every key exactly once in the key list", () => {
     assert.deepEqual(
-      [...RUNNER_FEATURE_FLAG_KEYS].sort(),
-      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY, FLAG_AUTO_FIX, FLAG_LEARNINGS, FLAG_MINED_RULES, FLAG_RELEVANCE_PROVENANCE, FLAG_RISK_AREAS, FLAG_CHUNKING, FLAG_DIFF_SIZE_ROUTING, FLAG_REVIEW_DEPTH, FLAG_LANGUAGE_RULES, FLAG_VERIFICATION, FLAG_OBLIGATIONS, FLAG_STACK_PLAN, FLAG_STACK_SEAMS].sort(),
+      [...RUNNER_FEATURE_FLAG_KEYS].sort(compareCodeUnit),
+      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY, FLAG_AUTO_FIX, FLAG_LEARNINGS, FLAG_MINED_RULES, FLAG_RELEVANCE_PROVENANCE, FLAG_RISK_AREAS, FLAG_CHUNKING, FLAG_DIFF_SIZE_ROUTING, FLAG_REVIEW_DEPTH, FLAG_LANGUAGE_RULES, FLAG_VERIFICATION, FLAG_OBLIGATIONS, FLAG_STACK_PLAN, FLAG_STACK_SEAMS].sort(compareCodeUnit),
     );
     // No duplicates — a repeated entry would mean the list drifted.
     assert.equal(

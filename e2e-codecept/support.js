@@ -93,13 +93,22 @@ export async function signInAdmin(I) {
   });
 }
 
-export async function signInTenant(I, slug = "acme") {
-  await I.setCookie({
+/**
+ * Mint the tenant session cookie on a CodeceptJS `I` or a Playwright helper.
+ * Both expose the same `setCookie` shape, so scenarios and helpers share one
+ * definition of the session contract instead of duplicating the cookie mint.
+ */
+export async function signInTenantOn(actor, slug = "acme") {
+  await actor.setCookie({
     name: "boop_session",
     value: await mintTenantToken({ slug }),
     domain: "localhost",
     path: "/",
   });
+}
+
+export async function signInTenant(I, slug = "acme") {
+  await signInTenantOn(I, slug);
 }
 
 /**

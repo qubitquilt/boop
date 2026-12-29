@@ -14,6 +14,7 @@ import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
 import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, tokenadeIndexDeps, GIT_SYMBOLS, runStructuralContext, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 // Answers `tokenade index --json` the way the CLI does: stored when the
 // index should be present, a failed build otherwise. Everything else is
@@ -61,7 +62,7 @@ test("the fetch stage pins one flag source that the tool registry and prompt agr
   assert.equal(deps.tokenadeIndexAvailable, true);
 
   // ...and the registered tool set matches what the prompt claims.
-  const registered = buildAgentTools(ctx, deps).map(toolName).sort();
+  const registered = buildAgentTools(ctx, deps).map(toolName).sort(compareCodeUnit);
   assert.deepEqual(registered, ["code_search", "git_diff", "git_log", "read_file", "run_command"]);
   assert.ok(await promptAdvertises("code_search", deps), "prompt must advertise code_search");
   assert.ok(await promptAdvertises("git_log", deps), "prompt must advertise git_log");
@@ -69,7 +70,7 @@ test("the fetch stage pins one flag source that the tool registry and prompt agr
   // Flag off -> neither is registered, and the prompt says neither.
   const offDeps = { ...deps, featureFlags: { code_graph: false }, tokenadeIndexAvailable: false };
   const offCtx = { ...ctx, featureFlags: { code_graph: false } };
-  const offRegistered = buildAgentTools(offCtx, offDeps).map(toolName).sort();
+  const offRegistered = buildAgentTools(offCtx, offDeps).map(toolName).sort(compareCodeUnit);
   assert.deepEqual(offRegistered, ["git_diff", "read_file", "run_command"]);
   assert.equal(await promptAdvertises("git_log", offDeps), false);
   assert.equal(await promptAdvertises("code_search", offDeps), false);

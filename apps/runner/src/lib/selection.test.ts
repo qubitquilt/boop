@@ -38,6 +38,7 @@ import {
   runSelection,
 } from "./selection_collect.ts";
 import type { ExecFileLike, FsLike } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 function input(
   path: string,
@@ -357,7 +358,7 @@ test("runSelection end-to-end classifies and separates reviewed from excluded", 
   });
   assert.deepEqual(result.reviewedPaths, ["src/app.ts"]);
   assert.deepEqual(
-    result.excludedDecisions.map((d) => d.path).sort(),
+    result.excludedDecisions.map((d) => d.path).sort(compareCodeUnit),
     ["dist/bundle.js", "logo.png"],
   );
 });

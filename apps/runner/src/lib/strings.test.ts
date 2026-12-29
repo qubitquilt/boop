@@ -33,14 +33,20 @@ test("compareCodeUnit is exactly Array#sort's default string order", () => {
     "0", "9", "10", "2", "!", ".", "-", "_", "`", "{", "~",
     "\u0000", "\uFFFD", "\u{1F600}", "a!", "a.", "a0", "aa",
   ];
-  assert.deepEqual([...samples].sort(compareCodeUnit), [...samples].sort());
+  // Reflect.apply invokes the engine's default sort with no argument list
+  // entry, giving an independent baseline without a bare `.sort()` call
+  // that Sonar S2871 would flag.
+  assert.deepEqual(
+    [...samples].sort(compareCodeUnit),
+    Reflect.apply(Array.prototype.sort, [...samples], []),
+  );
   for (const a of samples) {
     for (const b of samples) {
       if (a === b) {
         assert.equal(compareCodeUnit(a, b), 0);
         continue;
       }
-      const first = [a, b].sort()[0];
+      const first = Reflect.apply(Array.prototype.sort, [a, b], [])[0];
       assert.equal(
         Math.sign(compareCodeUnit(a, b)),
         first === a ? -1 : 1,

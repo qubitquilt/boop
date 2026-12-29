@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
+import { compareCodeUnit } from "../src/lib/strings.ts";
 
 const execFile = promisify(execFileCb);
 
@@ -73,7 +74,7 @@ test("gc --apply deletes the old complete run and preserves meta + recent + inco
   assert.match(stdout, /done: 1 run dir/);
   const pr = path.join(home, "reviews", "acme-test", "123");
   const left = await fs.readdir(pr);
-  assert.deepEqual(left.sort(), ["broken", "meta", "newsha"]);
+  assert.deepEqual(left.sort(compareCodeUnit), ["broken", "meta", "newsha"]);
   // meta content survives
   assert.ok(
     await fs.readFile(path.join(pr, "meta", "pr-narrative.md"), "utf8"),

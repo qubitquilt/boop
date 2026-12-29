@@ -18,6 +18,7 @@ import {
 import { scopeSubStage } from "./workflow_context_stages.ts";
 import type { ArtifactsRuntime } from "./artifacts.ts";
 import type { Ctx, Deps, Overrides, State } from "../types.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 const TEXT = new TextEncoder();
 
@@ -43,7 +44,7 @@ function testDeps(files: Record<string, string>, artifacts?: Partial<ArtifactsRu
         names.add(slash >= 0 ? rest.slice(0, slash) : rest);
       }
       if (names.size === 0) throw new Error(`not a directory: ${path}`);
-      return [...names].sort();
+      return [...names].sort(compareCodeUnit);
     },
     stat: async (path: string) => {
       const body = files[path];
@@ -251,7 +252,7 @@ test("recordFreeze records both manifests once and keeps explicit missing status
   assert.equal(status.configuration.missing, true);
   assert.equal(state.freezeRecorded, true);
   assert.equal(state.freeze, status);
-  assert.deepEqual(calls.map((call) => call.kind).sort(), ["configuration", "input"]);
+  assert.deepEqual(calls.map((call) => call.kind).sort(compareCodeUnit), ["configuration", "input"]);
 
   // Idempotent: the second call does not record again.
   const again = await recordFreeze(testCtx(), deps, state);

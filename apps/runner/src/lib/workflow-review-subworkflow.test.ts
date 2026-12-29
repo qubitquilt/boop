@@ -24,6 +24,7 @@ import { parseReviewOutput, isPermanent402 } from "./openrouter.ts";
 import type { Ctx, Deps, Finding, State } from "../types.ts";
 import { NARRATIVE_FILENAME, readNarrative } from "./pr_narrative.ts";
 import { statusPostCall, recordingDeps, fakeOctokit, fakeCtx, fakeReview, testGapFinding, canon5Findings, canon5Telemetry, prNarrativeDeps, PRIOR_SUMMARY_OK, runFraming, FIX_STAGE, runNarrateFixture, ANCHOR_DIFF, DELETION_ONLY_DIFF, anchorBlock, reviewAfterNarrate, assertRowsJoinFindings, runNarrateStage } from "./workflow_test_helpers.ts";
+import { compareCodeUnit } from "./strings.ts";
 
 // BOOP-293: the OpenRouter key arrives as a mounted file and
 // nothing else. The receiver picks which file — the tenant's
@@ -121,7 +122,7 @@ test("meta-review sub-stage with a re-dispatch replaces the re-dispatched expert
   // x's old findings are gone, x's new finding is in,
   // y's finding is preserved.
   assert.equal(state.findings.length, 2);
-  const ids = state.findings.map((f) => f.id).sort();
+  const ids = state.findings.map((f) => f.id).sort(compareCodeUnit);
   assert.deepEqual(ids, ["new-x-1", "old-y-1"]);
   // The x findings are the new ones.
   const xFindings = state.findings.filter((f) => f.expert === "x");
@@ -360,7 +361,7 @@ test("B2: re-pass with new findings replaces the rejected expert's old findings"
   );
   // old-x-1 gone, new-x-1 in, old-y-1 preserved.
   assert.equal(state.findings.length, 2);
-  const ids = state.findings.map((f) => f.id).sort();
+  const ids = state.findings.map((f) => f.id).sort(compareCodeUnit);
   assert.deepEqual(ids, ["new-x-1", "old-y-1"]);
 });
 
@@ -701,6 +702,6 @@ test("status stage set is the same before and after the staged workflow (QUB-93)
   // The orchestrator posts "done" and "failed" directly (not
   // via a stage in STAGES).
   const terminal = ["done", "failed"];
-  const all = [...fromStages, ...terminal].sort();
+  const all = [...fromStages, ...terminal].sort(compareCodeUnit);
   assert.deepEqual(all, ["auth", "clone", "done", "failed", "review"]);
 });

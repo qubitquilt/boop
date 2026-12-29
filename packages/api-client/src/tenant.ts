@@ -54,6 +54,8 @@ export type TenantProviderProfilePutRequest = components["schemas"]["TenantProvi
 export type ThemeState = components["schemas"]["ThemeState"];
 export type Theme = components["schemas"]["Theme"];
 export type TenantThemesResponse = components["schemas"]["TenantThemesResponse"];
+export type KnowledgeEntry = components["schemas"]["KnowledgeEntry"];
+export type TenantThemeKnowledgeResponse = components["schemas"]["TenantThemeKnowledgeResponse"];
 export type TenantThemeCreateRequest = components["schemas"]["TenantThemeCreateRequest"];
 export type TenantThemeRenameRequest = components["schemas"]["TenantThemeRenameRequest"];
 export type TenantThemeConfirmRequest = components["schemas"]["TenantThemeConfirmRequest"];
@@ -304,6 +306,17 @@ export class TenantApiClient extends BoopApiClient {
       "GET",
       `/api/tenants/${encodeURIComponent(id)}/themes`,
     )) as TenantThemesResponse;
+  }
+
+  /** GET .../themes/{themeId}/knowledge — one theme's knowledge entries, newest first. */
+  async listTenantThemeKnowledge(
+    id: string,
+    themeId: string,
+  ): Promise<TenantThemeKnowledgeResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/themes/${encodeURIComponent(themeId)}/knowledge`,
+    )) as TenantThemeKnowledgeResponse;
   }
 
   /** POST .../themes — create a theme the tenant wrote. */

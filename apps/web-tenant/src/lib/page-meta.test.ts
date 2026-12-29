@@ -18,6 +18,7 @@ const DYNAMIC: Record<string, string> = {
   "[number]": "357",
   "[id]": "run-99",
   "[ticketId]": "tkt-1",
+  "[themeId]": "theme-1",
 };
 
 /** Every route under /t/[slug] that renders the tenant shell. */
@@ -36,7 +37,7 @@ function tenantRoutes(): string[] {
         .map((part) => DYNAMIC[part] ?? part);
       return `/t/acme${seg.length ? `/${seg.join("/")}` : ""}`;
     })
-    .sort();
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /**
@@ -51,6 +52,7 @@ const EXPECTED_TITLE: Record<string, string> = {
   "/t/acme/goals/run-99": "Goal detail",
   "/t/acme/home": "Overview",
   "/t/acme/knowledge": "Knowledge",
+  "/t/acme/knowledge/theme-1": "Theme detail",
   "/t/acme/prs": "Pull requests",
   "/t/acme/prs/qubitquilt/boop/357": "qubitquilt/boop#357",
   "/t/acme/reports": "Reports",

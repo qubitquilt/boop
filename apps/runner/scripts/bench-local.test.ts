@@ -416,7 +416,7 @@ test("armAdapterDeadline re-arms long delays in capped slices", () => {
 });
 
 test("armAdapterDeadline rejects invalid timer slice sizes", () => {
-  for (const maxDelayMs of [0, -1, NaN, Infinity, -Infinity, 2_147_483_648]) {
+  for (const maxDelayMs of [0, -1, Number.NaN, Infinity, -Infinity, 2_147_483_648]) {
     assert.throws(
       () => armAdapterDeadline(120, () => {}, maxDelayMs),
       { name: "RangeError" },

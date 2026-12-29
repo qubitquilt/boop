@@ -117,7 +117,7 @@ export function Topbar({
             type="button"
             onClick={onOpenCommandPalette}
             data-testid="boop-command-trigger"
-            aria-label="Open command palette"
+            aria-label="Search ⌘K, open command palette"
             data-boop-touch=""
             className="inline-flex h-8 items-center gap-2 rounded-sm border border-border bg-muted/60 px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring sm:px-2.5"
           >

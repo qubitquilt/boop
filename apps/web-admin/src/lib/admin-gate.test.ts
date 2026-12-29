@@ -27,7 +27,7 @@ function adminRoutes(): string[] {
         .map((part) => (part.startsWith("[") ? "sample-id" : part));
       return seg.length ? `/${seg.join("/")}` : "/";
     })
-    .sort();
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 describe("admin gate coverage", () => {
