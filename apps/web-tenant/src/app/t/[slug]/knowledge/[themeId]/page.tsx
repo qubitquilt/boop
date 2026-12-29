@@ -70,7 +70,7 @@ const INITIAL_SECTIONS: ThemeSections = {
  *
  * Each section loads independently: a failed lookup fails closed with a
  * visible message and never erases the complete sections around it.
- * Nothing on the page is a generated claim — the entries, tickets, PRs,
+ * Nothing on the page is a generated claim: the entries, tickets, PRs,
  * goal, and progress all come from stored records.
  */
 export default function ThemeDetailPage(props: {
