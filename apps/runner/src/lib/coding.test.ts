@@ -323,6 +323,30 @@ test("detectRepoTestCommand matches only a line-start Makefile test target (#784
     await detectRepoTestCommand(dir, fsWithMakefile("  test:\ncheck-test:\n\ttrue\n")),
     null,
   );
+  // Variable assignments (test := ...) are not Make targets.
+  assert.equal(
+    await detectRepoTestCommand(dir, fsWithMakefile("test := $(or $(call 1),$(call 2))\n")),
+    null,
+  );
+  assert.equal(
+    await detectRepoTestCommand(dir, fsWithMakefile("test ::= value\n")),
+    null,
+  );
+  assert.equal(
+    await detectRepoTestCommand(dir, fsWithMakefile("test :::= value\n")),
+    null,
+  );
+  assert.equal(
+    await detectRepoTestCommand(dir, fsWithMakefile("test::\n\tgo test ./...\n")),
+    "make test",
+  );
+  assert.equal(
+    await detectRepoTestCommand(
+      dir,
+      fsWithMakefile("test  := something\ntest:\n\tgo test ./...\n"),
+    ),
+    "make test",
+  );
 });
 
 test("loadCodingInputFromEnv parses the plan item JSON, default branch, and protected branches", () => {
