@@ -402,6 +402,14 @@ func (h *Handler) reconcileOneOnboarding(ctx context.Context, row store.TenantRe
 		return
 	}
 	if !marked {
+		// CAS miss: the row moved between List and compare-and-set,
+		// most likely because the completion callback won the race
+		// (the normal path) or a concurrent reconciler tick already
+		// marked it. Log the verdict we would have written so a
+		// terminal or vanished init Job leaves a durable record even
+		// when the CAS misses.
+		h.logger.Warn("reconcile onboarding: skipped mark, CAS miss",
+			"tenant", row.TenantID, "owner", row.Owner, "name", row.Name, "reason", reason)
 		return
 	}
 	// Logged at Warn, not Info: paired with the audit row below, it

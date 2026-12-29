@@ -67,7 +67,7 @@ func (h *Handler) AdminAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	targetType := q.Get("target_type")
 	if targetType != "" && !store.ValidAuditTargetType(store.AuditTargetType(targetType)) {
-		writeListParamError(w, "target_type", "must be one of: config, feedback, rerun, install, tenant, platform")
+		writeListParamError(w, "target_type", "must be one of: config, feedback, rerun, install, tenant, platform, provision")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
