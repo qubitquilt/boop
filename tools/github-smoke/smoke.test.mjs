@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  resolveToken,
   UsageError,
   evaluateAssertions,
   findManifestArtifact,
@@ -393,4 +394,73 @@ test("findManifestArtifact matches s3_key basename, ignoring freeze-manifest dec
   assert.equal(findManifestArtifact([freeze, log]), null);
   assert.equal(findManifestArtifact([]), null);
   assert.equal(findManifestArtifact(undefined), null);
+});
+
+// --- gh token resolution (PR #1668) -------------------------------------
+
+test("resolveToken probes executability and names the failure mode", () => {
+  const env = {};
+  const candidates = ["/fake/non-executable", "/fake/working"];
+  const access = (path) => {
+    if (path === "/fake/non-executable") throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+  };
+  const exec = (path) => {
+    if (path === "/fake/working") return "probed-token\n";
+    throw new Error("unexpected candidate");
+  };
+  assert.equal(resolveToken({ env, candidates, access, exec }), "probed-token");
+
+  const none = resolveToken({ env, candidates: ["/fake/a", "/fake/b"], access: () => { throw new Error("ENOENT"); }, exec });
+  assert.deepEqual(none, { kind: "notFound", candidates: ["/fake/a", "/fake/b"] });
+
+  const authErr = new Error("not logged in");
+  const failed = resolveToken({
+    env,
+    candidates: ["/fake/working"],
+    access: () => {},
+    exec: () => { throw authErr; },
+  });
+  assert.equal(failed.kind, "authFailed");
+  assert.equal(failed.path, "/fake/working");
+  assert.equal(failed.error, authErr);
+
+  const empty = resolveToken({ env, candidates: ["/fake/empty"], access: () => {}, exec: () => "  \n" });
+  assert.deepEqual(empty, { kind: "empty", path: "/fake/empty" });
+});
+
+test("resolveToken honors GITHUB_TOKEN as the third env fallback", () => {
+  const result = resolveToken({
+    env: { GITHUB_TOKEN: "github-env-token" },
+    access: () => { throw new Error("not reached"); },
+    exec: () => { throw new Error("not reached"); },
+  });
+  assert.equal(result, "github-env-token");
+});
+
+test("resolveToken returns BOOP_SMOKE_GH_TOKEN env var when set", () => {
+  const orig = process.env.BOOP_SMOKE_GH_TOKEN;
+  process.env.BOOP_SMOKE_GH_TOKEN = "test-token-from-env";
+  try {
+    const result = resolveToken();
+    assert.equal(result, "test-token-from-env");
+  } finally {
+    if (orig === undefined) delete process.env.BOOP_SMOKE_GH_TOKEN;
+    else process.env.BOOP_SMOKE_GH_TOKEN = orig;
+  }
+});
+
+test("resolveToken returns GH_TOKEN when BOOP_SMOKE_GH_TOKEN is not set", () => {
+  const origBoop = process.env.BOOP_SMOKE_GH_TOKEN;
+  const origGh = process.env.GH_TOKEN;
+  delete process.env.BOOP_SMOKE_GH_TOKEN;
+  process.env.GH_TOKEN = "test-gh-token";
+  try {
+    const result = resolveToken();
+    assert.equal(result, "test-gh-token");
+  } finally {
+    delete process.env.GH_TOKEN;
+    if (origBoop === undefined) delete process.env.BOOP_SMOKE_GH_TOKEN;
+    else process.env.BOOP_SMOKE_GH_TOKEN = origBoop;
+    if (origGh !== undefined) process.env.GH_TOKEN = origGh;
+  }
 });
