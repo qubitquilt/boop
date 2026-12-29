@@ -2,17 +2,19 @@
 # Offline contract test for apps/web-site/public/install.sh (#1607).
 #
 # GitHub serves release assets through a 302 to signed blob storage, so
-# the checksums fetch must pass -L for %{http_code} to see the final
-# 200/404, and must NOT pass -f so a 404 from an old release takes the
-# warn-and-continue branch instead of aborting the install. Neither
-# contract had checked-in coverage; the stub curl below emulates both
-# responses so a dropped -L or an added -f fails this test.
+# the asset download must pass -L (curl -fsSL) and the checksums fetch
+# must pass -L for %{http_code} to see the final 200/404. Neither fetch
+# may drop -L; the checksums fetch must NOT pass -f so a 404 from an old
+# release takes the warn-and-continue branch instead of aborting. The
+# stub curl below emulates both response shapes and both flags so a
+# dropped -L or an added/removed -f fails this test.
 #
 # Cases (all with an explicit version so no network is ever needed):
-#   1. 302 -> 200 checksums: -L required, checksum verified.
-#   2. 302 -> 404 checksums: -L required, -f forbidden (warn and install).
-#   3. old release (404 preferred asset, 404 checksums): legacy asset
-#      fallback and warn-and-continue both still work.
+#   1. 302 -> 200 checksums: -L required on asset and sums, checksum verified.
+#   2. 302 -> 404 checksums: -L required, -f forbidden on sums (warn and install).
+#   3. old release (404 preferred asset, 404 checksums): -f required on
+#      asset download so the legacy asset fallback fires, and -f forbidden
+#      on sums so warn-and-continue still works.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,7 +24,7 @@ VERSION="0.2.1"
 TAG="v${VERSION}"
 
 fail() {
-  echo "FAIL: $1"
+  printf 'FAIL: %b\n' "$1" >&2
   exit 1
 }
 
@@ -41,8 +43,8 @@ case "${arch_raw}" in
   arm64 | aarch64) ARCH="arm64" ;;
   *) fail "unsupported architecture '${arch_raw}' for this test" ;;
 esac
-preferred="boop-${VERSION}-${OS}-${ARCH}"
-legacy="boop-${OS}-${ARCH}"
+preferred_asset="boop-${VERSION}-${OS}-${ARCH}"
+legacy_asset="boop-${OS}-${ARCH}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -52,17 +54,20 @@ export TMPDIR="${work}/tmp"
 CALL_LOG="${work}/curl-calls.log"
 : > "${CALL_LOG}"
 
-cat > "${work}/fake-boop" <<'FAKE'
+INSTALL_VERSION="${VERSION}"
+cat > "${work}/fake-boop" <<FAKE
 #!/bin/sh
-if [ "${1:-}" = "--version" ]; then
-  printf 'boop 0.2.1\n'
+if [ "\${1:-}" = "--version" ]; then
+  printf 'boop %s\\n' "${INSTALL_VERSION}"
 fi
 FAKE
+chmod +x "${work}/fake-boop"
 fake_sha="$(sha256sum "${work}/fake-boop" | awk '{print $1}')"
 
 # Stub curl: reads its responses entirely from CONTRACT_* env vars and
 # never bypasses PATH to hit the network. It expands bundled short flags
-# just like curl does, so -fsSL / -sSL report f and L faithfully.
+# just like curl does, so -fsSL / -sSL report has_fail_flag and
+# follows_redirects faithfully.
 cat > "${work}/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -70,8 +75,8 @@ set -euo pipefail
 out=""
 fmt=""
 url=""
-follows=0
-fails=0
+follows_redirects=0
+has_fail_flag=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o | --output)
@@ -83,11 +88,11 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --location)
-      follows=1
+      follows_redirects=1
       shift
       ;;
     --fail)
-      fails=1
+      has_fail_flag=1
       shift
       ;;
     -?*)
@@ -96,8 +101,8 @@ while [ "$#" -gt 0 ]; do
       while [ "${i}" -lt "${#short}" ]; do
         ch="${short:i:1}"
         case "${ch}" in
-          f) fails=1 ;;
-          L) follows=1 ;;
+          f) has_fail_flag=1 ;;
+          L) follows_redirects=1 ;;
           o | w) echo "stub-curl: ${ch} requires a separate argument" >&2; exit 2 ;;
         esac
         i=$((i + 1))
@@ -124,29 +129,43 @@ emit() {
 
 base="${url##*/}"
 if [ "${base}" = "boop_sha256sums.txt" ]; then
-  printf 'sums follows=%s fail=%s\n' "${follows}" "${fails}" >> "${CONTRACT_CALL_LOG}"
+  printf 'sums follows_redirects=%s has_fail_flag=%s\n' "${follows_redirects}" "${has_fail_flag}" >> "${CONTRACT_CALL_LOG}"
   # Without -L, curl stops at the 302 and reports 302 (install.sh aborts).
-  if [ "${follows}" -eq 0 ]; then
+  if [ "${follows_redirects}" -eq 0 ]; then
     emit 302
     exit 0
   fi
   # With -L, %{http_code} is the final status; -f turns a 404 into exit 22.
-  if [ "${CONTRACT_SUMS_FINAL}" = "404" ] && [ "${fails}" -eq 1 ]; then
+  if [ "${CONTRACT_SUMS_FINAL}" = "404" ] && [ "${has_fail_flag}" -eq 1 ]; then
     exit 22
   fi
   if [ "${CONTRACT_SUMS_FINAL}" = "200" ]; then
-    printf '%s  %s\n' "${CONTRACT_SHA256}" "${CONTRACT_ASSET}" > "${out}"
+    printf '%s  %s\n' "${CONTRACT_SHA256}" "${CONTRACT_SUMS_ASSET}" > "${out}"
   elif [ -n "${out}" ]; then
     : > "${out}"
   fi
   emit "${CONTRACT_SUMS_FINAL}"
-elif [ "${base}" = "${CONTRACT_PREFERRED}" ]; then
-  if [ "${CONTRACT_LEGACY_ONLY}" = "1" ]; then
-    exit 22
+elif [ "${base}" = "${CONTRACT_PREFERRED_ASSET}" ] || [ "${base}" = "${CONTRACT_LEGACY_ASSET}" ]; then
+  # Asset download uses `curl -fsSL`: -L follows GitHub's 302 to signed
+  # blob storage, and -f turns a 404 into exit 22 so install.sh falls
+  # back to the legacy asset name. Real curl without either flag writes
+  # the redirect/404 body and exits 0 — emulate that so dropping -L or -f
+  # fails the contract test instead of passing vacuously.
+  printf 'asset follows_redirects=%s has_fail_flag=%s\n' "${follows_redirects}" "${has_fail_flag}" >> "${CONTRACT_CALL_LOG}"
+  if [ "${follows_redirects}" -eq 0 ]; then
+    [ -z "${out}" ] || printf '302: Found\n' > "${out}"
+    emit 302
+    exit 0
   fi
-  cp "${CONTRACT_FAKE_BIN}" "${out}"
-  emit 200
-elif [ "${base}" = "${CONTRACT_LEGACY}" ]; then
+  if [ "${base}" = "${CONTRACT_PREFERRED_ASSET}" ] && [ "${CONTRACT_LEGACY_ONLY_MODE}" = "1" ]; then
+    if [ "${has_fail_flag}" -eq 1 ]; then
+      emit 404
+      exit 22
+    fi
+    [ -z "${out}" ] || printf '404: Not Found\n' > "${out}"
+    emit 404
+    exit 0
+  fi
   cp "${CONTRACT_FAKE_BIN}" "${out}"
   emit 200
 else
@@ -156,38 +175,38 @@ fi
 STUB
 chmod +x "${work}/bin/curl"
 
-# run_case <label> <sums-final-code> <legacy-only> <sums-asset>
+# run_case <label> <sums-final-code> <legacy-only-mode> <sums-asset>
 run_case() {
-  local label="$1" sums_final="$2" legacy_only="$3" sums_asset="$4"
+  local label="$1" sums_final="$2" legacy_only_mode="$3" sums_asset="$4"
   local log="${work}/${label}.log"
   rm -f "${HOME}/.local/bin/boop"
+  if ! \
   CONTRACT_SUMS_FINAL="${sums_final}" \
-  CONTRACT_LEGACY_ONLY="${legacy_only}" \
-  CONTRACT_ASSET="${sums_asset}" \
+  CONTRACT_LEGACY_ONLY_MODE="${legacy_only_mode}" \
+  CONTRACT_SUMS_ASSET="${sums_asset}" \
   CONTRACT_SHA256="${fake_sha}" \
   CONTRACT_FAKE_BIN="${work}/fake-boop" \
-  CONTRACT_PREFERRED="${preferred}" \
-  CONTRACT_LEGACY="${legacy}" \
+  INSTALL_VERSION="${VERSION}" \
+  CONTRACT_PREFERRED_ASSET="${preferred_asset}" \
+  CONTRACT_LEGACY_ASSET="${legacy_asset}" \
   CONTRACT_CALL_LOG="${CALL_LOG}" \
   PATH="${work}/bin:${PATH}" \
-    bash "${INSTALL_SH}" "${VERSION}" > "${log}" 2>&1 \
-    || fail "${label}: install.sh exited non-zero:
-$(cat "${log}")"
+    bash "${INSTALL_SH}" "${VERSION}" > "${log}" 2>&1; then
+    fail "${label}: install.sh exited non-zero:\n$(cat "${log}")"
+  fi
   printf '%s\n' "${log}"
 }
 
 assert_line() {
   local label="$1" log="$2" want="$3"
   grep -qF "${want}" "${log}" \
-    || fail "${label}: expected '${want}' in output:
-$(cat "${log}")"
+    || fail "${label}: expected '${want}' in output:\n$(cat "${log}")"
 }
 
 assert_absent() {
   local label="$1" log="$2" unwanted="$3"
   if grep -qF "${unwanted}" "${log}"; then
-    fail "${label}: unexpected '${unwanted}' in output:
-$(cat "${log}")"
+    fail "${label}: unexpected '${unwanted}' in output:\n$(cat "${log}")"
   fi
 }
 
@@ -199,32 +218,37 @@ assert_installed() {
     || fail "${label}: installed binary did not report its version"
 }
 
-# Case 1: 302 -> 200 checksums. Requires -L to follow the redirect and
-# see 200; verifies the SHA-256 of the downloaded asset.
-log="$(run_case redirect-200 200 0 "${preferred}")"
-assert_line "redirect-200" "${log}" "checksum verified for ${preferred}"
+# Case 1: 302 -> 200 checksums. Requires -L on the asset and sums calls;
+# verifies the SHA-256 of the downloaded asset.
+log="$(run_case redirect-200 200 0 "${preferred_asset}")"
+assert_line "redirect-200" "${log}" "checksum verified for ${preferred_asset}"
 assert_line "redirect-200" "${log}" "installed boop boop ${VERSION}"
 assert_absent "redirect-200" "${log}" "warning: no boop_sha256sums.txt"
 assert_installed "redirect-200"
 
 # Case 2: 302 -> 404 checksums (old release with no sums file).
 # Requires -L to see 404, and forbids -f (which would abort with exit 22).
-log="$(run_case redirect-404 404 0 "${preferred}")"
+log="$(run_case redirect-404 404 0 "${preferred_asset}")"
 assert_line "redirect-404" "${log}" "warning: no boop_sha256sums.txt on release ${TAG}; installing without checksum verification (older release)"
 assert_line "redirect-404" "${log}" "installed boop boop ${VERSION}"
 assert_absent "redirect-404" "${log}" "checksum verified"
 assert_installed "redirect-404"
 
 # Case 3: genuinely old release — no versioned asset and no sums file.
-log="$(run_case legacy-404 404 1 "${legacy}")"
-assert_line "legacy-404" "${log}" "${preferred} not found; using legacy asset name ${legacy}"
+# Requires -f on the asset download (to fall back to the legacy name).
+log="$(run_case legacy-404 404 1 "${legacy_asset}")"
+assert_line "legacy-404" "${log}" "${preferred_asset} not found; using legacy asset name ${legacy_asset}"
 assert_line "legacy-404" "${log}" "warning: no boop_sha256sums.txt on release ${TAG}"
 assert_line "legacy-404" "${log}" "installed boop boop ${VERSION}"
 assert_installed "legacy-404"
 
-# Every successful case must have made the checksum call with -L and
-# without -f, even if a future stub change made the HTTP codes lenient.
-sums_calls="$(grep -c '^sums follows=1 fail=0$' "${CALL_LOG}" || true)"
+# Every successful case must have made the asset and checksum calls with
+# -L, without -f on sums, and with -f on the asset download.
+asset_calls="$(grep -c '^asset follows_redirects=1 has_fail_flag=1$' "${CALL_LOG}" || true)"
+[ "${asset_calls}" = "4" ] \
+  || fail "expected 4 asset calls with -L and -f, got ${asset_calls}:
+$(cat "${CALL_LOG}")"
+sums_calls="$(grep -c '^sums follows_redirects=1 has_fail_flag=0$' "${CALL_LOG}" || true)"
 [ "${sums_calls}" = "3" ] \
   || fail "expected 3 checksum calls with -L and without -f, got ${sums_calls}:
 $(cat "${CALL_LOG}")"
