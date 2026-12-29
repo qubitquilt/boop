@@ -106,7 +106,7 @@ EXPECTED_KEY="$(grep -E '^sonar\.projectKey=' "${PROPS}" | head -n1 | cut -d= -f
 
 # === Test 1: Auth header carries Bearer token =============================
 auth_log="${work}/auth-header-check"
-> "${auth_log}"
+true > "${auth_log}"
 CONTRACT_MODE=ok \
 CONTRACT_AUTH_LOG="${auth_log}" \
 SONAR_TOKEN="test-token-abc123" \
