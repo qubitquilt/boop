@@ -60,7 +60,7 @@ other band.
   `app.booppr.com`. One primary action in the nav.
 - The `#artifact` section (`ProductShowcase`) pairs a realistic PR review
   summary and inline diff snippet (semantic `--tier-*` tokens) with a
-  Workspace & Factory card (Knowledge, Tickets & Goals, Plan & Review).
+  the `Knowledge, Tickets & Plans` card (Knowledge, Tickets & Goals, Plan & Review).
 - The CTA band uses the vector `<BoopMascot variant="head" size={20} />`
   badge — no paw emoji anywhere on the site.
 - Below 768px the in-page links (**How it works**, **See a review**,
