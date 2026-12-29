@@ -820,3 +820,25 @@ test("postTelemetry bounds a long failed response body read (#1129/O1)", async (
   assert.ok(pulledBytes < 64 * 1024, `pulled ${pulledBytes} bytes; want a bounded read`);
   assert.equal(canceled, true, "the response body stream must be cancelled");
 });
+
+test("a stalled text()-only error body is cancelled by the abort timer", async () => {
+  const logs = [];
+  const started = Date.now();
+  await postTelemetry(
+    { model: "openrouter/x", costUsd: 0 } as never,
+    makeCtx() as never,
+    {
+      log: (...args) => logs.push(args),
+      errlog: (...args) => logs.push(args),
+      fetchImpl: async () => ({
+        status: 400,
+        text: () => new Promise<string>(() => {}),
+        body: null,
+      }) as never,
+    } as never,
+  );
+  const rejected = logs.find((a) => a[1] === "post rejected");
+  assert.ok(rejected, `expected post rejected; got ${JSON.stringify(logs)}`);
+  assert.match(rejected[2].response_body, /<unreadable: aborted>/);
+  assert.ok(Date.now() - started < 8000, "a stalled text() must not outlive POST_TIMEOUT_MS");
+});
