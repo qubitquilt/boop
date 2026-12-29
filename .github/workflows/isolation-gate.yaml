@@ -1,7 +1,10 @@
-# The isolation gate (BOOP-566, BOOP-568).
+# The isolation gate (BOOP-566, BOOP-568, #1566).
 #
-# Two things, one job each in the same file because they are the same
-# subject: the runner's sandbox.
+# Three things, one job each in the same file because the manifests
+# render together: the runner's sandbox (its RuntimeClass and
+# compatibility contract) and the #1565 DBOS cutover flag. The DBOS
+# assertion has its own retirement point: when the cutover flag is
+# deliberately retired, remove the assertion in the same commit.
 #
 # 1. The manifests render. `apps/k8s/` had no CI job at all: a broken
 #    manifest reached the cluster through ArgoCD, where a failed sync
@@ -27,6 +30,7 @@ on:
   pull_request:
     paths:
       - 'apps/k8s/**'
+      - 'apps/receiver/**'
       - 'apps/runner/scripts/gvisor-compat.ts'
       - 'chart/**'
       - 'docs/infrastructure.md'
@@ -35,6 +39,7 @@ on:
     branches: [main]
     paths:
       - 'apps/k8s/**'
+      - 'apps/receiver/**'
       - 'apps/runner/scripts/gvisor-compat.ts'
       - 'chart/**'
       - 'docs/infrastructure.md'
@@ -129,9 +134,13 @@ jobs:
               echo "#1565 / DBOS cutover enabled: the receiver Deployment is missing from ${rendered}" >&2
               exit 1
             fi
-            value=$(awk '/^[[:space:]]*- name: BOOP_ORCHESTRATOR_DBOS$/ { getline; sub(/^[[:space:]]*value: /, ""); print; exit }' <<<"$deployment")
-            if [ "$value" != '"1"' ]; then
-              echo "#1565 / DBOS cutover enabled: the receiver Deployment in ${rendered} does not set BOOP_ORCHESTRATOR_DBOS to \"1\" (got ${value:-<missing>}); a deliberate flip-back must update this assertion in the same commit" >&2
+            # Require exactly one BOOP_ORCHESTRATOR_DBOS env entry so a
+            # second appended entry cannot hide behind the first match.
+            matches=$(awk '/^[[:space:]]*- name: BOOP_ORCHESTRATOR_DBOS$/ { getline; sub(/^[[:space:]]*value: /, ""); gsub(/^["'"'"']|["'"'"']$/, ""); count++; value=$0 } END { print count+0, value }' <<<"$deployment")
+            count="${matches%% *}"
+            value="${matches#* }"
+            if [ "$count" != "1" ] || [ "$value" != "1" ]; then
+              echo "#1565 / DBOS cutover enabled: the receiver Deployment in ${rendered} must carry exactly one BOOP_ORCHESTRATOR_DBOS=1 env entry (got ${count} entr(y|ies), value ${value:-<missing>}); a deliberate flip-back must update this assertion in the same commit" >&2
               exit 1
             fi
           done
