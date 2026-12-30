@@ -128,11 +128,13 @@ esac
 STUB
 chmod +x "${work}/bin/curl"
 
-# run_report <label> <cwd> <scenario> [http-status] [curl-exit]
-# Captures stderr and stdout separately; echoes the exit status.
+# run_report <label> <cwd> <scenario> [http-status] [curl-exit] [bin-path]
+# Captures stderr and stdout separately; echoes the exit status. A
+# caller can override bin-path to pin a missing-tool preflight.
 run_report() {
   local label="$1" cwd="$2" scenario="$3"
   local status="${4:-401}" curl_exit="${5:-7}"
+  local bin_path="${6:-${work}/bin:${PATH}}"
   local header_log="${work}/${label}.headers"
   local url_log="${work}/${label}.urls"
   : > "${header_log}"
@@ -148,8 +150,8 @@ run_report() {
     SONAR_TOKEN="${CONTRACT_TOKEN:-test-token}" \
     SONAR_HOST_URL="${CONTRACT_HOST_URL:-https://sonar.example.com}" \
     GITHUB_STEP_SUMMARY="${work}/${label}.summary" \
-    PATH="${work}/bin:${PATH}" \
-    bash "${SCRIPT}" ) \
+    PATH="${bin_path}" \
+    "${BASH}" "${SCRIPT}" ) \
       > "${work}/${label}.stdout" 2> "${work}/${label}.stderr" && rc=0 || rc=$?
   printf '%s' "${rc}"
 }
@@ -232,4 +234,29 @@ assert_line "no-key" "${work}/no-key.summary" "sonar.projectKey missing from son
 assert_absent "no-key" "${work}/no-key.summary" "::error::"
 echo "ok: missing projectKey fails with ::error:: (tracked properties file untouched)"
 
-echo "PASS: sonarqube-gate-report.sh contract verified (auth header, projectKey parse, non-2xx handling, issues fallback, network error)"
+# === Tests 10-11: missing curl or jq is named before any summary output ==
+# Narrow PATH to a directory carrying only the sibling utilities the
+# script itself uses plus the one tool under test.
+no_curl="${work}/no-curl-bin"
+mkdir -p "${no_curl}"
+ln -s "$(command -v sed)" "${no_curl}/sed"
+ln -s "$(command -v head)" "${no_curl}/head"
+ln -s "$(command -v jq)" "${no_curl}/jq"
+rc="$(run_report no-curl "${good_dir}" ok 401 7 "${no_curl}")"
+[ "${rc}" = "1" ] || fail "missing curl should exit 1, got ${rc}"
+assert_line "no-curl" "${work}/no-curl.stderr" "::error::curl is required for the Sonar quality-gate report"
+[ ! -f "${work}/no-curl.summary" ] || fail "missing curl should fail before writing to the job summary"
+echo "ok: missing curl fails with ::error:: and no summary output"
+
+no_jq="${work}/no-jq-bin"
+mkdir -p "${no_jq}"
+cp "${work}/bin/curl" "${no_jq}/curl"
+ln -s "$(command -v sed)" "${no_jq}/sed"
+ln -s "$(command -v head)" "${no_jq}/head"
+rc="$(run_report no-jq "${good_dir}" ok 401 7 "${no_jq}")"
+[ "${rc}" = "1" ] || fail "missing jq should exit 1, got ${rc}"
+assert_line "no-jq" "${work}/no-jq.stderr" "::error::jq is required for the Sonar quality-gate report"
+[ ! -f "${work}/no-jq.summary" ] || fail "missing jq should fail before writing to the job summary"
+echo "ok: missing jq fails with ::error:: and no summary output"
+
+echo "PASS: sonarqube-gate-report.sh contract verified (auth header, projectKey parse, non-2xx handling, issues fallback, network error, curl/jq preflight)"

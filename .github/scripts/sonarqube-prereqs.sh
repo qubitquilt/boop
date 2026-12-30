@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Install the tools the Sonar scanner action needs on a self-hosted
-# runner. The scanner bundles its own JRE; this covers the download and
-# signature-verification tools only. Nothing is installed when the
-# runner image already carries them.
+# Install the tools Sonar CI needs on a self-hosted runner: curl, unzip,
+# gpg and dirmngr for the scanner action's download and OpenPGP signature
+# check, and jq for the quality-gate report script. The scanner bundles
+# its own JRE. Nothing is installed when the runner image already
+# carries them.
 set -euo pipefail
 
 missing=()

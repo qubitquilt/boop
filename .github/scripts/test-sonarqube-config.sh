@@ -159,3 +159,18 @@ norm() { printf '%s' "$1" | tr -s ' \t' ' ' | sed 's/^ //; s/ $//'; }
 [ "$(norm "${make_list}")" = "$(norm "${cov_list}")" ] \
   || fail "the runner Makefile's test file list ('${make_list}') diverges from package.json's test:coverage script ('${cov_list}')"
 echo "ok: the runner's three test-file list copies agree"
+
+# --- 6. The gate report only fires on a fetched failed gate -----------
+# The pinned v1.2.1 action sets quality-gate-status=FAILED only after a
+# failed gate lookup; poll timeouts and API errors leave it empty. Pin
+# the step id and both condition terms so the report cannot drift back
+# to firing on an earlier analysis.
+grep -qF 'id: quality-gate' "${WORKFLOW}" \
+  || fail "the quality-gate step id is missing or not kebab-case"
+grep -qF "steps.quality-gate.outcome == 'failure'" "${WORKFLOW}" \
+  || fail "the gate report is not gated on the quality-gate step outcome"
+grep -qF "steps.quality-gate.outputs.quality-gate-status == 'FAILED'" "${WORKFLOW}" \
+  || fail "the gate report is not gated on a fetched FAILED quality-gate status"
+grep -qF 'run: bash .github/scripts/sonarqube-gate-report.sh' "${WORKFLOW}" \
+  || fail "the gate report step does not call sonarqube-gate-report.sh"
+echo "ok: the gate report is wired to a fetched FAILED quality-gate status"
