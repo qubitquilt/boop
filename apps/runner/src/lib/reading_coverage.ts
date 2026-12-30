@@ -38,14 +38,15 @@
 // open this file", and the obligations pass reads it. The range and
 // unit notions answer a different question — "what did the review
 // actually read, and what did it leave alone" — and they are what the
-// published review now states. Four facts live here, all of them the
+// published review now states. Five facts live here, all of them the
 // run's own:
 //
 //   - the units that ran (the plan's packets), the question each one
 //     answered, and the ranges it owned;
 //   - the changed ranges no unit read;
 //   - the concerns no unit could settle;
-//   - whether the plan fell back.
+//   - whether the plan fell back;
+//   - findings whose unknown bundle was re-attributed (#1672).
 //
 // The report is computed once per run, at narrate time, and rides the
 // narrator prompt as a coverage gap. It does not block a post and it
@@ -61,6 +62,7 @@ import {
 } from "./experts/registry.ts";
 import { deletionKey, rangeKey } from "../types.ts";
 import type {
+  BundleRemap,
   PacketDeletion,
   PacketRange,
   PacketResult,
@@ -401,15 +403,18 @@ export type CoverageUnit = {
   answered: boolean;
   /** Why the unit has no answer. Empty when it answered. */
   reason: string;
+  /** Findings whose unknown bundle was re-attributed (#1672). */
+  bundleRemaps?: BundleRemap[];
 };
 
 /**
  * CoverageReport is what the review publishes about its own coverage.
  *
- * Four facts, and no more: the units that ran, the changed ranges no
- * unit read, the concerns no unit could settle, and whether the plan
- * fell back. The report never claims a range was read that no unit can
- * prove it read.
+ * Five facts, and no more: the units that ran, the changed ranges no
+ * unit read, the concerns no unit could settle, whether the plan fell
+ * back, and findings whose unknown bundle was re-attributed (#1672).
+ * The report never claims a range was read that no unit can prove it
+ * read.
  */
 export type CoverageReport = {
   /** The units, in plan order. */
@@ -479,6 +484,9 @@ export function unitsFromPlan(
       verdict: answered ? (answer?.verdict ?? null) : null,
       answered,
       reason: result?.reason ?? "",
+      ...(result?.bundleRemaps && result.bundleRemaps.length > 0
+        ? { bundleRemaps: [...result.bundleRemaps] }
+        : {}),
     });
   }
   return units;
@@ -708,7 +716,27 @@ export function renderCoverageReport(report: CoverageReport): string[] {
       lines.push(`- ${concernText(concern)}`);
     }
   }
+  const remaps = reportBundleRemaps(report);
+  if (remaps.length > 0) {
+    lines.push("");
+    lines.push(`Findings re-attributed from an unknown bundle (${remaps.length}):`);
+    lines.push("");
+    for (const remap of remaps) {
+      lines.push(
+        `- \`${remap.findingId}\` named \`${remap.rawBundle}\`, which is not one of ` +
+          `packet ${remap.packet}'s bundles; attributed to \`${remap.fallbackBundle}\`.`,
+      );
+    }
+  }
   return lines;
+}
+
+/**
+ * reportBundleRemaps collects the unknown-bundle remaps the run
+ * recorded, in unit order.
+ */
+function reportBundleRemaps(report: CoverageReport): BundleRemap[] {
+  return report.units.flatMap((unit) => unit.bundleRemaps ?? []);
 }
 
 /**
@@ -794,6 +822,10 @@ export function coverageGapLine(report: CoverageReport): string {
   }
   if (report.unverified.length > 0) {
     parts.push(`${report.unverified.length} concern(s) no unit could settle`);
+  }
+  const remaps = reportBundleRemaps(report);
+  if (remaps.length > 0) {
+    parts.push(`${remaps.length} finding(s) re-attributed from an unknown bundle`);
   }
   if (parts.length === 0) return "";
   return `review coverage: ${parts.join("; ")}`;

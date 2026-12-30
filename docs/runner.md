@@ -1045,7 +1045,7 @@ read, and the concerns it could not settle. `lib/reading_coverage.ts`
 owns both notions.
 
 The **coverage report** is computed once per run, at narrate time. It
-names four facts:
+names five facts:
 
 - the units that ran, every concern bundle each unit carried, and the
   question(s) each one answered (read from the registry's one owner, so
@@ -1053,7 +1053,11 @@ names four facts:
   units list every bundle and question, #1394);
 - the changed ranges and deletions no unit read;
 - every concern no unit could settle;
-- whether the plan fell back.
+- whether the plan fell back;
+- findings whose `bundle` named something outside the packet's bundles
+  and was re-attributed to its primary bundle (#1672), so the remap is
+  recorded in the run artifact and listed in the Review coverage
+  section the reviewer reads.
 
 A unit's read set follows the packet's own contract. `ranges_read`
 lists the ranges the packet actually read, and a verdict of `clear` or
