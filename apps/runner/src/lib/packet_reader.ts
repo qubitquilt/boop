@@ -680,7 +680,7 @@ function readFindings(
       opts?.onUnknownBundle?.(rawBundle, assignment.bundle, id);
       remaps.push({
         packet: packet.index,
-        finding: id,
+        findingId: id,
         rawBundle,
         fallbackBundle: assignment.bundle,
       });

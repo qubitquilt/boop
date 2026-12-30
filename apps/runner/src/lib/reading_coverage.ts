@@ -723,7 +723,7 @@ export function renderCoverageReport(report: CoverageReport): string[] {
     lines.push("");
     for (const remap of remaps) {
       lines.push(
-        `- \`${remap.finding}\` named \`${remap.rawBundle}\`, which is not one of ` +
+        `- \`${remap.findingId}\` named \`${remap.rawBundle}\`, which is not one of ` +
           `packet ${remap.packet}'s bundles; attributed to \`${remap.fallbackBundle}\`.`,
       );
     }

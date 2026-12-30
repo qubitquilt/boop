@@ -419,7 +419,7 @@ export type BundleRemap = {
   /** The 0-based index of the packet that produced the finding. */
   packet: number;
   /** The finding's id. */
-  finding: string;
+  findingId: string;
   /** The bundle name the finding named. */
   rawBundle: string;
   /** The packet's primary bundle it was attributed to. */

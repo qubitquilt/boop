@@ -1291,7 +1291,7 @@ test("#1672: parsePacketAnswer records the unknown-bundle remap on the parse res
   assert.deepEqual(parsed.bundleRemaps, [
     {
       packet: 0,
-      finding: "f-template-copy",
+      findingId: "f-template-copy",
       rawBundle: "failure | maintainability",
       fallbackBundle: "failure",
     },
@@ -1356,7 +1356,7 @@ test("BOOP-1394: unknown finding bundle logs a warning and falls back to the pri
   assert.deepEqual(result.packets[0]!.bundleRemaps, [
     {
       packet: 0,
-      finding: "f-template-copy",
+      findingId: "f-template-copy",
       rawBundle: "failure | maintainability",
       fallbackBundle: "failure",
     },
@@ -1411,7 +1411,7 @@ test("#1672: a crash-resumed packet also records unknown-bundle remaps", async (
   assert.deepEqual(result.packets[0]!.bundleRemaps, [
     {
       packet: 0,
-      finding: "f-template-copy",
+      findingId: "f-template-copy",
       rawBundle: "failure | maintainability",
       fallbackBundle: "failure",
     },

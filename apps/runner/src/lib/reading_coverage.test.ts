@@ -410,7 +410,7 @@ test("#1672: an unknown-bundle remap is carried into the run artifact and render
   const coverage = createReadCoverage();
   const remaps = [{
     packet: 0,
-    finding: "f-template-copy",
+    findingId: "f-template-copy",
     rawBundle: "failure | maintainability",
     fallbackBundle: "failure",
   }];
