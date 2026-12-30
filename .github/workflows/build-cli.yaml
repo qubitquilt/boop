@@ -106,6 +106,14 @@ jobs:
           bunx bun@1.4.2 scripts/build-cli.ts
           ./bin/boop --version
           ./bin/boop self-check
+      # bun install on the arm64 runner skips x64 and darwin optional
+      # @opentui/core-* packages, but Bun's cross-compile resolves each
+      # target's dynamic platform bindings at build time. Install every
+      # optional platform package before looping over the four targets.
+      - name: Install all platform packages for CLI cross-compile
+        if: github.ref_type == 'tag'
+        working-directory: apps/runner
+        run: bunx bun@1.4.2 install --frozen-lockfile --cpu='*' --os='*' --libc='*'
       - name: Build CLI release binaries
         if: github.ref_type == 'tag'
         working-directory: apps/runner
