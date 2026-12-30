@@ -7,14 +7,13 @@ IMAGE ?= ghcr.io/michaelruelas/boop-runner:latest
 # runs under Node. CI runs the same command. Production goes through
 # `tsc → dist/index.js`; the local loop bypasses the build for
 # iteration speed.
-.PHONY: install typecheck build build-local-cli install-local-cli tui-smoke local-run docker-build docker-push clean test test-node
+.PHONY: install typecheck build build-cli install-cli tui-smoke local-run docker-build docker-push clean test test-node
 
-# The local review CLI is a separate, unmetered command. It bundles the
-# runner and the skill catalog so `boop-local` can run outside this
-# checkout without Bun or the repository being present.
+# The unified `boop` CLI bundles the receiver API client, local review
+# pipeline, OpenTUI, and skill catalog into one standalone binary.
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
-LOCAL_CLI_BIN := bin/boop-local
+CLI_BIN := bin/boop
 
 install:
 	bun install
@@ -27,15 +26,14 @@ typecheck:
 build:
 	bun x tsc
 
-build-local-cli:
-	@mkdir -p $(dir $(LOCAL_CLI_BIN))
-	BOOP_VERSION=$$(git -C ../.. describe --tags --always --dirty 2>/dev/null || echo dev) bun scripts/build-local-cli.ts
+build-cli:
+	@mkdir -p $(dir $(CLI_BIN))
+	BOOP_VERSION=$$(git -C ../.. describe --tags --always --dirty 2>/dev/null || echo dev) bun scripts/build-cli.ts
 
-install-local-cli: build-local-cli
+install-cli: build-cli
 	@mkdir -p $(BINDIR)
-	install -m 0755 $(LOCAL_CLI_BIN) $(BINDIR)/boop-local
-	ln -sf boop-local $(BINDIR)/boop-review
-	@echo "installed $(BINDIR)/boop-local (boop-review alias)"
+	install -m 0755 $(CLI_BIN) $(BINDIR)/boop
+	@echo "installed $(BINDIR)/boop"
 
 tui-smoke:
 	bun run smoke:tui
@@ -55,7 +53,7 @@ local-run:
 # the sonar config check compares everything after --no-warnings (and,
 # for the coverage copy, after its last reporter flag).
 test:
-	node --test --experimental-strip-types --no-warnings --import ./scripts/test-env-scrub.mjs src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts src/local-cli/*.test.ts scripts/*.test.ts
+	node --test --experimental-strip-types --no-warnings --import ./scripts/test-env-scrub.mjs src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts src/local-cli/*.test.ts src/cli/*.test.ts src/cli/**/*.test.ts scripts/*.test.ts
 
 test-node:
 	npm test

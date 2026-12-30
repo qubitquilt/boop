@@ -373,6 +373,8 @@ test("postStatus surfaces 401 at error level so token-misconfig is visible (EH-0
   );
   assert.equal(fr.calls(), 1, "401 is not retryable");
   assert.equal(errs.length, 1, "401 emits exactly one errlog call");
+  const [, , data] = errs[0];
+  assert.equal(data?.response_body, "", "response_body should be empty for 401 mock");
   const [, msg] = errs[0];
   assert.ok(msg.includes("auth rejected"), "errlog msg = " + msg);
   assert.ok(msg.includes("BOOP_DASHBOARD_TOKEN"), "errlog msg points at the env var: " + msg);
@@ -573,10 +575,9 @@ test("postRepoLearnings names a 413 instead of retrying it", async () => {
   });
   assert.equal(outcome, "failed");
   assert.equal(calls, 1, "413 must not be retried");
-  assert.ok(
-    errs.some((a) => String(a[1]).includes("receiver's cap")),
-    `expected a cap line; got ${JSON.stringify(errs)}`,
-  );
+  const capLine = errs.find((a) => String(a[1]).includes("receiver's cap"));
+  assert.ok(capLine, `expected a cap line; got ${JSON.stringify(errs)}`);
+  assert.equal(capLine?.[2]?.response_body, "learnings document too large", "response_body should carry the rejection reason");
 });
 
 test('postRepoLearnings returns "written" on a 204', async () => {
@@ -818,4 +819,26 @@ test("postTelemetry bounds a long failed response body read (#1129/O1)", async (
   assert.ok(rejected[2].response_body.endsWith("…"));
   assert.ok(pulledBytes < 64 * 1024, `pulled ${pulledBytes} bytes; want a bounded read`);
   assert.equal(canceled, true, "the response body stream must be cancelled");
+});
+
+test("a stalled text()-only error body is cancelled by the abort timer", async () => {
+  const logs = [];
+  const started = Date.now();
+  await postTelemetry(
+    { model: "openrouter/x", costUsd: 0 } as never,
+    makeCtx() as never,
+    {
+      log: (...args) => logs.push(args),
+      errlog: (...args) => logs.push(args),
+      fetchImpl: async () => ({
+        status: 400,
+        text: () => new Promise<string>(() => {}),
+        body: null,
+      }) as never,
+    } as never,
+  );
+  const rejected = logs.find((a) => a[1] === "post rejected");
+  assert.ok(rejected, `expected post rejected; got ${JSON.stringify(logs)}`);
+  assert.match(rejected[2].response_body, /<unreadable: aborted>/);
+  assert.ok(Date.now() - started < 8000, "a stalled text() must not outlive POST_TIMEOUT_MS");
 });

@@ -206,7 +206,7 @@ dispatch** — the path a review takes when the plan cannot be produced
   tenant's **resolved tier menu** when one is bound
   (`BOOP_SKILLS_JSON`), else the full catalog of ~30 narrow skills
   (one markdown file each under `skills/boop/review/`, frontmatter
-  metadata: name, description, effort, bucket). The dispatcher runs
+  metadata: name, description, effort, bucket, risk_tags). The dispatcher runs
   the top `dispatchCeiling()` skills (the tier quota when bound,
   else 10) through a bounded pool of `BOOP_EXPERT_CONCURRENCY`
   experts at a time (default 3). Each WAVE costs the slowest expert
@@ -225,12 +225,23 @@ dispatch** — the path a review takes when the plan cannot be produced
   `runExperts` call with no expert all record a failure and the reason
   the panel was empty, and the narrate stage refuses to post the clean
   placeholder for a panel that ran nobody. The BOOP-94 mechanical gate
-  is no exception (#1136): it still skips the panel, but it records its
-  reason (`mechanical change; walkthrough-only review`) as a failed
+  is no exception (#1136): on a diff with no security-relevant path it
+  still skips the panel, but it records its reason
+  (`mechanical change; walkthrough-only review`) as a synthetic failed
   expert, so the placeholder takes the degraded shape at confidence
   `low`. The body says the run is not an approval, names the mechanical
   gate, and gives no expert-failure advice, because re-triggering or
-  pinning a model cannot clear that gate.
+  pinning a model cannot clear that gate. BOOP-1671 narrows that gate
+  instead of skipping everything when the diff touches a security-
+  relevant path (`isRiskyPath` over the scope's full changed-file list,
+  past the classifier fingerprint's 200-name cap): only catalog skills
+  declaring `risk_tags: security` run, and a distinct
+  `mechanical-gate-partial` coverage marker
+  (`mechanical change; security lens only`, named
+  `(non-security lenses skipped by mechanical gate)`) keeps the review
+  partial at confidence `low` without counting the lenses that ran as
+  failed. The placeholder says the gate narrowed the panel to the
+  security-capable lenses and that the run is not an approval.
   A fallback run is
   surfaced to the author: the narrate stage adds a coverage gap, the
   summary stage appends a `**Review plan fallback:**` block naming the
@@ -1537,7 +1548,7 @@ apps/runner/
 │       ├── experts.ts              # expert dispatch (bounded pool, partial-failure tolerant) + dispatch snapshot
 │       ├── experts/
 │       │   ├── registry.ts         # SKILLS catalog registry + the BOOP-1369 bundle catalog readers + the BOOP-1378 bound bundle menu
-│       │   ├── skill_index.gen.ts  # generated index (name, description, effort, bucket)
+│       │   ├── skill_index.gen.ts  # generated index (name, description, effort, bucket, riskTags)
 │       │   ├── bundle_index.gen.ts # generated concern-bundle index (name, question kind, contract kinds, always-on, skills)
 │       │   └── bundle_catalog.ts   # BOOP-1369 the bundle model: parse the catalog's bundle file, check it, render the artifacts
 │       ├── pr_narrative.ts         # BOOP-PR-META PR grounding narrative (local mode)
@@ -2633,7 +2644,8 @@ demotion that gets overridden is logged.
 **New decisions (BOOP-94).** Seven behaviours that did not exist,
 each behind its own `BOOP_DECISION_<NAME>` switch, all **default
 off**: complexity → dispatch tier, a mechanical-change
-walkthrough-only gate, a credential-redaction guardrail on finding
+gate (walkthrough-only, or security-capable lenses on a
+security-relevant diff), a credential-redaction guardrail on finding
 bodies, STE meaning-drift detection, the STE polisher's per-span
 acceptance check, prior-findings credit for the `not-verifiable`
 bucket, and summary attribution. With a switch off, no request is

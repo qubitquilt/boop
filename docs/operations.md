@@ -1095,6 +1095,20 @@ unchanged. Cutover is a later, separate PR (step 6). Do not run any step
 here from a developer workstation against the live cluster without an
 approved freeze window.
 
+**Scratch space and maximum object size.** The Job's `scratch` emptyDir
+(`/tmp`) carries a `sizeLimit: 2Gi` and the container has an
+`ephemeral-storage` limit of `2Gi`; the two are matched so a single
+oversized object cannot fill the volume and trigger eviction without
+the script recording a `FAIL key=` line first. The per-object size gate
+in `copy-legacy-to-ec.sh` defaults to `MAX_OBJECT_SIZE=2080374784`
+(2 GiB minus 64 MiB of headroom for the listing page and entries file
+sharing `/tmp`) and rejects an object at or above that byte limit before
+downloading it. `MAX_OBJECT_SIZE` must be a positive integer number of
+bytes; a malformed value fails preflight with exit 2. An object above
+the limit must be handled separately (e.g. by splitting it or copying
+it through an alternative path); it will appear in the `FAIL key=`
+rerun work list and does not block the rest of the migration.
+
 The Job lists each legacy pod by its pod IP (the legacy `rustfs` Service
 load-balances across three single-drive pods, so listing the Service would
 show only one pod's objects), paginates `list-objects-v2`, skips a key
@@ -1546,20 +1560,20 @@ Semantics:
 Two review paths exist; they are metered differently on
 purpose.
 
-|               | `boop prs review` (online)                         | `boop-local review` (offline)                         |
-| ------------- | -------------------------------------------------- | ----------------------------------------------------- |
-| Where it runs | Through the receiver, as a K8s Job                 | Locally, as a standalone command                      |
-| Auth          | The user's session (loopback OAuth)                | The operator's `gh auth` token + their OpenRouter key |
-| Metered       | Yes — tenant usage and monthly-budget enforcement  | No — no tenant is involved                            |
-| Config used   | The tenant's runner image, budget, persona, lenses | The operator's local checkout and keys                |
-| Run history   | Stored on the tenant (visible in the UI, billed)   | Nowhere — the output is local only                    |
+|               | `boop prs review` (online)                         | `boop review [--offline]` (local)                                   |
+| ------------- | -------------------------------------------------- | ------------------------------------------------------------------- |
+| Where it runs | Through the receiver, as a K8s Job                 | Locally, as a standalone command                                    |
+| Auth          | The user's session (loopback OAuth)                | The operator's `gh auth` token (PRs) or local git + OpenRouter key  |
+| Metered       | Yes — tenant usage and monthly-budget enforcement  | No — no tenant quota is consumed                                    |
+| Config used   | The tenant's runner image, budget, persona, lenses | Remote tenant review context when logged in; local defaults offline |
+| Run history   | Stored on the tenant (visible in the UI, billed)   | Nowhere — the output is local only                                  |
 
-Use `boop prs review` for anything that should be tracked,
-billed, or visible to the tenant. Use `boop-local review` for the
-operator's own throwaway reads on their homelab PRs. The two
+Use `boop prs review` (or `boop review --remote`) for anything that should be tracked,
+billed, or visible to the tenant. Use `boop review` (or `boop review --offline`) for the
+operator's own local reviews. The two
 share the runner pipeline (`apps/runner/src/index.ts` +
-`scripts/artifact-writer.ts`); `boop-local review` sets
-`BOOP_LOCAL_REVIEW=1` and never contacts the receiver. The source-mode
+`scripts/artifact-writer.ts`); `boop review` sets
+`BOOP_LOCAL_REVIEW=1` and never posts to GitHub or creates a hosted run. The source-mode
 equivalent is `bun run review`.
 
 ### Backup and retention after BOOP-47

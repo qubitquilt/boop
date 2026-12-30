@@ -15,20 +15,29 @@ const PRECACHE_URLS = ["/offline", "/icons/icon-192.png", "/icons/icon-512.png"]
 const OFFLINE_FALLBACK_HTML =
   '<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Offline</title></head><body><h1>You\'re offline</h1><p><a href="/">Try again</a></p></body></html>';
 
-async function precacheAssets(cache, { onlyMissing = false } = {}) {
+/**
+ * Precache all PRECACHE_URLS into the given cache.
+ *
+ * Errors are collected and returned so the activate handler can post them
+ * to all clients — a precache failure is observable, not silently swallowed.
+ *
+ * @returns {Promise<string[]>} list of URLs that failed to precache
+ */
+async function precacheAssets(cache) {
+  const failures = [];
   await Promise.all(
     PRECACHE_URLS.map(async (url) => {
-      if (onlyMissing) {
-        const existing = await cache.match(url);
-        if (existing) return;
-      }
       try {
+        // cache: reload bypasses the cache on the way in, giving us a fresh
+        // copy every time this handler runs — no more stale precached assets.
         await cache.add(new Request(url, { cache: "reload" }));
       } catch (err) {
+        failures.push(url);
         console.warn(`[sw] failed to precache ${url}:`, err);
       }
     }),
   );
+  return failures;
 }
 
 self.addEventListener("install", (event) => {
@@ -52,8 +61,23 @@ self.addEventListener("activate", (event) => {
         ),
       )
       .then(() => caches.open(CACHE_NAME))
-      .then((cache) => precacheAssets(cache, { onlyMissing: true }))
-      .then(() => self.clients.claim()),
+      .then((cache) => precacheAssets(cache))
+      .then((failures) => self.clients.claim().then(() => failures))
+      .then((failures) => {
+        if (failures.length === 0) return;
+        // claim() ran first, and includeUncontrolled reaches windows from
+        // a first install too. Return the broadcast into the waitUntil
+        // chain so the lifecycle does not resolve before delivery.
+        return self.clients
+          .matchAll({ type: "window", includeUncontrolled: true })
+          .then((clients) =>
+            Promise.all(
+              clients.map((client) =>
+                client.postMessage({ type: "PRECACHE_FAILED", failures }),
+              ),
+            ),
+          );
+      }),
   );
 });
 

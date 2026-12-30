@@ -6,15 +6,21 @@
 # no approvals. The maintainer decision on #1618 holds the gate scoped
 # to pin PRs: auto-merge is armed only after a qualifying approver has
 # APPROVED the pin PR's current head commit. Qualifying approvers are
-# the @qubit-quilt-agent CODEOWNERS bot and the repository owner
+# the @qubit-quilt-agent CODEOWNERS bot and the maintainer
 # @michaelruelas: the bot never submits reviews (proven live on the
 # v0.3.2 pin PR #1629, where the maintainer's approval was skipped by
 # the arm workflow and the PR waited for a manual merge), so a gate
 # that waits only for the bot would strand every pin PR. Every other
-# approver fails closed. A review of an older head does not count,
-# because a later sync push changes the pins under review; when the
-# head is unapproved, any auto-merge an earlier approval armed is
-# disarmed again.
+# approver fails closed. The approver set is a column-0 constant
+# pinned by test-sync-gate.sh against sync-pin-review-arm.yaml's arm
+# condition; on startup the gate also queries
+# `gh api repos/<repo> --jq .owner.login` and emits a ::warning:: on
+# drift or a failed/empty lookup, without swapping the resolved owner
+# into APPROVER_LOGINS (for qubitquilt/boop the API owner is the
+# organization, which cannot approve PRs, and replacing the maintainer
+# with it would reproduce the #1629 stranding). If the maintainer
+# changes, update REPO_OWNER_LOGIN and the arm workflow literal
+# together.
 #
 # Both modes converge the PR's auto-merge state (they arm and disarm);
 # neither is a read-only probe. The names say which call site feeds
@@ -43,11 +49,36 @@
 set -euo pipefail
 
 CODEOWNER_LOGIN="qubit-quilt-agent"
-# The repository owner also qualifies: he is the maintainer who
-# actually reviews pin PRs, while the CODEOWNERS bot never reviews.
+# The maintainer also qualifies: he actually reviews pin PRs, while the
+# CODEOWNERS bot never reviews. Column-0 constants are required by
+# test-sync-gate.sh, which resolves APPROVER_LOGINS tokens and asserts
+# equality with sync-pin-review-arm.yaml's arm condition.
 REPO_OWNER_LOGIN="michaelruelas"
 APPROVER_LOGINS=("${CODEOWNER_LOGIN}" "${REPO_OWNER_LOGIN}")
 APPROVER_DISPLAY="@${CODEOWNER_LOGIN} or @${REPO_OWNER_LOGIN}"
+
+# check_owner_drift queries the repository owner login via the GitHub
+# API and warns loudly on drift, a failed lookup, or an empty answer.
+# It deliberately leaves APPROVER_LOGINS/APPROVER_DISPLAY pinned: for
+# qubitquilt/boop .owner.login is the owning organization, which cannot
+# approve PRs, and replacing the maintainer with the org would drop
+# @michaelruelas from the qualifying set (#1629 regression) and desync
+# the arm workflow. Both REPO_OWNER_LOGIN and the arm workflow literal
+# must be updated together when the maintainer changes.
+check_owner_drift() {
+  local resolved
+  if ! resolved="$(gh_with_retry gh api "repos/${repo}" --jq '.owner.login // empty')"; then
+    echo "::warning::Could not read owner of '${repo}' via gh api repos/${repo} --jq .owner.login; keeping configured maintainer '@${REPO_OWNER_LOGIN}' as qualifying approver. (#1673)" >&2
+    return 0
+  fi
+  if [ -z "${resolved}" ]; then
+    echo "::warning::Empty owner login from gh api repos/${repo} --jq .owner.login; keeping configured maintainer '@${REPO_OWNER_LOGIN}' as qualifying approver. (#1673)" >&2
+    return 0
+  fi
+  if [ "$(printf '%s' "${resolved}" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "${REPO_OWNER_LOGIN}" | tr '[:upper:]' '[:lower:]')" ]; then
+    echo "::warning::Resolved repo owner '@${resolved}' differs from configured maintainer '@${REPO_OWNER_LOGIN}' for '${repo}'; keeping '@${REPO_OWNER_LOGIN}' in APPROVER_LOGINS to match sync-pin-review-arm.yaml. If the maintainer changed, update REPO_OWNER_LOGIN and the arm workflow together. (#1673)" >&2
+  fi
+}
 
 is_qualifying_approver() {
   local login="$1" approver login_lower approver_lower
@@ -107,6 +138,8 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=.github/scripts/gh-with-retry.sh disable=SC1091
 source "${SCRIPT_DIR}/gh-with-retry.sh"
+
+check_owner_drift
 
 # Read the auto-merge state first: every later fail-closed exit must be
 # able to disarm an auto-merge an earlier approval armed, which needs
@@ -171,13 +204,23 @@ if [ "${mode}" = "arm" ]; then
 else
   reviews_json="$(gh_with_retry gh api "repos/${repo}/pulls/${pr}/reviews" --paginate)" \
     || fail_closed "Could not read reviews for PR #${pr} in ${repo}; auto-merge not armed."
-  # Latest review per user wins: an approval followed by a
-  # changes-requested review on the same commit must not arm.
+  # Per-user store: an approval is never erased by a later
+  # COMMENTED or PENDING review (they don't block merge in GitHub).
+  # A CHANGES_REQUESTED review does block, so it replaces any earlier
+  # state. A new APPROVED always replaces. Non-qualifying users are
+  # tracked too so a qualifying user's first review (e.g.
+  # CHANGES_REQUESTED) does not prevent their later APPROVED.
   approvers_json="$(printf '%s\n' "${APPROVER_LOGINS[@]}" | tr '[:upper:]' '[:lower:]' | jq -R . | jq -sc .)"
   approved_count="$(printf '%s' "${reviews_json}" | jq -s --argjson approvers "${approvers_json}" --arg sha "${head_sha}" '
     (add // [])
     | map(select(.user != null and .user.login != null))
-    | reduce .[] as $r ({}; .[$r.user.login | ascii_downcase] = $r)
+    | reduce .[] as $r ({};
+      .[$r.user.login | ascii_downcase] =
+        if ($r.state == "APPROVED") then $r
+        elif (($r.state == "COMMENTED" or $r.state == "PENDING") and (.[$r.user.login | ascii_downcase].state == "APPROVED")) then .[$r.user.login | ascii_downcase]
+        else $r
+        end
+    )
     | [.[] | select(((.user.login | ascii_downcase) as $login | $approvers | index($login) != null) and .state == "APPROVED" and .commit_id == $sha)]
     | length
   ')"

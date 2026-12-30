@@ -2029,6 +2029,33 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ParamError" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/review-context:
+    get:
+      tags: [tenant]
+      operationId: getTenantReviewContext
+      summary: Resolve non-secret review configuration for local reviews (tenant member).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - name: owner
+          in: query
+          required: false
+          schema: { type: string }
+          description: Optional repository owner to include repo-scoped learnings.
+        - name: repo
+          in: query
+          required: false
+          schema: { type: string }
+          description: Optional repository name to include repo-scoped learnings.
+      responses:
+        "200":
+          description: Resolved non-secret review context (persona, skills, models, flags, approved rules, and optional repo learnings).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantReviewContextResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/knowledge/rules:
     get:
       tags: [tenant]
@@ -4928,7 +4955,7 @@ components:
         Details: { type: string }
     AuditTargetType:
       type: string
-      enum: [config, feedback, rerun, install, tenant, platform]
+      enum: [config, feedback, rerun, install, tenant, platform, provision]
       description: The action namespace — the action's first dotted segment.
     KpiBlock:
       type: object
@@ -6586,6 +6613,28 @@ components:
       properties:
         approved: { type: array, items: { $ref: "#/components/schemas/MinedRule" } }
         candidates: { type: array, items: { $ref: "#/components/schemas/MinedRule" } }
+    TenantReviewContextResponse:
+      type: object
+      required: [tenant_id, approved_mined_rules]
+      properties:
+        tenant_id: { type: string }
+        persona_json: { type: string }
+        persona_addendum_json: { type: string }
+        persona_slug: { type: string }
+        skills_json: { type: string }
+        skill_quota: { type: string }
+        skills_tier_min: { type: string }
+        default_skill_set_json: { type: string }
+        custom_skills_json: { type: string }
+        packet_set_json: { type: string }
+        models_json: { type: string }
+        model_routing_json: { type: string }
+        pr_type_experts_json: { type: string }
+        feature_flags_json: { type: string }
+        approved_mined_rules:
+          type: array
+          items: { $ref: "#/components/schemas/MinedRule" }
+        repo_learnings: { $ref: "#/components/schemas/RepoLearning" }
     RiskArea:
       type: object
       required: [owner, repo, path, line_start, line_end, fixing_pr, bug_kind, severity_at_fix, created_at]

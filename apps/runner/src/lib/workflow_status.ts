@@ -4,6 +4,7 @@ import { updateStatusChecklist } from "./github.ts";
 import { shortSha } from "./security.ts";
 import type { ChecklistUpdates } from "./checklist.ts";
 import { lensContributed } from "./lens_telemetry.ts";
+import { realFailedExperts } from "./empty_panel.ts";
 import type { Ctx, Deps, Stage, State } from "../types.ts";
 
 export async function recordStageVerdict(
@@ -276,7 +277,9 @@ function planChecklistUpdate(state: State): ChecklistUpdates {
 }
 
 function dispatchChecklistUpdate(state: State): ChecklistUpdates {
-  const failedCount = (state.failedExperts || []).length;
+  // BOOP-1671: the partial mechanical-gate reason is a coverage marker,
+  // not a failed lens — the security-capable lenses that ran are in `ran`.
+  const failedCount = realFailedExperts(state.failedExperts).length;
   const ran = (state.lensTelemetry || [])
     // A failed attempt's spend row is on this list too; the lens
     // did not run, and the failed count below says so.

@@ -6,11 +6,13 @@
   },
   "include": [
     "scripts/review.ts",
-    "src/local-cli/**/*.ts"
+    "src/local-cli/**/*.ts",
+    "src/cli/**/*.ts"
   ],
   "exclude": [
     "node_modules",
     "dist",
-    "src/local-cli/**/*.test.ts"
+    "src/local-cli/**/*.test.ts",
+    "src/cli/**/*.test.ts"
   ]
 }

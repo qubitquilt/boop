@@ -72,6 +72,7 @@ type SkillIndexEntry = {
   description: string;
   effort: number;
   bucket: string;
+  riskTags: string[];
   file: string;
 };
 
@@ -117,6 +118,10 @@ function deriveIndex(): SkillIndexEntry[] {
       description: fm.description,
       effort: Number(fm.effort ?? 1),
       bucket: fm.bucket || "pattern",
+      riskTags: (fm.risk_tags ?? "")
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
       file,
     };
   });
@@ -192,7 +197,7 @@ test("skill_index.gen.ts matches review/*.md frontmatter", () => {
   // rather than silently passing.
   for (const s of derived) {
     const entryLine = committed.includes(
-      `{ name: ${JSON.stringify(s.name)}, description: ${JSON.stringify(s.description)}, effort: ${s.effort}, bucket: ${JSON.stringify(s.bucket)}, file: ${JSON.stringify(s.file)} },`,
+      `{ name: ${JSON.stringify(s.name)}, description: ${JSON.stringify(s.description)}, effort: ${s.effort}, bucket: ${JSON.stringify(s.bucket)}, riskTags: ${JSON.stringify(s.riskTags)}, file: ${JSON.stringify(s.file)} },`,
     );
     assert.ok(
       entryLine,

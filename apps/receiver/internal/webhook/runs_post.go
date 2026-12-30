@@ -16,6 +16,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -56,7 +57,7 @@ type telemetryPayloadShape struct {
 	LensRows    int
 	EmptyLenses int
 	EmptyModels int
-	Stage       string
+	StageEmpty  bool
 }
 
 func (s telemetryPayloadShape) LogValue() slog.Value {
@@ -70,8 +71,39 @@ func (s telemetryPayloadShape) LogValue() slog.Value {
 		slog.Int("lens_rows", s.LensRows),
 		slog.Int("empty_lenses", s.EmptyLenses),
 		slog.Int("empty_models", s.EmptyModels),
-		slog.String("stage", s.Stage),
+		slog.Bool("stage_empty", s.StageEmpty),
 	)
+}
+
+// telemetryMaxBodyBytes caps every runner telemetry POST body at 64 KiB
+// (matches dispatchMaxBodyBytes and planMaxBodyBytes). One ceiling and one
+// decoder keep the enforced limit and the reason reported in a 413 in sync.
+const telemetryMaxBodyBytes = 1 << 16 // 64 KiB
+
+// decodeTelemetryBody decodes one runner telemetry POST body under the shared
+// ceiling. An oversize body is not malformed JSON: "bad json" sends the
+// caller looking at the wrong thing, so it is rejected as 413 with the limit
+// taken from *http.MaxBytesError rather than a hand-written size. On any
+// rejection it logs through telemetryReject and returns false; the caller
+// returns immediately. strict preserves the stats endpoint's
+// DisallowUnknownFields.
+func (h *Handler) decodeTelemetryBody(w http.ResponseWriter, r *http.Request, kind string, into any, strict bool) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, telemetryMaxBodyBytes))
+	if strict {
+		dec.DisallowUnknownFields()
+	}
+	if err := dec.Decode(into); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			h.telemetryReject(w, r, http.StatusRequestEntityTooLarge,
+				fmt.Sprintf("%s payload too large (max %d KiB)", kind, tooLarge.Limit/1024),
+				telemetryPayloadShape{}, err)
+			return false
+		}
+		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", telemetryPayloadShape{}, err)
+		return false
+	}
+	return true
 }
 
 // telemetryReject logs every non-2xx from a runner telemetry POST
@@ -166,8 +198,7 @@ func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body telemetryRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", telemetryPayloadShape{}, err)
+	if !h.decodeTelemetryBody(w, r, "telemetry", &body, false) {
 		return
 	}
 	shape := telemetryPayloadShape{
@@ -267,14 +298,13 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body statusRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", telemetryPayloadShape{}, err)
+	if !h.decodeTelemetryBody(w, r, "status", &body, false) {
 		return
 	}
 	shape := telemetryPayloadShape{
-		Decoded:  true,
-		HasError: body.Error != "",
-		Stage:    body.Stage,
+		Decoded:    true,
+		HasError:   body.Error != "",
+		StageEmpty: body.Stage == "",
 	}
 	st, ok := parseRunStage(body.Stage)
 	if !ok {
@@ -447,11 +477,10 @@ func (h *Handler) RecordStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body stageRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", shape, err)
+	if !h.decodeTelemetryBody(w, r, "stage", &body, false) {
 		return
 	}
-	shape = telemetryPayloadShape{Decoded: true, Stage: body.Stage}
+	shape = telemetryPayloadShape{Decoded: true, StageEmpty: body.Stage == ""}
 	if body.Stage == "" {
 		h.telemetryReject(w, r, http.StatusBadRequest, "stage is required", shape, nil)
 		return
@@ -500,7 +529,10 @@ func (h *Handler) RecordStage(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := h.store.UpsertRunStage(r.Context(), stage); err != nil {
 		if errors.Is(err, sql.ErrNoRows) || isForeignKeyError(err) {
-			h.logger.Info("record stage: run not yet persisted, runner should retry on next stage", "run", id, "stage", body.Stage)
+			// body.Stage is runner-supplied and bounded only by
+			// telemetryMaxBodyBytes, so log a value-free flag (#1677).
+			h.logger.Info("record stage: run not yet persisted, runner should retry on next stage",
+				"run", id, "stage_empty", body.Stage == "")
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
@@ -617,8 +649,7 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body lensTelemetryBatchRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", shape, err)
+	if !h.decodeTelemetryBody(w, r, "lens telemetry", &body, false) {
 		return
 	}
 	shape.Decoded = true
@@ -756,11 +787,8 @@ func (h *Handler) RecordRunStats(w http.ResponseWriter, r *http.Request) {
 		h.telemetryReject(w, r, http.StatusUnauthorized, "unauthorized", shape, nil)
 		return
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
-	dec.DisallowUnknownFields()
 	var body runStatsRequest
-	if err := dec.Decode(&body); err != nil {
-		h.telemetryReject(w, r, http.StatusBadRequest, "bad json", shape, err)
+	if !h.decodeTelemetryBody(w, r, "stats", &body, true) {
 		return
 	}
 	shape = telemetryPayloadShape{Decoded: true}

@@ -42,6 +42,19 @@ const TENANT_ROUTE = /^\/t\/([^/]+)\//;
 /** WCAG 2.0/2.1 A and AA rules — the rendered contrast and structure floor. */
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
+/**
+ * Returns true when `htmlClass` contains the "dark" theme class.
+ * Uses token split to avoid substring false positives (e.g. "darkness").
+ */
+function hasDarkClass(htmlClass) {
+  return htmlClass.split(/\s+/).includes("dark");
+}
+
+// Playwright's `waitForFunction` evaluates a stringified function in the
+// page context without capturing Node-side closures, so the wait reuses
+// the single predicate via its source text.
+const HAS_DARK_CLASS_EXPR = `(${hasDarkClass.toString()})(document.documentElement.className)`;
+
 function formatViolations(violations) {
   return violations
     .map((v) => {
@@ -70,13 +83,6 @@ export default class Axe extends Helper {
       throw new Error(`unknown axe theme "${theme}"`);
     }
 
-    // next-themes reads localStorage before painting; an init script sets
-    // the preference before its blocking script runs, so the requested
-    // theme is active on the very first frame of every route.
-    await page.addInitScript((chosen) => {
-      localStorage.setItem("theme", chosen);
-    }, theme);
-
     const tenant = TENANT_ROUTE.exec(route.path);
     if (tenant?.[1]) {
       await signInTenantOn(playwright, decodeURIComponent(tenant[1]));
@@ -95,13 +101,40 @@ export default class Axe extends Helper {
       );
     }
 
+    // Use the app's own toggle to reach the requested theme, so a
+    // regression in the toggle or its next-themes wiring fails the
+    // gate rather than being bypassed by a pre-loaded localStorage
+    // value. Persistence across reload is verified separately by the
+    // styling test; this gate covers the rendered contrast floor.
+    const htmlClass = await page.evaluate(() => document.documentElement.className);
+    if ((theme === "dark") !== hasDarkClass(htmlClass)) {
+      const toggle = page.locator('[data-testid="boop-theme-toggle"]');
+      let timeoutErr;
+      try {
+        await toggle.waitFor({ state: "visible", timeout: 10000 });
+        await toggle.click();
+        await page.waitForFunction(
+          `${HAS_DARK_CLASS_EXPR} === ${theme === "dark"}`,
+          undefined,
+          { timeout: 10000 },
+        );
+      } catch (err) {
+        timeoutErr = err;
+      }
+      if (timeoutErr) {
+        throw new Error(
+          `${route.name}: toggle or class flip timed out in the ${theme} theme: ${timeoutErr.message}`,
+        );
+      }
+    }
+
     const observed = await page.evaluate(() => ({
       htmlClass: document.documentElement.className,
       bgTokenValue: getComputedStyle(document.documentElement)
         .getPropertyValue("--boop-bg")
         .trim(),
     }));
-    const isDark = observed.htmlClass.split(/\s+/).includes("dark");
+    const isDark = hasDarkClass(observed.htmlClass);
     if ((theme === "dark") !== isDark) {
       throw new Error(
         `${route.name}: asked for the ${theme} theme, but <html> class is "${observed.htmlClass}"`,

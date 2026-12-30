@@ -363,9 +363,25 @@ func TestAdminAPI_AuditFiltersOrdering(t *testing.T) {
 		t.Errorf("target_type filter = %+v", page.Events)
 	}
 
-	// Unknown target_type → 400 with the field named.
+	// The `provision` namespace is accepted and filters provision.* rows.
+	code, body = tenantAPIGet(t, srv, pa, "/api/admin/audit?target_type=provision")
+	if code != http.StatusOK {
+		t.Fatalf("provision target_type: status = %d; body=%s", code, body)
+	}
+	if err := json.Unmarshal([]byte(body), &page); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(page.Events) != 0 {
+		t.Errorf("provision target_type filter = %+v", page.Events)
+	}
+	if !store.ValidAuditTargetType("provision") {
+		t.Error("ValidAuditTargetType must accept provision")
+	}
+
+	// Unknown target_type → 400 naming the full accepted vocabulary.
 	code, body = tenantAPIGet(t, srv, pa, "/api/admin/audit?target_type=galaxy")
-	if code != http.StatusBadRequest || !strings.Contains(body, "target_type") {
+	if code != http.StatusBadRequest ||
+		!strings.Contains(body, "must be one of: config, feedback, rerun, install, tenant, platform, provision") {
 		t.Errorf("unknown target_type: status = %d, body=%s", code, body)
 	}
 

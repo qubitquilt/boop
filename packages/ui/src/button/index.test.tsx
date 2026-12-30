@@ -81,7 +81,14 @@ describe("Button loading state", () => {
     expect(node).toContain("Working…");
     expect(node).not.toContain(">Refresh<");
 
-    for (const empty of ["", "   ", undefined, null] as const) {
+    for (const empty of [
+      "",
+      "   ",
+      undefined,
+      null,
+      [],
+      <></>,
+    ] as const) {
       const html = renderToStaticMarkup(
         <Button loading loadingLabel={empty}>
           Refresh
@@ -89,6 +96,44 @@ describe("Button loading state", () => {
       );
       expect(html).toContain(">Refresh<");
     }
+  });
+
+  test("falls back to children for array with only empty elements", () => {
+    const html = renderToStaticMarkup(
+      <Button loading loadingLabel={[<span key="1"></span>, <span key="2"></span>]}>
+        Save
+      </Button>,
+    );
+    expect(html).toContain(">Save<");
+    expect(html).toContain('aria-busy="true"');
+  });
+
+  test("keeps elements that name themselves or render their own content", () => {
+    const Spinner = () => <svg aria-label="Saving" />;
+    for (const loadingLabel of [
+      <img key="img" alt="Saving" src="/spinner.png" />,
+      <span key="aria" aria-label="Working" />,
+      <Spinner key="component" />,
+    ]) {
+      const html = renderToStaticMarkup(
+        <Button loading loadingLabel={loadingLabel}>
+          Save
+        </Button>,
+      );
+      expect(html).not.toContain(">Save<");
+      expect(html).toContain('aria-busy="true"');
+    }
+  });
+
+  test("uses the array label when any array element has text", () => {
+    const html = renderToStaticMarkup(
+      <Button loading loadingLabel={[<span key="1"></span>, <span key="2">Working…</span>]}>
+        Save
+      </Button>,
+    );
+    expect(html).toContain(">Working…<");
+    expect(html).not.toContain(">Save<");
+    expect(html).toContain('aria-busy="true"');
   });
 
   test("still disables explicitly disabled buttons", () => {

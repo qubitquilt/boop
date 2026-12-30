@@ -926,10 +926,16 @@ export type Ctx = {
   // in the same breath as a successful seed, so the prompt and the
   // tool can never disagree.
   learningsAvailable?: boolean;
+  // Preloaded repo learnings for local reviews using remote tenant context.
+  // When set (including null for "checked remote and none existed"),
+  // fetchRepoLearnings returns it directly without needing dashboard creds.
+  preloadedLearnings?: { body: string; revision: number } | null;
   // BOOP-324: pre-rendered approved mined rules block. Set by the
   // `mined-rules` sub-stage when the tenant has the flag on. Read
   // by experts and narrator.
   minedRulesBlock?: string;
+  // Preloaded approved mined rules for local reviews using remote tenant context.
+  preloadedMinedRules?: import("./lib/mined_rules.ts").ApprovedMinedRule[];
   // BOOP-325: the team's prior verdict per finding, keyed by the
   // runner's per-run finding id. Set by the `relevance-provenance`
   // sub-stage, which runs BEFORE meta-review because the validator

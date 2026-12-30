@@ -8,8 +8,16 @@ set -euo pipefail
 : "${SONAR_HOST_URL:?SONAR_HOST_URL is required}"
 : "${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
 
+# The prereqs step installs both; check here, next to the code that
+# consumes them, so a missing tool is named before anything is written
+# to the job summary.
+for tool in curl jq; do
+  command -v "${tool}" >/dev/null 2>&1 \
+    || { echo "::error::${tool} is required for the Sonar quality-gate report" >&2; exit 1; }
+done
+
 project_key="$(sed -n 's/^sonar\.projectKey=//p' sonar-project.properties | head -n 1)"
-[ -n "${project_key}" ] || { echo "sonar.projectKey missing from sonar-project.properties" >&2; exit 1; }
+[ -n "${project_key}" ] || { msg="sonar.projectKey missing from sonar-project.properties"; echo "::error::${msg}" >&2; echo "${msg}" >> "${GITHUB_STEP_SUMMARY}"; exit 1; }
 host="${SONAR_HOST_URL%/}"
 
 sonar_get() {
@@ -25,7 +33,7 @@ sonar_get() {
 } >> "${GITHUB_STEP_SUMMARY}"
 
 status_json="$(sonar_get "/api/qualitygates/project_status?projectKey=${project_key}")" \
-  || { echo "::warning::Could not read quality gate status from SonarQube" >&2; exit 0; }
+  || { msg="Could not read quality gate status from SonarQube (host=${host}, projectKey=${project_key})"; echo "::error::${msg}" >&2; echo "${msg}" >> "${GITHUB_STEP_SUMMARY}"; exit 1; }
 
 {
   echo "#### Gate conditions"
@@ -41,7 +49,7 @@ printf '%s\n' "${status_json}" | jq '.projectStatus | {status, conditions}'
 # not accept inNewCodePeriod.
 issues_json="$(sonar_get "/api/issues/search?projectKeys=${project_key}&resolved=false&inNewCodePeriod=true&ps=100")" \
   || issues_json="$(sonar_get "/api/issues/search?projectKeys=${project_key}&resolved=false&ps=100")" \
-  || { echo "::warning::Could not read open issues from SonarQube" >&2; exit 0; }
+  || { msg="Could not read open issues from SonarQube (host=${host}, projectKey=${project_key})"; echo "::error::${msg}" >&2; echo "${msg}" >> "${GITHUB_STEP_SUMMARY}"; exit 1; }
 
 {
   echo "#### Open issues (new code where available)"

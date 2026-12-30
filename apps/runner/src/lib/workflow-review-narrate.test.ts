@@ -349,6 +349,137 @@ test("#1136: the mechanical gate degrades the review instead of approving it", a
   assert.equal(state.review.confidence, "low");
 });
 
+test("BOOP-1671: a security-relevant file in a mechanical change still runs the security-capable lenses", async () => {
+  // The BOOP-94 mechanical gate fires when isBotBump returns true.
+  // BOOP-1671: when the diff touches a security-relevant path (auth,
+  // credentials, crypto, etc.) the gate narrows the picked panel to the
+  // catalog skills that declare `risk_tags: security`, instead of
+  // skipping the panel entirely. No synthetic lens name is needed.
+  const deps = recordingDeps({
+    env: { OPENROUTER_API_KEY: "test-key", BOOP_DECISION_BOT_BUMP: "1" },
+    decide: async () => ({
+      answers: { bot_bump: { type: "noul", noul: 0.95 } },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+  const state: State = {
+    providerApiKey: "fake",
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    findings: [],
+    // A stale value already on state must never replace the picked panel.
+    dispatchedExperts: ["stale-lens"],
+  };
+  let expertsRan = 0;
+  let ranLensNames: string[] = [];
+  const panel = ["regression-hunter", "silent-fallbacks", "error-categorization"];
+  await skillDispatchSubStage(
+    {
+      ...fakeCtx,
+      scope: {
+        range: "main...head",
+        // Security-relevant file: the auth directory triggers the
+        // security lens exception even though the change overall is
+        // classified as mechanical.
+        changedFiles: ["package-lock.json", "src/auth/session.ts"],
+        crossChecked: false,
+      },
+    } as never,
+    deps as never,
+    {
+      pickExperts: () => panel,
+      runExperts: async (names: string[]) => {
+        expertsRan += 1;
+        ranLensNames = names;
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.equal(expertsRan, 1, "the security-capable lenses must run, not be skipped");
+  assert.deepEqual(
+    ranLensNames,
+    ["silent-fallbacks", "error-categorization"],
+    "only the risk-tagged lenses run; untagged lenses are suppressed by the mechanical gate",
+  );
+  assert.deepEqual(
+    state.dispatchedExperts,
+    ["silent-fallbacks", "error-categorization"],
+    "the dispatched panel is the narrowed security lens subset",
+  );
+  // A distinct reason shape: the suppressed panel is a coverage gap,
+  // not a failed lens and not an empty-panel skip.
+  assert.equal(state.failedExperts?.length, 1, "the mechanical gate still records partial coverage");
+  const marker = state.failedExperts![0]!;
+  assert.equal(marker.name, "(non-security lenses skipped by mechanical gate)");
+  assert.match(
+    String((marker.err as Error).message),
+    /mechanical change; security lens only/,
+    "the failure text distinguishes the partial mechanical skip",
+  );
+  assert.equal(
+    (marker.err as { cause?: unknown }).cause,
+    "mechanical-gate-partial",
+    "the cause distinguishes a narrowed panel from an empty one",
+  );
+
+  // When the security-capable lenses report nothing, the placeholder
+  // still describes the narrowed panel accurately, not a walkthrough-only
+  // review or a failed expert.
+  const narrate = REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!;
+  await narrate.run({ ...fakeCtx } as never, deps as never, {} as never, state as never);
+  assert.equal(state.review.confidence, "low");
+  assert.match(state.review.summary, /not an approval/i);
+  assert.match(state.review.summary, /mechanical gate narrowed the expert panel/i);
+  assert.match(state.review.summary, /security-capable lenses/i);
+  assert.doesNotMatch(state.review.summary, /expert panel did not run/i);
+  assert.doesNotMatch(state.review.summary, /walkthrough alone/i);
+  assert.doesNotMatch(state.review.summary, /dispatched experts failed/i);
+  assert.doesNotMatch(state.review.summary, /Re-trigger/i);
+  assert.doesNotMatch(state.review.summary, /Pin a different expert model/i);
+});
+
+test("BOOP-1671: the security-file check reads the full scope, past the fingerprint's 200-file cap", async () => {
+  const deps = recordingDeps({
+    env: { OPENROUTER_API_KEY: "test-key", BOOP_DECISION_BOT_BUMP: "1" },
+    decide: async () => ({
+      answers: { bot_bump: { type: "noul", noul: 0.95 } },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+  const state: State = {
+    providerApiKey: "fake",
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    findings: [],
+  };
+  const changedFiles = [
+    ...Array.from({ length: 200 }, (_, i) => `generated/file-${i}.ts`),
+    "src/auth/session.ts",
+  ];
+  let ranLensNames: string[] = [];
+  await skillDispatchSubStage(
+    {
+      ...fakeCtx,
+      scope: { range: "main...head", changedFiles, crossChecked: false },
+    } as never,
+    deps as never,
+    {
+      pickExperts: () => ["regression-hunter", "silent-fallbacks"],
+      runExperts: async (names: string[]) => {
+        ranLensNames = names;
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.deepEqual(
+    ranLensNames,
+    ["silent-fallbacks"],
+    "a risky path past the classifier's 200-name cap still keeps the security lens",
+  );
+});
+
 test("QUB-130: overrides.runNarrator wins over the placeholder when findings is empty", async () => {
   // The lib-split hook (overrides.runNarrator) is the
   // highest precedence. A test or legacy caller that

@@ -12,7 +12,7 @@ deployment runs the receiver (or your own submitter) against this
 image; mounting the pieces by hand is possible, and the table
 below is the contract that submitter must satisfy. For a local,
 receiver-free review on your own machine, use the compiled
-`boop-local` command instead (`apps/runner`, `make build-local-cli`)
+`boop` command instead (`apps/runner`, `make build-cli`)
 — it drives the same pipeline without a Job.
 
 ## Pull the image

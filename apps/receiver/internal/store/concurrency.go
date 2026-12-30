@@ -107,14 +107,22 @@ func (s *Store) SetMaxConcurrentReviews(ctx context.Context, tenantID string, n 
 	return written > 0, nil
 }
 
+// advisoryLockKey returns a 64-bit advisory lock key by hashing
+// namespace+id with FNV-1a.  Any stable 63-bit constant works —
+// the advisory lock namespace is per database.  The namespace prefix
+// keeps keys distinct across lock owners.
+func advisoryLockKey(namespace, id string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(namespace + id))
+	return int64(h.Sum64())
+}
+
 // tenantLockKey is the advisory lock key for a tenant's admission
 // check. The hash is FNV-1a over the tenant id: the key only has
 // to be stable within one database and distinct between tenants,
 // and the advisory lock namespace is per database.
 func tenantLockKey(tenantID string) int64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(tenantID))
-	return int64(h.Sum64())
+	return advisoryLockKey("tenant:", tenantID)
 }
 
 // ReserveRunWithinBudget writes the run row when the tenant is
@@ -159,9 +167,7 @@ const (
 // stackLockKey is the advisory lock key for a tenantless stack's
 // serialization check.
 func stackLockKey(stackRootKey string) int64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte("stack:" + stackRootKey))
-	return int64(h.Sum64())
+	return advisoryLockKey("stack:", stackRootKey)
 }
 
 func (s *Store) ReserveRunWithinBudget(ctx context.Context, r Run) (bool, error) {

@@ -19,9 +19,8 @@
 # source lint, so a native select, emoji/em dash, or hard-coded px/hex
 # in a style object fails here instead of in a rendered audit.
 #
-# Path-filtered: this workflow only ever reads packages/ui and the
-# three web apps' stylesheets, so a change to the receiver or the
-# runner cannot drift it.
+# Path-filtered: this workflow only ever reads packages/ui and apps/,
+# so a change to the receiver or the runner cannot drift it.
 
 name: theme-drift
 
@@ -29,9 +28,7 @@ on:
   pull_request:
     paths:
       - 'packages/ui/**'
-      - 'apps/web-admin/**'
-      - 'apps/web-tenant/**'
-      - 'apps/web-site/**'
+      - 'apps/**'
       - 'docs/design/styleguide.md'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -41,9 +38,7 @@ on:
     branches: [main]
     paths:
       - 'packages/ui/**'
-      - 'apps/web-admin/**'
-      - 'apps/web-tenant/**'
-      - 'apps/web-site/**'
+      - 'apps/**'
       - 'docs/design/styleguide.md'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'

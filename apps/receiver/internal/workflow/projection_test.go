@@ -230,7 +230,7 @@ func TestBOOP529_ReceiveTimeoutProjectsFailedWithClearError(t *testing.T) {
 	seedQueuedRunForProjection(t, ctx, st, intent, wfID)
 
 	submit := newFakeSubmitEdge(1800)
-	runner := NewRunner(submit, st)
+	runner := NewRunner(submit, st, false)
 	runner.receiveTimeout = func(int64) time.Duration { return 250 * time.Millisecond }
 	orchestrator := startOrchestratorWithRunner(t, dsn, runner)
 	defer func() { _ = orchestrator.Shutdown(ctx, 10*time.Second) }()
@@ -483,7 +483,7 @@ func TestBOOP529_TransientRunningProjectionErrorDoesNotFailLiveJob(t *testing.T)
 
 	submit := newFakeSubmitEdge(1800)
 	wrapped := &failOnceRunningStore{ReviewStore: st}
-	runner := NewRunner(submit, wrapped)
+	runner := NewRunner(submit, wrapped, false)
 	runner.logger = quietLogger()
 	orchestrator := startOrchestratorWithRunner(t, dsn, runner)
 	defer func() { _ = orchestrator.Shutdown(ctx, 10*time.Second) }()

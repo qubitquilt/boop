@@ -294,6 +294,27 @@ test("fetchRepoLearnings needs dashboard credentials", async () => {
   assert.equal(calls.length, 0);
 });
 
+test("fetchRepoLearnings returns preloadedLearnings without dashboard credentials", async () => {
+  const { fetchImpl, calls } = fakeFetch({ status: 500, body: "boom" });
+  const doc = await fetchRepoLearnings(
+    makeCtx({
+      dashboardToken: null,
+      dashboardUrl: null,
+      preloadedLearnings: { body: "# Remote\n- rule\n", revision: 7 },
+    }),
+    { ...noLog, fetchImpl },
+  );
+  assert.deepEqual(doc, { body: "# Remote\n- rule\n", revision: 7 });
+  assert.equal(calls.length, 0);
+
+  const empty = await fetchRepoLearnings(
+    makeCtx({ dashboardToken: null, dashboardUrl: null, preloadedLearnings: null }),
+    { ...noLog, fetchImpl },
+  );
+  assert.equal(empty, null);
+  assert.equal(calls.length, 0);
+});
+
 // --- heading decoration -------------------------------------------------
 //
 // parseHeadings' heading grammar moved from a lazy capture with a

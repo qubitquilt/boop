@@ -69,7 +69,7 @@ Full documentation lives in [`docs/`](./docs/README.md):
 - [docs/operations.md](./docs/operations.md) — Lease runbook, retention/backup, operator procedures.
 - [docs/secrets.md](./docs/secrets.md) — GitHub App + OpenBao wiring.
 - [docs/development.md](./docs/development.md) — local dev, build, test, debug.
-- [docs/cli.md](./docs/cli.md) — `boop` receiver CLI and `boop-local` reviewer.
+- [docs/cli.md](./docs/cli.md) — unified `boop` CLI (local reviews, `app.booppr.com`, `admin.booppr.com`).
 - [docs/design/](./docs/design/README.md) — web design: styleguide, landing, signup, tenant + admin UX. Dark + lavender across all three surfaces; tokens in `packages/ui/src/tokens.css`.
 
 ## How it works
@@ -102,8 +102,8 @@ Full documentation lives in [`docs/`](./docs/README.md):
   multi-expert pipeline through the embedded OpenCode host in-process, posts the
   result. File reads go through the
   [structural index](./docs/runner.md#structural-index-tokenade).
-- `apps/cli/` — Go single-binary client for the receiver API
-  (agent + human investigation); see [docs/cli.md](./docs/cli.md).
+- `apps/runner/src/cli/` — unified TypeScript/Bun `boop` CLI (local PR/git-diff
+  reviews + tenant and admin APIs); see [docs/cli.md](./docs/cli.md).
 - `apps/web-site`, `apps/web-tenant`, `apps/web-admin/` — the
   Next.js surfaces (public site, tenant console, admin console). All
   three render the dark + lavender system from
@@ -144,16 +144,8 @@ cd apps/runner
 make install # bun install
 make build   # bun x tsc -> dist/index.js
 make test    # node --test (all tests)
-make build-local-cli   # standalone OpenTUI reviewer -> bin/boop-local
-make install-local-cli # -> ~/.local/bin/boop-local (plus boop-review alias)
-```
-
-CLI:
-
-```sh
-cd apps/cli
-make build   # -> bin/boop
-make test    # go test ./...
+make build-cli     # unified standalone boop CLI -> bin/boop
+make install-cli   # -> ~/.local/bin/boop
 ```
 
 Web apps (pnpm workspace — do NOT run `bun install` at the root):

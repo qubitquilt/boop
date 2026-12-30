@@ -650,10 +650,10 @@ func createInitJobForTenantRepo(
 // describes a state the cluster is no longer in.
 func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, callerBranch string) (store.TenantRepo, error) {
 	if h.store == nil {
-		return store.TenantRepo{}, errors.New("onboarding: data layer disabled")
+		return store.TenantRepo{}, &provisionStepError{step: "data", err: errors.New("onboarding: data layer disabled")}
 	}
 	if h.kube == nil {
-		return store.TenantRepo{}, errors.New("onboarding: kube client not configured")
+		return store.TenantRepo{}, &provisionStepError{step: "kube", err: errors.New("onboarding: kube client not configured")}
 	}
 	if h.cfg.TargetNamespace == "" {
 		// Fail closed with the cause named, the same contract
@@ -661,7 +661,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 		// target namespace would otherwise surface as a confusing
 		// API error from the first create instead (BOOP-395
 		// review, F2).
-		return store.TenantRepo{}, errors.New("onboarding: target namespace unset")
+		return store.TenantRepo{}, &provisionStepError{step: "namespace", err: errors.New("onboarding: target namespace unset")}
 	}
 	tenant, err := h.store.GetTenant(ctx, tenantID)
 	if err != nil {
@@ -684,7 +684,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 
 	names, err := newTenantRepoResourceNames(tenantID, owner, name)
 	if err != nil {
-		return store.TenantRepo{}, err
+		return store.TenantRepo{}, &provisionStepError{step: "names", err: err}
 	}
 
 	// The identity constructor derives the tenant label once. The PVC,

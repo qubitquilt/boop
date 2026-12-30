@@ -257,7 +257,9 @@ export async function detectRepoTestCommand(
 ): Promise<string | null> {
   const base = stripTrailingChars(repoDir, "/");
   const makefile = await readOrNull(fs, `${base}/Makefile`);
-  if (makefile && makefile.split("\n").some((line) => /^test\s*:/.test(line))) {
+  // GNU Make assignment forms (`test =`, `test :=`, `test ::=`,
+  // `test :::=`) must not be mistaken for a `test:` / `test::` target.
+  if (makefile && makefile.split("\n").some((line) => /^test\s*:(?!:?[=:]?=)/.test(line))) {
     return "make test";
   }
   const pkgRaw = await readOrNull(fs, `${base}/package.json`);

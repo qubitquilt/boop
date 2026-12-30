@@ -108,6 +108,8 @@ jobs:
         run: bash .github/scripts/test-sonarqube-prereqs.sh
       - name: sonarqube-normalize-coverage contract test
         run: bash .github/scripts/test-sonarqube-normalize-coverage.sh
+      - name: sonarqube-gate-report contract test
+        run: bash .github/scripts/test-sonarqube-gate-report.sh
       - name: aee-gate-check contract test
         run: bash .github/scripts/test-aee-gate-check.sh
       - name: commit-digest-sync contract test
@@ -132,7 +134,7 @@ jobs:
           shellcheck .github/scripts/ci-board-drift-guard.sh .github/scripts/test-ci-board-drift-guard.sh
           shellcheck .github/scripts/sonarqube-config.sh .github/scripts/test-sonarqube-config.sh
           shellcheck .github/scripts/sonarqube-prereqs.sh .github/scripts/test-sonarqube-prereqs.sh
-          shellcheck .github/scripts/sonarqube-gate-report.sh
+          shellcheck .github/scripts/sonarqube-gate-report.sh .github/scripts/test-sonarqube-gate-report.sh
           shellcheck .github/scripts/sonarqube-normalize-coverage.sh .github/scripts/test-sonarqube-normalize-coverage.sh
           shellcheck .github/scripts/aee-gate-check.sh .github/scripts/test-aee-gate-check.sh
           shellcheck .github/scripts/commit-digest-sync.sh .github/scripts/test-commit-digest-sync.sh

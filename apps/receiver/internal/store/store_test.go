@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -2266,7 +2267,129 @@ func TestLensCostSummary_GroupsByLens(t *testing.T) {
 	}
 }
 
-// QUB-109: stuck-runs query selects running runs whose
+// #1658: two overlapping ReplaceLensTelemetry calls for the same
+// run must not double the per-lens totals. The serialising advisory
+// lock makes the second caller wait for the first tx to commit,
+// then it sees the first call's rows and replaces (not sums) them.
+// This test uses two separate Store instances sharing the same
+// per-test database to get real concurrency.
+func TestReplaceLensTelemetry_ConcurrentRedelivery(t *testing.T) {
+	// Use the same store for both concurrent calls so they share
+	// the same DB connection and the advisory lock actually
+	// serialises the DELETE/INSERT sequence. A second *Store on
+	// the same DSN works too, but newTestStore is simpler and
+	// guarantees the same database clone and search_path.
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	id := "boop-a-b-1-aaaaaaa"
+	if _, err := s.UpsertRun(ctx, sampleRun(id, "a", "b", 1, "aaaaaaa", StatusSucceeded, now)); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	// First delivery
+	if err := s.ReplaceLensTelemetry(ctx, id, []LensTelemetry{
+		{RunID: id, Lens: "deep", Stage: "", CostUSD: 0.05, InputTokens: 100, OutputTokens: 50, StepCount: 1},
+	}); err != nil {
+		t.Fatalf("first replace: %v", err)
+	}
+
+	// Overlapping second delivery. The serialising advisory lock
+	// makes this ReplaceLensTelemetry wait for the first tx to
+	// commit, then it replaces (not accumulates) the first call's
+	// rows, so cost_usd stays 0.05 not 0.10.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	var firstErr, secondErr error
+	go func() {
+		defer wg.Done()
+		firstErr = s.ReplaceLensTelemetry(ctx, id, []LensTelemetry{
+			{RunID: id, Lens: "deep", Stage: "", CostUSD: 0.05, InputTokens: 100, OutputTokens: 50, StepCount: 1},
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		secondErr = s.ReplaceLensTelemetry(ctx, id, []LensTelemetry{
+			{RunID: id, Lens: "deep", Stage: "", CostUSD: 0.05, InputTokens: 100, OutputTokens: 50, StepCount: 1},
+		})
+	}()
+	wg.Wait()
+	if firstErr != nil {
+		t.Fatalf("first replace: %v", firstErr)
+	}
+	if secondErr != nil {
+		t.Fatalf("second replace: %v", secondErr)
+	}
+
+	got, err := s.ListLensTelemetry(ctx, id)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d rows, want 1", len(got))
+	}
+	// The per-lens total must equal a single delivery (0.05),
+	// not the sum of both overlapping calls (0.10).
+	if math.Abs(got[0].CostUSD-0.05) > 1e-9 {
+		t.Errorf("cost_usd = %f, want 0.05 (one delivery, not two)", got[0].CostUSD)
+	}
+	if got[0].InputTokens != 100 {
+		t.Errorf("input_tokens = %d, want 100", got[0].InputTokens)
+	}
+}
+
+// #1658 exit criterion: for a run whose lens batch carries colliding
+// (lens, stage) rows, sum(lens_telemetry.cost_usd) must equal
+// telemetry.cost_usd — the per-run invariant documented at
+// LensTelemetry struct comment: "the total so the math reconciles:
+// sum(lens_telemetry.cost_usd) == telemetry.cost_usd" was previously untested.
+func TestReplaceLensTelemetry_CostEqualsTelemetry(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	id := "boop-a-b-1-aaaaaaa"
+	if _, err := s.UpsertRun(ctx, sampleRun(id, "a", "b", 1, "aaaaaaa", StatusSucceeded, now)); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	// Record the aggregate telemetry first so the FK exists.
+	totalCost := 0.08
+	if err := s.RecordTelemetry(ctx, Telemetry{
+		RunID:     id,
+		Model:     "openrouter/x",
+		CostUSD:   totalCost,
+		StepCount: 1,
+		RecordedAt: now,
+	}); err != nil {
+		t.Fatalf("record telemetry: %v", err)
+	}
+
+	// A batch with two rows that collide on (lens, stage). Their
+	// costs sum to 0.08, matching the telemetry row.
+	colliding := []LensTelemetry{
+		{RunID: id, Lens: "security", Stage: "orchestrator",
+			CostUSD: 0.03, InputTokens: 100, OutputTokens: 50, StepCount: 1},
+		{RunID: id, Lens: "security", Stage: "orchestrator",
+			CostUSD: 0.05, InputTokens: 200, OutputTokens: 100, StepCount: 2},
+	}
+	if err := s.ReplaceLensTelemetry(ctx, id, colliding); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+
+	// Verify the per-lens sum equals the telemetry cost_usd.
+	rows, err := s.ListLensTelemetry(ctx, id)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	var lensSum float64
+	for _, r := range rows {
+		lensSum += r.CostUSD
+	}
+	if math.Abs(lensSum-totalCost) > 1e-9 {
+		t.Errorf("sum(lens_telemetry.cost_usd) = %f, want %f (telemetry.cost_usd)", lensSum, totalCost)
+	}
+}
+
 // last_heartbeat_at is older than the threshold (or null).
 // A succeeded/failed run is never "stuck" even if it has
 // no heartbeat.

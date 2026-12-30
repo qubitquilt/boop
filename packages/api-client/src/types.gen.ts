@@ -1406,6 +1406,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{id}/review-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve non-secret review configuration for local reviews (tenant member). */
+        get: operations["getTenantReviewContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/knowledge/rules": {
         parameters: {
             query?: never;
@@ -3560,7 +3577,7 @@ export interface components {
          * @description The action namespace — the action's first dotted segment.
          * @enum {string}
          */
-        AuditTargetType: "config" | "feedback" | "rerun" | "install" | "tenant" | "platform";
+        AuditTargetType: "config" | "feedback" | "rerun" | "install" | "tenant" | "platform" | "provision";
         KpiBlock: {
             active_tenants: number;
             runs_today: number;
@@ -5002,6 +5019,24 @@ export interface components {
         TenantMinedRulesResponse: {
             approved: components["schemas"]["MinedRule"][];
             candidates: components["schemas"]["MinedRule"][];
+        };
+        TenantReviewContextResponse: {
+            tenant_id: string;
+            persona_json?: string;
+            persona_addendum_json?: string;
+            persona_slug?: string;
+            skills_json?: string;
+            skill_quota?: string;
+            skills_tier_min?: string;
+            default_skill_set_json?: string;
+            custom_skills_json?: string;
+            packet_set_json?: string;
+            models_json?: string;
+            model_routing_json?: string;
+            pr_type_experts_json?: string;
+            feature_flags_json?: string;
+            approved_mined_rules: components["schemas"]["MinedRule"][];
+            repo_learnings?: components["schemas"]["RepoLearning"];
         };
         RiskArea: {
             owner: string;
@@ -8696,6 +8731,37 @@ export interface operations {
                     "application/json": components["schemas"]["ParamError"];
                 };
             };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getTenantReviewContext: {
+        parameters: {
+            query?: {
+                /** @description Optional repository owner to include repo-scoped learnings. */
+                owner?: string;
+                /** @description Optional repository name to include repo-scoped learnings. */
+                repo?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resolved non-secret review context (persona, skills, models, flags, approved rules, and optional repo learnings). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantReviewContextResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };

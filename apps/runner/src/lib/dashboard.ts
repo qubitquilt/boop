@@ -818,12 +818,27 @@ async function readResponseSnippet(res: {
 }): Promise<string> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), POST_TIMEOUT_MS);
+  // Capture the method in the outer scope: property narrowing on
+  // `res.text` is reset inside an async closure (TS2722).
+  const readText = typeof res.text === "function" ? res.text : undefined;
   try {
     const text =
       res.body && typeof res.body.getReader === "function"
         ? await readBoundedBody(res.body, ac.signal)
-        : typeof res.text === "function"
-          ? await res.text()
+        : readText
+          ? await (async () => {
+              // When text() is the only available read method (body is
+              // absent), race it against the abort signal so the timeout
+              // can cancel it rather than letting a stalled text() call
+              // hold the end-of-run POST past POST_TIMEOUT_MS.
+              // readBoundedBody handles the body-present case above.
+              return await Promise.race([
+                readText(),
+                new Promise<never>((_, reject) =>
+                  ac.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
+                ),
+              ]);
+            })()
           : "";
     const trimmed = typeof text === "string" ? text.trim() : "";
     if (!trimmed) return "";
