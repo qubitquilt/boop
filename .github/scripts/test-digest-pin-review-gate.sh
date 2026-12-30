@@ -11,7 +11,9 @@
 # arm/disarm fails loud, and a failed read (PR, auto-merge state, or
 # reviews) on an armed PR disarms
 # before exiting non-zero instead of leaving the armed PR free to
-# merge an unreviewed head. The shim matches the exact argument
+# merge an unreviewed head, and an owner-lookup drift or failure
+# warns loudly without dropping the maintainer from the approver
+# set. The shim matches the exact argument
 # shapes the gate script passes (flags included) and applies the
 # script's own --jq program to its fixture, so dropping a flag or
 # changing the jq program breaks a case here instead of passing
@@ -70,11 +72,11 @@ case "$*" in
   "pr merge 1617 --disable-auto --repo qubitquilt/boop")
     exit "${STUB_MERGE_RC:-0}"
     ;;
-  "api repos/qubitquilt/boop" | "api repos/qubitquilt/boop --jq"*)
+  "api repos/qubitquilt/boop --jq .owner.login // empty")
     if [ "${STUB_OWNER_RC:-0}" -ne 0 ]; then
       exit "${STUB_OWNER_RC}"
     fi
-    fixture='{"owner":{"login":"'"${STUB_OWNER_LOGIN:-michaelruelas}"'"}}'
+    fixture='{"owner":{"login":"'"${STUB_OWNER_LOGIN-michaelruelas}"'"}}'
     all_args="$*"
     program="${all_args#*--jq }"
     printf '%s' "${fixture}" | jq -r "${program}"
@@ -94,12 +96,13 @@ fail() {
 
 # run_gate <label> <want-rc> <want-text> <head-sha> <reviews-json> <merge-rc> <armed> <args...>
 # Read-failure knobs ride in as call-prefix env (STUB_PR_RC,
-# STUB_REVIEWS_RC, STUB_ARMED_RC) and are consumed here so they
-# cannot leak into the next case.
+# STUB_REVIEWS_RC, STUB_ARMED_RC, STUB_OWNER_RC, STUB_OWNER_LOGIN)
+# and are consumed here so they cannot leak into the next case.
 run_gate() {
   local label="$1" want_rc="$2" want_text="$3" head_sha="$4" reviews_json="$5" merge_rc="$6" armed="$7"
   local pr_rc="${STUB_PR_RC:-0}" reviews_rc="${STUB_REVIEWS_RC:-0}" armed_rc="${STUB_ARMED_RC:-0}"
-  unset STUB_PR_RC STUB_REVIEWS_RC STUB_ARMED_RC
+  local owner_rc="${STUB_OWNER_RC:-0}" owner_login="${STUB_OWNER_LOGIN-michaelruelas}"
+  unset STUB_PR_RC STUB_REVIEWS_RC STUB_ARMED_RC STUB_OWNER_RC STUB_OWNER_LOGIN
   shift 7
   : > "${calls}"
   local rc=0 out
@@ -107,10 +110,18 @@ run_gate() {
     PATH="${fakebin}:${PATH}" GH_CALLS="${calls}" \
       STUB_HEAD_SHA="${head_sha}" STUB_REVIEWS_JSON="${reviews_json}" STUB_MERGE_RC="${merge_rc}" STUB_ARMED="${armed}" \
       STUB_PR_RC="${pr_rc}" STUB_REVIEWS_RC="${reviews_rc}" STUB_ARMED_RC="${armed_rc}" \
+      STUB_OWNER_RC="${owner_rc}" STUB_OWNER_LOGIN="${owner_login}" \
       bash "${SCRIPT}" "$@" 2>&1
   )" || rc=$?
+  printf '%s\n' "${out}" > "${work}/last_output"
   [ "${rc}" -eq "${want_rc}" ] || fail "${label}: expected exit ${want_rc}, got ${rc} (output: ${out})"
   [[ "${out}" == *"${want_text}"* ]] || fail "${label}: expected output containing '${want_text}', got: ${out}"
+}
+
+assert_no_warning() {
+  if grep -qF '::warning::' "${work}/last_output"; then
+    fail "$1: unexpected ::warning:: in output: $(cat "${work}/last_output")"
+  fi
 }
 
 assert_merge_armed() {
@@ -142,12 +153,44 @@ reviews_owner_approved_mixed_case='[{"user":{"login":"MichaelRuelas"},"state":"A
 reviews_codeowner_approved_upper='[{"user":{"login":"QUBIT-QUILT-AGENT"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"}]'
 reviews_owner_mixed_case_then_cr='[{"user":{"login":"MichaelRuelas"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"},{"user":{"login":"michaelruelas"},"state":"CHANGES_REQUESTED","commit_id":"'${HEAD_SHA}'"}]'
 
-# E1: Owner login is resolved from the API at startup. The constant
-# is used as fallback. When they match, no warning and owner is a
-# qualifying approver (michaelruelas) so check mode arms.
-STUB_OWNER_LOGIN="michaelruelas" run_gate "check owner resolved matches fallback" 0 "Auto-merge enabled for PR #${PR}." \
+# E1a: Owner login is resolved at startup via the exact --jq program;
+# when it matches the configured maintainer there is no drift warning
+# and the maintainer's approval arms in check mode.
+STUB_OWNER_LOGIN="michaelruelas" run_gate "check owner resolved matches constant" 0 "Auto-merge enabled for PR #${PR}." \
   "${HEAD_SHA}" "${reviews_owner_approved}" 0 false check "${REPO}" "${PR}"
-assert_merge_armed "check owner resolved matches fallback"
+assert_no_warning "check owner resolved matches constant"
+grep -qF "api repos/${REPO} --jq .owner.login // empty" "${calls}" \
+  || fail "check owner resolved matches constant: missing exact owner --jq API call (calls: $(cat "${calls}"))"
+assert_merge_armed "check owner resolved matches constant"
+
+# E1b (B1): for qubitquilt/boop the API owner is the owning org, not
+# the maintainer. The drift warning names both values, but the static
+# approver set stays intact and @michaelruelas still arms in both
+# check and arm mode (the #1629 regression the review flagged).
+STUB_OWNER_LOGIN="qubitquilt" run_gate "check org owner drift keeps maintainer" 0 "Auto-merge enabled for PR #${PR}." \
+  "${HEAD_SHA}" "${reviews_owner_approved}" 0 false check "${REPO}" "${PR}"
+grep -qF "::warning::Resolved repo owner '@qubitquilt' differs from configured maintainer '@michaelruelas'" "${work}/last_output" \
+  || fail "check org owner drift keeps maintainer: missing drift warning: $(cat "${work}/last_output")"
+assert_merge_armed "check org owner drift keeps maintainer"
+
+STUB_OWNER_LOGIN="qubitquilt" run_gate "arm org owner drift keeps maintainer" 0 "Auto-merge enabled for PR #${PR}." \
+  "${HEAD_SHA}" "${reviews_none}" 0 false arm "${REPO}" "${PR}" "${HEAD_SHA}" "${REPO_OWNER}"
+assert_merge_armed "arm org owner drift keeps maintainer"
+
+# E1c: a failed owner lookup warns loudly instead of disappearing,
+# while the configured maintainer remains a qualifying approver.
+STUB_OWNER_RC=1 run_gate "check owner lookup fails warns" 0 "Auto-merge enabled for PR #${PR}." \
+  "${HEAD_SHA}" "${reviews_owner_approved}" 0 false check "${REPO}" "${PR}"
+grep -qF "::warning::Could not read owner of '${REPO}'" "${work}/last_output" \
+  || fail "check owner lookup fails warns: missing lookup warning: $(cat "${work}/last_output")"
+assert_merge_armed "check owner lookup fails warns"
+
+# E1d: an empty owner answer also warns loudly and keeps the pin.
+STUB_OWNER_LOGIN="" run_gate "check owner lookup empty warns" 0 "Auto-merge enabled for PR #${PR}." \
+  "${HEAD_SHA}" "${reviews_owner_approved}" 0 false check "${REPO}" "${PR}"
+grep -qF "::warning::Empty owner login from gh api repos/${REPO}" "${work}/last_output" \
+  || fail "check owner lookup empty warns: missing empty-owner warning: $(cat "${work}/last_output")"
+assert_merge_armed "check owner lookup empty warns"
 
 # E3: Owner approval followed by COMMENTED: approval persists (not erased).
 reviews_owner_approved_then_commented='[{"user":{"login":"michaelruelas"},"state":"APPROVED","commit_id":"'${HEAD_SHA}'"},{"user":{"login":"michaelruelas"},"state":"COMMENTED","commit_id":"'${HEAD_SHA}'"}]'
