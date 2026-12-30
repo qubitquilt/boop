@@ -38,9 +38,11 @@ var ErrReviewWorkflowNotFound = errors.New("review workflow not found")
 type ReviewEnqueuer interface {
 	EnqueueReview(ctx context.Context, workflowID string, intent ReviewIntent) (string, error)
 	// CancelReview stops a run's durable review workflow. It is what
-	// frees the review queue's partition slot: the queue runs one
-	// review per tenant/repo, and a workflow parked on its terminal
-	// receive holds that slot until it is canceled or times out.
+	// frees the review queue's partition slot: the queue runs up to
+	// the mode's partition concurrency (1 in shared mode,
+	// ReviewPartitionConcurrency in isolated mode) per tenant/repo
+	// partition, and a workflow parked on its terminal receive holds
+	// one of those slots until it is canceled or times out.
 	//
 	// It returns ErrReviewWorkflowNotFound when the id names no
 	// workflow, and another error when DBOS could not be reached or
