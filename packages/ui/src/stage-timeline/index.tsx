@@ -193,13 +193,15 @@ function groupKey(stage: StageTimelineStage): string {
 
 /**
  * Group scoped sub-stages under their matching macro stage (`macro.stage === sub.scope`).
- * Orphan sub-stages (whose scope has no matching macro row) stay top-level so no
+ * Orphan sub-stages (whose scope has no matching macro row) stay top-level at
+ * their recorded index so row order matches the shared time axis and no
  * recorded stage is ever dropped.
  */
 export function groupStagesHierarchy(stages: StageTimelineStage[]): StageHierarchyGroup[] {
+  const macroNames = new Set(stages.filter((s) => !s.scope).map((s) => s.stage));
   const macroByName = new Map<string, StageHierarchyGroup>();
   const groups: StageHierarchyGroup[] = [];
-  const pendingChildren: StageTimelineStage[] = [];
+  const children: StageTimelineStage[] = [];
 
   for (const stage of stages) {
     if (!stage.scope) {
@@ -208,17 +210,17 @@ export function groupStagesHierarchy(stages: StageTimelineStage[]): StageHierarc
       if (!macroByName.has(stage.stage)) {
         macroByName.set(stage.stage, entry);
       }
+    } else if (macroNames.has(stage.scope)) {
+      children.push(stage);
     } else {
-      pendingChildren.push(stage);
+      groups.push({ stage, children: [] });
     }
   }
 
-  for (const child of pendingChildren) {
+  for (const child of children) {
     const parent = child.scope ? macroByName.get(child.scope) : undefined;
     if (parent) {
       parent.children.push(child);
-    } else {
-      groups.push({ stage: child, children: [] });
     }
   }
 

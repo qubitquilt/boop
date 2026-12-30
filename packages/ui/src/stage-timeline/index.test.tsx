@@ -223,6 +223,28 @@ describe("stage timeline", () => {
     expect(groups[2]?.children).toEqual([]);
   });
 
+  test("groupStagesHierarchy inserts orphan sub-stages at their recorded index and nests forward-referenced children", () => {
+    const groups = groupStagesHierarchy([
+      stage({ stage: "clone", status: "passed" }),
+      stage({ stage: "early-orphan", scope: "missing-macro", status: "passed" }),
+      stage({ stage: "select", scope: "sniff", status: "passed" }),
+      stage({ stage: "sniff", status: "passed" }),
+      stage({ stage: "late-orphan", scope: "another-missing", status: "passed" }),
+      stage({ stage: "summary", status: "passed" }),
+    ]);
+
+    expect(groups.map((g) => g.stage.stage)).toEqual([
+      "clone",
+      "early-orphan",
+      "sniff",
+      "late-orphan",
+      "summary",
+    ]);
+    expect(groups[2]?.children.map((c) => c.stage)).toEqual(["select"]);
+    expect(groups[1]?.children).toEqual([]);
+    expect(groups[3]?.children).toEqual([]);
+  });
+
   test("StageTimeline collapses passed sub-stages by default, auto-expands failed ones, and shows summary metrics", () => {
     const collapsedHtml = renderToStaticMarkup(
       <StageTimeline

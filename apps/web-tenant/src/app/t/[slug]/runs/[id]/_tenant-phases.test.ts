@@ -158,6 +158,21 @@ describe("buildTenantTimelineSummary", () => {
     expect(summary.headline).toBe("Completed in 2m 0s");
   });
 
+  test("marks only the phase owning the active stage current when earlier phases have no rows", () => {
+    const summary = buildTenantTimelineSummary({
+      status: "running",
+      stages: [
+        stage({ stage: "sniff", status: "running", started_at: "2026-09-01T12:00:00Z", ended_at: undefined, duration_ms: undefined }),
+      ],
+      waypoints: [],
+      now: Date.parse("2026-09-01T12:00:30Z"),
+    });
+
+    expect(summary.headline).toBe("Analyzing: in progress");
+    expect(summary.phases.filter((p) => p.state === "current").map((p) => p.key)).toEqual(["analyzing"]);
+    expect(summary.phases.find((p) => p.key === "preparing")?.state).toBe("pending");
+  });
+
   test("generalizes unknown future stage ids into Analyzing without leaking them", () => {
     const summary = buildTenantTimelineSummary({
       status: "running",
@@ -166,6 +181,9 @@ describe("buildTenantTimelineSummary", () => {
     });
 
     expect(summary.phases.find((p) => p.key === "analyzing")?.state).toBe("current");
+    expect(summary.phases.filter((p) => p.state === "current").map((p) => p.key)).toEqual(["analyzing"]);
+    expect(summary.phases.find((p) => p.key === "preparing")?.state).toBe("pending");
+    expect(summary.headline).toBe("Analyzing: in progress");
     const serialized = JSON.stringify(summary);
     expect(serialized).not.toContain("secret-internal-step-xyz");
   });

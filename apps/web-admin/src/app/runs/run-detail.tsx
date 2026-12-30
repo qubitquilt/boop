@@ -245,11 +245,15 @@ export function StagesPanel({
     >
       <div className="flex flex-col gap-6">
         {lifecycle.waypoints.length > 0 ? (
-          <section aria-label="Run lifecycle">
-            <h3 className="m-0 mb-2 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+          <section aria-labelledby="run-lifecycle-heading">
+            <h3
+              id="run-lifecycle-heading"
+              className="m-0 mb-2 text-[11px] font-medium tracking-wider text-muted-foreground uppercase"
+            >
               Run lifecycle
             </h3>
             <RunLifecycleStrip
+              ariaLabel="Run lifecycle waypoints"
               waypoints={lifecycle.waypoints}
               now={now ?? undefined}
               showPayload

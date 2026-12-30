@@ -32,7 +32,7 @@ type TabKey = "overview" | "stages" | "telemetry" | "artifacts" | "log";
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: "overview", label: "Overview" },
-  { key: "stages", label: "Stages" },
+  { key: "stages", label: "Timeline" },
   { key: "telemetry", label: "Telemetry" },
   { key: "artifacts", label: "Artifacts" },
   { key: "log", label: "Log" },
@@ -131,7 +131,7 @@ export function RunDetailLive({ initial }: { initial: AdminRunWithDiagnostics })
       {/* BOOP-478: the panel id the Tabs bar's aria-controls points at. */}
       <div id={`boop-tabpanel-${tab}`} role="tabpanel" aria-labelledby={`boop-tab-${tab}`}>
         {tab === "overview" ? (
-        <OverviewPanel run={run} duration={duration} onOpenStages={() => setTab("stages")} />
+        <OverviewPanel run={run} duration={duration} onOpenTimeline={() => setTab("stages")} />
       ) : null}
         {tab === "stages" ? <StagesPanel run={run} paused={paused} /> : null}
         {tab === "telemetry" ? <TelemetryPanel run={run} /> : null}
@@ -167,11 +167,11 @@ function Stat({ label, value }: { label: string; value: string }) {
 function OverviewPanel({
   run,
   duration,
-  onOpenStages,
+  onOpenTimeline,
 }: {
   run: AdminRunWithDiagnostics;
   duration: number | null;
-  onOpenStages: () => void;
+  onOpenTimeline: () => void;
 }) {
   const t = run.telemetry;
   return (
@@ -191,10 +191,10 @@ function OverviewPanel({
         <div className="mt-6">
           <button
             type="button"
-            onClick={onOpenStages}
+            onClick={onOpenTimeline}
             className="cursor-pointer border-0 bg-transparent p-0 text-xs text-primary hover:underline"
           >
-            Open the stage waterfall →
+            Open the timeline →
           </button>
         </div>
       ) : null}

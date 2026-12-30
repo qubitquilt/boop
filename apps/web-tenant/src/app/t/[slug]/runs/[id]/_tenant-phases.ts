@@ -97,6 +97,24 @@ function pickPreferredStages(stages: StageTimelineStage[]): StageTimelineStage[]
   return macro.length > 0 ? macro : stages;
 }
 
+/**
+ * Whether any phase owns stages whose own state will be current (active or
+ * unfinished). The empty-phase fallback must not mark an earlier phase
+ * current when a later phase already owns the active stage.
+ */
+function hasStageOwnedCurrent(
+  bucketed: Record<WorkPhaseKey, StageTimelineStage[]>,
+): boolean {
+  return WORK_PHASE_ORDER.some((key) => {
+    const preferred = pickPreferredStages(bucketed[key]);
+    return (
+      preferred.length > 0 &&
+      !preferred.some((s) => s.status === "failed") &&
+      !preferred.every((s) => s.status === "passed")
+    );
+  });
+}
+
 function computePhaseBounds(
   stages: StageTimelineStage[],
   state: TenantPhaseState,
@@ -332,6 +350,7 @@ export function buildTenantTimelineSummary(input: TenantPhaseInput): TenantTimel
     publishing: "pending",
   };
 
+  const stageOwnedCurrent = hasStageOwnedCurrent(bucketed);
   let assignedFallbackCurrent = false;
   let stopped = false;
 
@@ -347,7 +366,7 @@ export function buildTenantTimelineSummary(input: TenantPhaseInput): TenantTimel
         rawStates[key] = "completed";
       } else if (status === "failed" || status === "canceled") {
         rawStates[key] = "skipped";
-      } else if (status === "running" && !assignedFallbackCurrent) {
+      } else if (status === "running" && !assignedFallbackCurrent && !stageOwnedCurrent) {
         rawStates[key] = "current";
         assignedFallbackCurrent = true;
       } else if (status === "parked" && !assignedFallbackCurrent && stages.length === 0) {
