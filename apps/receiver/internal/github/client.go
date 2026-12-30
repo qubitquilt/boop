@@ -375,15 +375,6 @@ var priorReviewHeaderRegex = regexp.MustCompile(`(?m)^##\s+(?:🐾\s+Boop's\s+|B
 //	<!-- boop-head-sha: 87bcc09...full 40- or 64-char sha... -->
 var priorReviewHeadSHARegex = regexp.MustCompile(`<!--\s*boop-head-sha:\s*([0-9a-f]{7,64})\s*-->`)
 
-// priorReviewDegradedMarkerRegex matches the hidden marker the runner
-// stamps beside boop-head-sha when a summary did not complete (BOOP-1128).
-// Such a summary is still a prior attempt for #N numbering, but it must
-// not anchor the next review's delta: the next review has to cover the
-// range the degraded run never actually reviewed.
-//
-//	<!-- boop-review-degraded: <reason> -->
-var priorReviewDegradedMarkerRegex = regexp.MustCompile(`<!--\s*boop-review-degraded:`)
-
 // DegradedMarkerPrefix is the wire-format prefix for the hidden
 // completeness marker the runner stamps beside boop-head-sha when a
 // summary did not complete (BOOP-1128). Kept in sync with
@@ -395,6 +386,21 @@ const DegradedMarkerPrefix = "<!-- boop-review-degraded:"
 // apps/runner/src/lib/github/markers.ts:HTML_COMMENT_CLOSE.
 const DegradedMarkerClose = "-->"
 
+// priorReviewDegradedMarkerRegex matches the hidden marker the runner
+// stamps beside boop-head-sha when a summary did not complete (BOOP-1128).
+// Such a summary is still a prior attempt for #N numbering, but it must
+// not anchor the next review's delta: the next review has to cover the
+// range the degraded run never actually reviewed. Built from
+// DegradedMarkerPrefix so the two spellings cannot drift.
+//
+//	<!-- boop-review-degraded: <reason> -->
+var priorReviewDegradedMarkerRegex = regexp.MustCompile(regexp.QuoteMeta(DegradedMarkerPrefix))
+
+// degradedMarkerDashRunRegex matches runs of two or more dashes in a
+// degraded reason, mirroring `/--+/g` in
+// apps/runner/src/lib/github/markers.ts:renderDegradedMarker.
+var degradedMarkerDashRunRegex = regexp.MustCompile(`--+`)
+
 // RenderDegradedMarker emits the hidden completeness marker for the
 // given reason, in the same wire format the runner emits.
 // Kept in sync with apps/runner/src/lib/github/markers.ts:renderDegradedMarker.
@@ -402,13 +408,9 @@ func RenderDegradedMarker(reason string) string {
 	// Sanitize: strip line breaks and > (the close-tag characters) and
 	// collapse every run of two or more dashes to "- -", since a
 	// single pass of `/--/g` on `---` would leave a trailing `--` behind.
-	safe := strings.ReplaceAll(reason, ">", " ")
-	safe = strings.NewReplacer("\r", " ", "\n", " ").Replace(safe)
-	// Collapse runs of dashes.
+	safe := strings.NewReplacer("\r", " ", "\n", " ", ">", " ").Replace(reason)
+	safe = degradedMarkerDashRunRegex.ReplaceAllString(safe, "- -")
 	safe = strings.TrimSpace(safe)
-	for strings.Contains(safe, "--") {
-		safe = strings.ReplaceAll(safe, "--", "- -")
-	}
 	if safe == "" {
 		safe = "incomplete"
 	}

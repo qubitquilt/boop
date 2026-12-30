@@ -128,6 +128,52 @@ func TestExtractPriorReviewSHA(t *testing.T) {
 	}
 }
 
+// BOOP-1128: RenderDegradedMarker is the Go-side fixture for the marker
+// the runner emits with renderDegradedMarker
+// (apps/runner/src/lib/github/markers.ts). Pin the sanitizer's escape
+// guard, dash-run collapse, and incomplete default so the wire string
+// stays byte-identical on both sides.
+func TestRenderDegradedMarker(t *testing.T) {
+	cases := []struct {
+		name   string
+		reason string
+		want   string
+	}{
+		{
+			name:   "plain prose",
+			reason: "2 failed experts",
+			want:   "<!-- boop-review-degraded: 2 failed experts -->",
+		},
+		{
+			name:   "escape guard and dash runs",
+			reason: "2 failed experts\n--> ---> ----",
+			want:   "<!-- boop-review-degraded: 2 failed experts - -  - -  - - -->",
+		},
+		{
+			name:   "dash run alone",
+			reason: "---",
+			want:   "<!-- boop-review-degraded: - - -->",
+		},
+		{
+			name:   "empty reason defaults to incomplete",
+			reason: "",
+			want:   "<!-- boop-review-degraded: incomplete -->",
+		},
+		{
+			name:   "whitespace-only reason defaults to incomplete",
+			reason: " \r\n ",
+			want:   "<!-- boop-review-degraded: incomplete -->",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := RenderDegradedMarker(c.reason); got != c.want {
+				t.Errorf("RenderDegradedMarker(%q) = %q, want %q", c.reason, got, c.want)
+			}
+		})
+	}
+}
+
 // BOOP-1128: CountPriorReviews keeps counting every prior summary for
 // #N numbering, but applies both anchor skip rules to the SHA it
 // returns for PR_PREVIOUS_HEAD_SHA.
