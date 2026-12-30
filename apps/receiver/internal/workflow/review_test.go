@@ -441,39 +441,43 @@ func TestBOOP1659_AParkedSubmissionInDBOSModeCleansUpRunAndPendingRow(t *testing
 	ctx := context.Background()
 	dsn, st := receiverDatabase(t)
 	intent := reviewIntentForTest()
+	const workflowID = "review-parked-dbos-cleanup"
 
-	// Seed the pending review the way the HTTP path does before enqueueing
-	// the workflow.
-	pending := store.PendingReview{
-		TenantID:       intent.TenantID,
-		Owner:          intent.Owner,
-		Repo:           intent.Repo,
-		PRNumber:       intent.PRNumber,
-		HeadSHA:        intent.HeadSHA,
-		BaseRef:        intent.BaseRef,
-		InstallationID: intent.InstallationID,
-	}
-	if err := st.UpsertPendingReview(ctx, pending); err != nil {
-		t.Fatalf("seed the pending review: %v", err)
-	}
+	// Seed the queued run AND the pending review the way the HTTP path
+	// does before enqueueing the workflow. Without a real runs row, the
+	// cancel write would return ErrUnknownRun and never prove the run
+	// transition this change is named for.
+	seedQueuedRunForProjection(t, ctx, st, intent, workflowID)
 
 	// The submit edge returns ErrSubmissionParked, the way a held Lease
 	// or a tenant-budget denial does.
 	parkErr := fmt.Errorf("submit intent: the review is parked (lease): %w", webhook.ErrSubmissionParked)
 	fakeSubmit := &fakeSubmitEdgeThatParks{err: parkErr}
 
-	// Use the real store so ParkedCleanup (which calls DeletePendingReview
-	// on the real DB) actually removes the pending row.
+	// Use the real store so ParkedCleanup actually transitions the run
+	// and removes the pending row in the real DB.
 	orchestrator := startReviewOrchestratorDBOS(t, dsn, fakeSubmit, st)
 	defer func() { _ = orchestrator.Shutdown(ctx, 10*time.Second) }()
 
-	handle := enqueueReview(t, orchestrator, "review-parked-dbos-cleanup", intent)
+	handle := enqueueReview(t, orchestrator, workflowID, intent)
 	outcome, err := handle.GetResult(dbos.WithHandleTimeout(30 * time.Second))
 	if err != nil {
 		t.Fatalf("a parked submission must end the workflow cleanly: %v", err)
 	}
 	if outcome != (TerminalOutcome{}) {
 		t.Errorf("outcome = %+v, want the zero outcome", outcome)
+	}
+
+	// The stranded run must be canceled with the parked reason.
+	run, err := st.GetRun(ctx, intent.JobName())
+	if err != nil {
+		t.Fatalf("read the parked run: %v", err)
+	}
+	if run.Status != store.StatusCanceled {
+		t.Errorf("run status = %q, want %q", run.Status, store.StatusCanceled)
+	}
+	if !strings.Contains(run.Error, "parked: review was not submitted") {
+		t.Errorf("run error = %q, want the parked cleanup reason", run.Error)
 	}
 
 	// The pending row must be gone so a later push starts fresh.

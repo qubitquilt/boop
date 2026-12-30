@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -140,5 +141,155 @@ func TestBOOP303_PendingReviewRejectsBadCoordinates(t *testing.T) {
 		if err := s.UpsertPendingReview(ctx, p); err == nil {
 			t.Errorf("case %d: expected an error for %+v", i, p)
 		}
+	}
+}
+
+// BOOP-1659: ParkedCleanup cancels a non-terminal parked run and frees
+// its head-guarded pending row in one transaction. A terminal run is
+// inert, and bad coordinates fail before any write.
+func TestBOOP1659_ParkedCleanupCancelsRunAndDeletesPendingRow(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	run := sampleRun("boop-acme-boob-7-aaaaaaa", "acme", "boop", 7, "aaaaaaa", StatusQueued, time.Time{})
+	if _, err := s.UpsertRun(ctx, run); err != nil {
+		t.Fatalf("seed queued run: %v", err)
+	}
+	p := PendingReview{
+		Owner:          "acme",
+		Repo:           "boop",
+		PRNumber:       7,
+		HeadSHA:        "aaaaaaa",
+		BaseRef:        "main",
+		InstallationID: 123,
+	}
+	if err := s.UpsertPendingReview(ctx, p); err != nil {
+		t.Fatalf("seed pending review: %v", err)
+	}
+	if err := s.ParkedCleanup(ctx, run.ID, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
+		t.Fatalf("parked cleanup: %v", err)
+	}
+	got, err := s.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	if got.Status != StatusCanceled {
+		t.Errorf("run status = %q, want %q", got.Status, StatusCanceled)
+	}
+	if !strings.Contains(got.Error, "parked: review was not submitted") {
+		t.Errorf("run error = %q, want the parked cleanup reason", got.Error)
+	}
+	if _, err := s.GetPendingReview(ctx, p.Owner, p.Repo, p.PRNumber); !errors.Is(err, ErrUnknownPendingReview) {
+		t.Errorf("pending row survived parked cleanup: %v", err)
+	}
+}
+
+func TestBOOP1659_ParkedCleanupLeavesTerminalRunsUntouched(t *testing.T) {
+	for _, tc := range []struct {
+		status RunStatus
+		errMsg string
+	}{
+		{StatusSucceeded, ""},
+		{StatusFailed, "runner exploded"},
+		{StatusCanceled, "operator canceled"},
+	} {
+		t.Run(string(tc.status), func(t *testing.T) {
+			s := newTestStore(t)
+			ctx := context.Background()
+			run := sampleRun("boop-acme-boob-7-aaaaaaa", "acme", "boop", 7, "aaaaaaa", tc.status, time.Now().UTC())
+			run.Error = tc.errMsg
+			if _, err := s.UpsertRun(ctx, run); err != nil {
+				t.Fatalf("seed terminal run: %v", err)
+			}
+			p := PendingReview{
+				Owner:          "acme",
+				Repo:           "boop",
+				PRNumber:       7,
+				HeadSHA:        "aaaaaaa",
+				BaseRef:        "main",
+				InstallationID: 123,
+			}
+			if err := s.UpsertPendingReview(ctx, p); err != nil {
+				t.Fatalf("seed pending review: %v", err)
+			}
+			if err := s.ParkedCleanup(ctx, run.ID, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
+				t.Fatalf("parked cleanup: %v", err)
+			}
+			got, err := s.GetRun(ctx, run.ID)
+			if err != nil {
+				t.Fatalf("get run: %v", err)
+			}
+			if got.Status != tc.status {
+				t.Errorf("run status = %q, want %q", got.Status, tc.status)
+			}
+			if got.Error != tc.errMsg {
+				t.Errorf("run error = %q, want %q", got.Error, tc.errMsg)
+			}
+			if _, err := s.GetPendingReview(ctx, p.Owner, p.Repo, p.PRNumber); !errors.Is(err, ErrUnknownPendingReview) {
+				t.Errorf("pending row survived parked cleanup: %v", err)
+			}
+		})
+	}
+}
+
+func TestBOOP1659_ParkedCleanupRejectsBadCoordinatesBeforeAnyWrite(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	run := sampleRun("boop-acme-boob-7-aaaaaaa", "acme", "boop", 7, "aaaaaaa", StatusQueued, time.Time{})
+	if _, err := s.UpsertRun(ctx, run); err != nil {
+		t.Fatalf("seed queued run: %v", err)
+	}
+	p := PendingReview{
+		Owner:          "acme",
+		Repo:           "boop",
+		PRNumber:       7,
+		HeadSHA:        "aaaaaaa",
+		BaseRef:        "main",
+		InstallationID: 123,
+	}
+	if err := s.UpsertPendingReview(ctx, p); err != nil {
+		t.Fatalf("seed pending review: %v", err)
+	}
+	if err := s.ParkedCleanup(ctx, run.ID, p.Owner, p.Repo, p.PRNumber, ""); !errors.Is(err, ErrEmptyPendingReviewKey) {
+		t.Fatalf("empty headSHA err = %v, want ErrEmptyPendingReviewKey", err)
+	}
+	got, err := s.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	if got.Status != StatusQueued {
+		t.Errorf("run status = %q, want %q after a rejected cleanup", got.Status, StatusQueued)
+	}
+	if _, err := s.GetPendingReview(ctx, p.Owner, p.Repo, p.PRNumber); err != nil {
+		t.Errorf("pending row lost after a rejected cleanup: %v", err)
+	}
+}
+
+func TestBOOP1659_ParkedCleanupKeepsNewerPendingHead(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	run := sampleRun("boop-acme-boob-7-aaaaaaa", "acme", "boop", 7, "aaaaaaa", StatusQueued, time.Time{})
+	if _, err := s.UpsertRun(ctx, run); err != nil {
+		t.Fatalf("seed queued run: %v", err)
+	}
+	p := PendingReview{
+		Owner:          "acme",
+		Repo:           "boop",
+		PRNumber:       7,
+		HeadSHA:        "bbbbbbb",
+		BaseRef:        "main",
+		InstallationID: 123,
+	}
+	if err := s.UpsertPendingReview(ctx, p); err != nil {
+		t.Fatalf("seed pending review: %v", err)
+	}
+	if err := s.ParkedCleanup(ctx, run.ID, p.Owner, p.Repo, p.PRNumber, "aaaaaaa"); err != nil {
+		t.Fatalf("parked cleanup: %v", err)
+	}
+	got, err := s.GetPendingReview(ctx, p.Owner, p.Repo, p.PRNumber)
+	if err != nil {
+		t.Fatalf("newer pending row must survive a stale cleanup: %v", err)
+	}
+	if got.HeadSHA != "bbbbbbb" {
+		t.Errorf("pending head = %q, want bbbbbbb", got.HeadSHA)
 	}
 }
