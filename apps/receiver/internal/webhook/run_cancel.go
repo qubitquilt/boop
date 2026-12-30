@@ -213,7 +213,7 @@ func (h *Handler) AdminCancelRun(w http.ResponseWriter, r *http.Request) {
 		h.releaseLeaseForCanceledRun(releaseCtx, run)
 	}
 	h.logger.Info("run cancel requested", "run", id, "actor", actor, "reason", body.Reason,
-		"drain_skipped", workflowCancelFailed)
+		"workflow_cancel_failed", workflowCancelFailed)
 	// The 202 body carries only what the status code does not:
 	// the run it landed on and the actor it recorded (also in
 	// the audit row). The constant `note` field the first draft
