@@ -380,6 +380,7 @@ export type SkillInfo = {
   description: string;
   effort: number;
   bucket: "correctness" | "pattern";
+  riskTags: readonly string[];
   file: string;
 };
 
@@ -397,6 +398,7 @@ export const SKILLS: Readonly<Record<string, SkillInfo>> = Object.assign(
         description: s.description,
         effort: s.effort,
         bucket: s.bucket,
+        riskTags: s.riskTags,
         file: s.file,
       } satisfies SkillInfo,
     ]),
@@ -405,6 +407,16 @@ export const SKILLS: Readonly<Record<string, SkillInfo>> = Object.assign(
 
 // SKILL_NAMES: the closed vocabulary the classifier may rank.
 export const SKILL_NAMES: readonly string[] = SKILL_INDEX.map((s) => s.name);
+
+/**
+ * isSecurityLens reports whether a catalog skill declares the `security`
+ * risk tag. BOOP-1671's mechanical-gate exception uses this declared
+ * capability rather than guessing from a skill's name or prose, so a
+ * shipped lens actually reaches the narrowed panel.
+ */
+export function isSecurityLens(name: string): boolean {
+  return Boolean(SKILLS[name]?.riskTags.includes("security"));
+}
 
 // REVIEW_SKILL_DIR: the catalog directory under the boop skill
 // mount (configSrc/skills/boop/).

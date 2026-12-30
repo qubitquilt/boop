@@ -70,6 +70,7 @@ import { stripTrailingChars } from "../src/lib/strings.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { REVIEW_CLONE_DEPTH } from "../src/lib/git.ts";
 import { lensContributed } from "../src/lib/lens_telemetry.ts";
+import { realFailedExperts } from "../src/lib/empty_panel.ts";
 import {
   findingsLedgerPath,
   parseRunIndexRows,
@@ -1766,10 +1767,14 @@ async function countExpertsForIndex(
   snapshotPath: string | null,
   finalState: Awaited<ReturnType<typeof run>> | null,
 ): Promise<{ expertsCompleted: number; expertsFailed: number }> {
+  // BOOP-1671: a narrowed mechanical gate records its suppressed-panel
+  // reason as a synthetic failed entry, but the security-capable lenses
+  // that ran are completed work, not failures. Exclude that marker from
+  // the run index's failed-lens count.
   const fromState = (): { expertsCompleted: number; expertsFailed: number } => {
     const dispatched = finalState?.dispatchedExperts || [];
     const failedNames = new Set(
-      (finalState?.failedExperts || [])
+      realFailedExperts(finalState?.failedExperts)
         .map((f) => f?.name)
         .filter((n): n is string => typeof n === "string" && n.length > 0),
     );

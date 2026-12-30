@@ -1,5 +1,6 @@
 import path from "node:path";
 import { MERGE_SIGNAL_DERIVED } from "./review-log-events.ts";
+import { realFailedExperts } from "./empty_panel.ts";
 import { stat as fsStat } from "node:fs/promises";
 import { prepareToolchainCaches, type CacheFs } from "./cache-prep.ts";
 import { runAutoFixStage } from "./autofix.ts";
@@ -831,7 +832,7 @@ function buildReviewArtifacts(ctx: Ctx, deps: Deps, state: State): { artifacts: 
 // summary whose state did not record the failure.
 function degradedReviewReason(state: State, coverage: ReviewCoverage): string | null {
   if (coverage !== "complete") {
-    const failedExperts = state.failedExperts?.length ?? 0;
+    const failedExperts = realFailedExperts(state.failedExperts).length;
     if (failedExperts > 0) {
       return `${failedExperts} failed expert${failedExperts === 1 ? "" : "s"}`;
     }
