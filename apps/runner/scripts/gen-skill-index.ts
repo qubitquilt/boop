@@ -119,11 +119,18 @@ const BUNDLE_SEED_OUT = join(
   "bundle_seed.json",
 );
 
+// BOOP-1671: the risk tag a skill declares in frontmatter. A skill with
+// `risk_tags: security` is a security-capable lens: the mechanical gate
+// keeps it on diffs that touch a security-relevant path, without guessing
+// from the skill's name or description.
+const RISK_TAGS = new Set(["security"]);
+
 type SkillIndexEntry = {
   name: string;
   description: string;
   effort: number;
   bucket: string;
+  riskTags: string[];
   file: string;
   questionKind: string;
 };
@@ -169,6 +176,18 @@ for (const file of files) {
   if (bucket !== "correctness" && bucket !== "pattern") {
     throw new Error(`${file}: bucket must be "correctness" or "pattern"`);
   }
+  const riskTags = (fm.risk_tags ?? "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+  for (const tag of riskTags) {
+    if (!RISK_TAGS.has(tag)) {
+      throw new Error(`${file}: unknown risk_tag "${tag}"`);
+    }
+  }
+  if (new Set(riskTags).size !== riskTags.length) {
+    throw new Error(`${file}: duplicate risk_tags`);
+  }
   // BOOP-1369: every skill answers one question kind. The kind
   // lives in the skill's own frontmatter, and the bundle check
   // compares it against the bundle that claims the skill — a
@@ -181,6 +200,7 @@ for (const file of files) {
     description: fm.description,
     effort,
     bucket,
+    riskTags,
     file,
     questionKind: fm.question_kind,
   });
@@ -227,6 +247,7 @@ export type SkillIndexEntry = {
   description: string;
   effort: number;
   bucket: "correctness" | "pattern";
+  riskTags: readonly string[];
   file: string;
 };
 
@@ -234,7 +255,7 @@ export const SKILL_INDEX: SkillIndexEntry[] = [
 ${index
   .map(
     (s) =>
-      `  { name: ${JSON.stringify(s.name)}, description: ${JSON.stringify(s.description)}, effort: ${s.effort}, bucket: ${JSON.stringify(s.bucket)}, file: ${JSON.stringify(s.file)} },`,
+      `  { name: ${JSON.stringify(s.name)}, description: ${JSON.stringify(s.description)}, effort: ${s.effort}, bucket: ${JSON.stringify(s.bucket)}, riskTags: ${JSON.stringify(s.riskTags)}, file: ${JSON.stringify(s.file)} },`,
   )
   .join("\n")}
 ];

@@ -20,7 +20,12 @@ import {
 } from "./experts.ts";
 import { parseReviewOutput } from "./openrouter.ts";
 import { countDrift, lint } from "./ste-lint.ts";
-import { EmptyPanelError } from "./empty_panel.ts";
+import {
+  EmptyPanelError,
+  PARTIAL_GATE_EXPERT_NAME,
+  PartialGateError,
+  realFailedExperts,
+} from "./empty_panel.ts";
 import {
   buildPriorAdjudications,
   renderPriorAdjudicationsBlock,
@@ -30,6 +35,7 @@ import {
   SKILL_NAMES,
   MAX_DISPATCH_SKILLS,
   configureResolvedSkills,
+  isSecurityLens,
   resolvedMenu,
 } from "./experts/registry.ts";
 import { compareCodeUnit } from "./strings.ts";
@@ -1599,6 +1605,55 @@ test("placeholderNarrate: the mechanical gate does not blame the experts or send
     0,
     `the placeholder must ship lint-clean: ${JSON.stringify(report.violations)}`,
   );
+});
+
+test("placeholderNarrate: a narrowed mechanical gate names the security lenses that ran", () => {
+  // BOOP-1671: the partial-gate reason is not an empty panel and not a
+  // failed model. The narrative must not tell the author the panel did
+  // not run or that the review is the walkthrough alone.
+  const failed = [
+    {
+      name: PARTIAL_GATE_EXPERT_NAME,
+      err: new PartialGateError("mechanical change; security lens only"),
+    },
+  ];
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    { log: () => {}, failedExperts: failed },
+  );
+  assert.equal(placeholder.confidence, "low");
+  assert.match(placeholder.summary, /not an approval/i);
+  assert.match(placeholder.summary, /mechanical gate narrowed the expert panel/i);
+  assert.match(placeholder.summary, /security-capable lenses/i);
+  assert.doesNotMatch(placeholder.summary, /expert panel did not run/i);
+  assert.doesNotMatch(placeholder.summary, /walkthrough alone/i);
+  assert.doesNotMatch(placeholder.summary, /dispatched experts failed/i);
+  assert.doesNotMatch(placeholder.summary, /Re-trigger/i);
+  assert.doesNotMatch(placeholder.summary, /Pin a different expert model/i);
+  const report = lint(placeholder.summary, "narrate.summary");
+  assert.equal(
+    countDrift([report]),
+    0,
+    `the placeholder must ship lint-clean: ${JSON.stringify(report.violations)}`,
+  );
+  // A synthetic partial-gate marker is not a failed lens in the index,
+  // status checklist, or degraded-reason count.
+  assert.deepEqual(realFailedExperts(failed), []);
+});
+
+test("isSecurityLens uses the catalog's declared risk tag, not the lens name", () => {
+  // BOOP-1671: the shipped catalog must carry security-capable lenses
+  // that reach the narrowed panel; a synthetic name with security-ish
+  // words and no declared tag must not qualify.
+  const tagged = SKILL_NAMES.filter(isSecurityLens);
+  assert.ok(tagged.length > 0, "at least one shipped lens declares risk_tags: security");
+  assert.ok(tagged.includes("silent-fallbacks"));
+  assert.equal(isSecurityLens("auth-check"), false, "name keywords do not declare capability");
+  assert.equal(isSecurityLens("performance-lens"), false);
+  assert.equal(SKILLS["silent-fallbacks"]?.riskTags.includes("security"), true);
 });
 
 // QUB-NNN: per-expert model + temperature from ctx.agentSettings.

@@ -3,6 +3,7 @@ name: scenario-walk
 description: Walks one realistic end-to-end scenario through the changed code — inputs, trace, output, failure modes — to find the bug the narrow checks collectively miss.
 effort: 3
 bucket: correctness
+risk_tags: security
 question_kind: behavior
 version: "1.0"
 ---

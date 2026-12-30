@@ -1981,6 +1981,40 @@ const MECHANICAL_GATE_NARRATE_SUMMARY = (
   ].join("\n");
 };
 
+// PARTIAL_GATE_NARRATE_SUMMARY is the variant for BOOP-1671's narrowed
+// panel: the mechanical gate suppressed the non-security lenses, but the
+// security-capable lenses DID run. Saying "the expert panel did not run"
+// or "the review is the walkthrough alone" would be false; saying "not an
+// approval" and naming the narrowed coverage keeps the audit honest.
+const PARTIAL_GATE_NARRATE_SUMMARY = (
+  failedExpertNames: string[],
+  failedReasons: string[],
+): string => {
+  const expertList = failedExpertNames
+    .map((n, i) => `- \`${n}\`: ${failureReason(failedReasons[i])}`)
+    .join("\n");
+  return [
+    "## TL;DR",
+    "",
+    "The mechanical gate narrowed the expert panel to the security-capable lenses. The rest of the panel did not run. This is not an approval.",
+    "",
+    "## Audit status",
+    "",
+    `${expertList}`,
+    "",
+    "## Findings",
+    "",
+    "| Severity | Location | Issue |",
+    "|----------|----------|-------|",
+    "| n/a | n/a | None. Only the security-capable lenses ran. The mechanical gate skipped the rest of the panel. |",
+    "",
+    "## Recommended next step",
+    "",
+    "- Read the security-capable lenses' findings and the walkthrough as usual. The rest of the panel was skipped because the diff touches a security-relevant path.",
+    "- If this change needs the full panel, say so on the pull request. A maintainer can turn the mechanical gate off (`BOOP_DECISION_BOT_BUMP=0`) and ask for a new review.",
+  ].join("\n");
+};
+
 export function placeholderNarrate(
   findings: Finding[],
   _walkthrough: string,
@@ -2011,10 +2045,18 @@ export function placeholderNarrate(
     const mechanicalGate = failed.some(
       (f) => f?.err instanceof EmptyPanelError && f.err.cause === "mechanical-gate",
     );
+    const partialGate = failed.some(
+      (f) =>
+        f?.err instanceof EmptyPanelError &&
+        f.err.cause === "mechanical-gate-partial",
+    );
+    const summary = mechanicalGate
+      ? MECHANICAL_GATE_NARRATE_SUMMARY(names, reasons)
+      : partialGate
+        ? PARTIAL_GATE_NARRATE_SUMMARY(names, reasons)
+        : PARTIAL_FAILURE_NARRATE_SUMMARY(names, reasons);
     return {
-      summary: mechanicalGate
-        ? MECHANICAL_GATE_NARRATE_SUMMARY(names, reasons)
-        : PARTIAL_FAILURE_NARRATE_SUMMARY(names, reasons),
+      summary,
       inlineComments: [],
       confidence: "low",
       parseError: null,
