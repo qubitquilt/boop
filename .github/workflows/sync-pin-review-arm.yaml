@@ -51,6 +51,21 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+      # The boop-runner-set pods do not ship gh; the gate script calls
+      # `gh api` to verify the PR's head SHA and arm auto-merge.
+      - name: Install gh CLI
+        env:
+          GH_VERSION: 2.102.0
+          GH_SHA256_ARM64: 7862c86c72f43df3a2d93ddde6f473285b4e2af61b494849846827e513ef6484
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/gh
+          curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_arm64.tar.gz" \
+            -o /tmp/gh.tar.gz
+          echo "${GH_SHA256_ARM64} /tmp/gh.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gh.tar.gz -C /tmp/gh --strip-components=1
+          /tmp/gh/bin/gh --version
+          echo "/tmp/gh/bin" >> "${GITHUB_PATH}"
       - name: Arm auto-merge when the approval covers the current head
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
