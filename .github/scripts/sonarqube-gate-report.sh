@@ -8,6 +8,14 @@ set -euo pipefail
 : "${SONAR_HOST_URL:?SONAR_HOST_URL is required}"
 : "${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
 
+# The prereqs step installs both; check here, next to the code that
+# consumes them, so a missing tool is named before anything is written
+# to the job summary.
+for tool in curl jq; do
+  command -v "${tool}" >/dev/null 2>&1 \
+    || { echo "::error::${tool} is required for the Sonar quality-gate report" >&2; exit 1; }
+done
+
 project_key="$(sed -n 's/^sonar\.projectKey=//p' sonar-project.properties | head -n 1)"
 [ -n "${project_key}" ] || { msg="sonar.projectKey missing from sonar-project.properties"; echo "::error::${msg}" >&2; echo "${msg}" >> "${GITHUB_STEP_SUMMARY}"; exit 1; }
 host="${SONAR_HOST_URL%/}"

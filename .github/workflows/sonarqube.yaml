@@ -46,6 +46,7 @@ on:
       - '.github/workflows/sonarqube.yaml'
       - '.github/scripts/sonarqube-config.sh'
       - '.github/scripts/sonarqube-prereqs.sh'
+      - '.github/scripts/sonarqube-gate-report.sh'
       - '.github/scripts/sonarqube-normalize-coverage.sh'
   # Manual dispatch becomes available once this workflow is on the
   # default branch; it is what lets an operator re-run the scan after
@@ -272,8 +273,8 @@ jobs:
       # v8.1.0 bundles its own JRE and selects linux-x64 or
       # linux-aarch64 from `process.arch`, so no setup-java step and no
       # architecture probe are needed. A self-hosted runner still needs
-      # curl/wget, unzip, and gpg + dirmngr (the action verifies the
-      # scanner download's OpenPGP signature by default).
+      # curl/wget, unzip, jq (for the gate report), and gpg + dirmngr
+      # (the action verifies the scanner download's OpenPGP signature).
       - name: Ensure Sonar scanner prerequisites
         run: bash .github/scripts/sonarqube-prereqs.sh
 
@@ -294,7 +295,8 @@ jobs:
       # Maintainer decision 2026-10-29 (#784): enforce the quality gate now
       # that the Sonar blocker fixes have landed. A red gate fails this job
       # rather than leaving analysis informational.
-      - uses: SonarSource/sonarqube-quality-gate-action@7a5fffe8e523c40e0c740b6bc2712ab503e52efa # v1.2.1
+      - id: quality-gate
+        uses: SonarSource/sonarqube-quality-gate-action@7a5fffe8e523c40e0c740b6bc2712ab503e52efa # v1.2.1
         timeout-minutes: 5
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -304,7 +306,12 @@ jobs:
       # to the job summary so the findings are actionable without a
       # separate Sonar console session (#784).
       - name: Report quality gate failure details
-        if: failure()
+        # The pinned v1.2.1 action sets quality-gate-status=FAILED only
+        # after it fetches a red gate (or finds no gate configured), and
+        # before it fails the step. Poll timeouts, canceled tasks and API
+        # errors leave the output empty, so gating on it keeps an earlier
+        # analysis from being reported as this run's failure.
+        if: ${{ failure() && steps.quality-gate.outcome == 'failure' && steps.quality-gate.outputs.quality-gate-status == 'FAILED' }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
