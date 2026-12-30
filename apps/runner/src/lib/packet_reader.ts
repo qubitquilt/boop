@@ -894,14 +894,11 @@ export function makePacketExpert(
     // uses them directly instead of re-running verifyFindings (which
     // would re-execute the scripts, flip the receipt, and spend the
     // verification budget twice).
-    await writePacketReply(
-      deps,
-      packet.index,
+    await writePacketReply(deps, {
+      index: packet.index,
       text,
       findings,
-      parsed.malformed,
-      parsed.reason,
-    );
+    });
     onAnswer({
       answer: { ...parsed.answer, findings },
       malformed: parsed.malformed,
@@ -1055,27 +1052,18 @@ export async function dispatchPackets(
     // re-running verifyFindings. Re-running would re-execute the
     // scripts, flip a confirmed receipt to unverified, and spend the
     // per-expert verification budget twice.
-    let findings: Finding[];
-    let malformed: boolean;
-    let reason: string;
-    if (persisted.findings) {
-      findings = persisted.findings;
-      malformed = persisted.malformed ?? false;
-      reason = persisted.reason ?? "";
-    } else {
-      // No persisted findings: verify findings now (backward compatibility
-      // for in-flight runs that wrote only the text before verifyFindings
-      // completed).
-      findings = verificationOn
+    // No persisted findings: verify now (backward compatibility for
+    // in-flight runs that wrote only the text before verifyFindings
+    // completed).
+    const findings = persisted.findings
+      ? persisted.findings
+      : verificationOn
         ? await verifyFindings(parsed.answer.findings, ctx, deps)
         : parsed.answer.findings;
-      malformed = parsed.malformed;
-      reason = parsed.reason;
-    }
     answers.set(packet.index, {
       answer: { ...parsed.answer, findings },
-      malformed,
-      reason,
+      malformed: parsed.malformed,
+      reason: parsed.reason,
     });
   }
 
@@ -1181,7 +1169,7 @@ export function packetSnapshotPath(base: string | undefined): string | undefined
 }
 
 /**
- * packetReplyPath is where one packet's raw reply is kept.
+ * packetReplyPath is where one packet's reply record is kept.
  *
  * It sits beside the dispatch snapshot, which is where the pool's
  * own crash-resume state lives: a retried run reads both, and the
@@ -1204,47 +1192,38 @@ export function packetReplyPath(
  * readPacketReply reads: the raw reply text, and optionally the
  * post-verification findings with their receipts (written after
  * verifyFindings runs so the resume path can use them directly
- * instead of re-running the scripts).
+ * instead of re-running the scripts). `findings` is absent in
+ * records left by binaries that wrote only the raw text.
  */
 export type PersistedPacketReply = {
   index: number;
   text: string;
   /** Post-verifyFindings findings with receipts attached. */
   findings?: Finding[];
-  malformed?: boolean;
-  reason?: string;
 };
 
 /**
- * writePacketReply keeps a packet's raw reply and optionally its
- * post-verification findings with receipts attached.
+ * writePacketReply keeps a packet's raw reply with its
+ * post-verification findings and receipts attached.
  *
  * Best-effort: a failed write must not fail the packet. The reply is
- * what the crash-resume path re-parses, and a missing file costs one
- * packet's verdict on a retried run. When findings are supplied the
- * resume path uses them directly instead of re-running verifyFindings,
- * so the first attempt's receipt is preserved and the verification
- * budget is not spent twice.
+ * what the crash-resume path reads back, and a missing file costs one
+ * packet's verdict on a retried run. With findings present the resume
+ * path uses them directly instead of re-running verifyFindings, so the
+ * first attempt's receipt is preserved and the verification budget is
+ * not spent twice.
  */
 async function writePacketReply(
   deps: Deps,
-  index: number,
-  text: string,
-  findings?: Finding[],
-  malformed?: boolean,
-  reason?: string,
+  record: PersistedPacketReply,
 ): Promise<void> {
-  const path = packetReplyPath(deps.dispatchSnapshotPath, index);
+  const path = packetReplyPath(deps.dispatchSnapshotPath, record.index);
   if (!path) return;
-  const payload: PersistedPacketReply = { index, text };
-  if (findings !== undefined) payload.findings = findings;
-  if (malformed !== undefined) payload.malformed = malformed;
-  if (reason !== undefined) payload.reason = reason;
   try {
-    await deps.fs.writeFile(path, JSON.stringify(payload), { mode: 0o600 });
+    await deps.fs.writeFile(path, JSON.stringify(record), { mode: 0o600 });
   } catch (err) {
     deps.log?.("packet", "the packet reply could not be written", {
-      packet: packetLensName(index),
+      packet: packetLensName(record.index),
       err: String(err instanceof Error ? err.message : err),
     });
   }
@@ -1257,6 +1236,8 @@ async function writePacketReply(
  * Returns the raw text and optionally the verified findings with
  * receipts already attached — when findings are present the resume
  * path uses them directly instead of re-running verifyFindings.
+ * `malformed` and `reason` are always derived from the raw text by
+ * parsePacketAnswer, so they are not persisted in the record.
  */
 async function readPacketReply(
   fs: Deps["fs"],
@@ -1268,18 +1249,17 @@ async function readPacketReply(
   try {
     const data = await fs.readFile(path, "utf8");
     const raw = typeof data === "string" ? data : data.toString("utf8");
-    const parsed = safeJsonParse(raw, {} as PersistedPacketReply);
+    const parsed = safeJsonParse(raw, null);
     if (!isRecord(parsed)) return null;
     const text = parsed["text"];
     if (typeof text !== "string") return null;
-    // Return everything the file contains: text always, and when
-    // written after verifyFindings also findings + malformed + reason.
+    const rawFindings = parsed["findings"];
     return {
-      index: parsed["index"] as number,
+      index,
       text,
-      findings: parsed["findings"] as Finding[] | undefined,
-      malformed: parsed["malformed"] as boolean | undefined,
-      reason: parsed["reason"] as string | undefined,
+      ...(Array.isArray(rawFindings)
+        ? { findings: rawFindings as Finding[] }
+        : {}),
     };
   } catch {
     // A missing file is the normal first run.

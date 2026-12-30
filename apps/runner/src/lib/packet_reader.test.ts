@@ -23,6 +23,8 @@ import {
   dispatchPackets,
   emptyPacketAnswer,
   packetLensName,
+  packetReplyPath,
+  packetSnapshotPath,
   parsePacketAnswer,
   PACKET_VERDICTS,
   UNVERIFIED_KINDS,
@@ -792,11 +794,163 @@ test("a crashed attempt resumes: the completed packet is not re-run and keeps it
 });
 
 test("a crashed attempt resumes without re-running verification (BOOP-320)", async () => {
-  // On resume, the reply file already holds the post-verification
-  // findings with their receipts (the script field is stripped). The
-  // resume path uses them directly instead of re-running verifyFindings,
-  // so the receipt is preserved, the severity cap is unchanged, and
-  // the per-expert verification budget is not spent twice.
+  // The reply file holds the raw text (whose script would fail if
+  // re-executed) plus the post-verification findings with a confirmed
+  // receipt from the first attempt. The pool's snapshot marks the
+  // packet completed, so on resume the dispatcher must use the
+  // persisted receipt rather than re-running the script: re-verifying
+  // would flip the receipt to unverified, which caps the severity,
+  // and spend the per-expert verification budget twice.
+  const reply = JSON.stringify({
+    verdict: "concerns",
+    ranges_read: [{ path: WORKFLOW, start: 11, end: 15 }],
+    findings: [
+      {
+        id: "f1",
+        severity: "blocking",
+        title: "t",
+        body: "b",
+        path: WORKFLOW,
+        line: 12,
+        verification: {
+          description: "repro",
+          interpreter: "sh",
+          script: "exit 1\n",
+        },
+      },
+    ],
+  });
+  const pending = parsePacketAnswer(reply, DISPATCH_PACKET, {
+    verificationEnabled: true,
+  }).answer.findings[0]!;
+  const confirmedFinding = {
+    ...pending,
+    verification: {
+      description: "repro",
+      interpreter: "sh",
+      status: "confirmed" as const,
+      exitCode: 0,
+      output: "",
+    },
+  };
+  const fs = fakeFs(MOUNTED);
+  const base = "/work/expert-progress.json";
+  const snapshot = packetSnapshotPath(base)!;
+  fs.store.set(
+    snapshot,
+    JSON.stringify({
+      completed: [packetLensName(0)],
+      findings: [confirmedFinding],
+      findingsByExpert: { [packetLensName(0)]: [confirmedFinding] },
+      lensTelemetry: [],
+      failed: [],
+    }),
+  );
+  fs.store.set(
+    packetReplyPath(snapshot, 0)!,
+    JSON.stringify({ index: 0, text: reply, findings: [confirmedFinding] }),
+  );
+  const execCalls: string[] = [];
+  const { calls, fn } = answeringCallOpenRouter(() => reply);
+  const deps = makeDeps(fn, {
+    fs,
+    dispatchSnapshotPath: base,
+    execFile: async (bin: string, args: string[]) => {
+      execCalls.push(`${bin} ${args.join(" ")}`);
+      return { stdout: "", stderr: "exit 1", exitCode: 1 };
+    },
+  });
+  const plan = { ...PLAN, packets: [DISPATCH_PACKET] };
+  const ctx = { ...baseCtx, featureFlags: { verification: true } } as unknown as Ctx;
+
+  const second = await dispatchPackets(ctx, deps, plan, [DISPATCH_CARD]);
+  assert.equal(calls.length, 0, "the completed packet must not run again");
+  assert.equal(execCalls.length, 0, "no verification script may run on resume");
+  // The persisted receipt survives on the answer built from the reply
+  // record, not just in the pool's snapshot bucket.
+  const answered = second.packets[0]!.answer.findings[0]!;
+  assert.equal(answered.verification?.status, "confirmed");
+  assert.equal(answered.verification?.script, undefined);
+  assert.equal(answered.severity, "blocking");
+  // The snapshot bucket findings agree with the receipt.
+  assert.equal(second.findings[0]!.verification?.status, "confirmed");
+  assert.equal(second.findings[0]!.severity, "blocking");
+  // No script files are left behind.
+  assert.equal(
+    [...fs.store.keys()].filter((k) => k.endsWith(".script")).length,
+    0,
+  );
+});
+
+test("a legacy reply record with no findings re-verifies the raw text on resume", async () => {
+  // An in-flight run on the old binary wrote only {index, text} before
+  // verifyFindings ran. The resume path must still execute that script
+  // and attach a fresh receipt.
+  const reply = JSON.stringify({
+    verdict: "concerns",
+    ranges_read: [{ path: WORKFLOW, start: 11, end: 15 }],
+    findings: [
+      {
+        id: "f1",
+        severity: "blocking",
+        title: "t",
+        body: "b",
+        path: WORKFLOW,
+        line: 12,
+        verification: {
+          description: "repro",
+          interpreter: "sh",
+          script: "exit 1\n",
+        },
+      },
+    ],
+  });
+  const fs = fakeFs(MOUNTED);
+  const base = "/work/expert-progress.json";
+  const snapshot = packetSnapshotPath(base)!;
+  fs.store.set(
+    snapshot,
+    JSON.stringify({
+      completed: [packetLensName(0)],
+      findings: [],
+      findingsByExpert: {},
+      lensTelemetry: [],
+      failed: [],
+    }),
+  );
+  fs.store.set(
+    packetReplyPath(snapshot, 0)!,
+    JSON.stringify({ index: 0, text: reply }),
+  );
+  let execCalls = 0;
+  const { calls, fn } = answeringCallOpenRouter(() => {
+    throw new Error("the completed packet must not call the model");
+  });
+  const deps = makeDeps(fn, {
+    fs,
+    dispatchSnapshotPath: base,
+    execFile: async () => {
+      execCalls++;
+      return { stdout: "", stderr: "exit 1", exitCode: 1 };
+    },
+  });
+  const ctx = { ...baseCtx, featureFlags: { verification: true } } as unknown as Ctx;
+
+  const result = await dispatchPackets(ctx, deps, { ...PLAN, packets: [DISPATCH_PACKET] }, [
+    DISPATCH_CARD,
+  ]);
+  assert.equal(calls.length, 0);
+  assert.equal(execCalls, 1, "the legacy record's script must be verified");
+  const finding = result.packets[0]!.answer.findings[0]!;
+  assert.equal(finding.verification?.status, "unverified");
+  assert.equal(finding.verification?.exitCode, 1);
+  assert.equal(finding.verification?.script, undefined);
+});
+
+test("a reply record whose findings field is not an array falls back to the raw text", async () => {
+  // The boundary check on disk must reject a non-array findings value
+  // instead of landing it in the packet answer (where downstream code
+  // iterates findings).
   const reply = JSON.stringify({
     verdict: "concerns",
     ranges_read: [{ path: WORKFLOW, start: 11, end: 15 }],
@@ -817,28 +971,42 @@ test("a crashed attempt resumes without re-running verification (BOOP-320)", asy
     ],
   });
   const fs = fakeFs(MOUNTED);
-  const { calls, fn } = answeringCallOpenRouter(() => reply);
-  const deps = makeDeps(fn, { fs, dispatchSnapshotPath: "/work/expert-progress.json" });
-  const plan = { ...PLAN, packets: [DISPATCH_PACKET] };
+  const base = "/work/expert-progress.json";
+  const snapshot = packetSnapshotPath(base)!;
+  fs.store.set(
+    snapshot,
+    JSON.stringify({
+      completed: [packetLensName(0)],
+      findings: [],
+      findingsByExpert: {},
+      lensTelemetry: [],
+      failed: [],
+    }),
+  );
+  fs.store.set(
+    packetReplyPath(snapshot, 0)!,
+    JSON.stringify({ index: 0, text: reply, findings: "not-an-array" }),
+  );
+  let execCalls = 0;
+  const { fn } = answeringCallOpenRouter(() => {
+    throw new Error("the completed packet must not call the model");
+  });
+  const deps = makeDeps(fn, {
+    fs,
+    dispatchSnapshotPath: base,
+    execFile: async () => {
+      execCalls++;
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
   const ctx = { ...baseCtx, featureFlags: { verification: true } } as unknown as Ctx;
 
-  const first = await dispatchPackets(ctx, deps, plan, [DISPATCH_CARD]);
-  assert.equal(calls.length, 1);
-  assert.equal(first.findings[0]!.verification?.status, "confirmed");
-  assert.equal(first.findings[0]!.verification?.script, undefined);
-
-  const second = await dispatchPackets(ctx, deps, plan, [DISPATCH_CARD]);
-  assert.equal(calls.length, 1, "the completed packet must not run again");
-  // The receipt is from the first attempt, not re-verified.
-  assert.equal(second.findings[0]!.verification?.status, "confirmed");
-  assert.equal(second.findings[0]!.verification?.script, undefined);
-  // The severity cap (blocking, confirmed) is unchanged from the first attempt.
-  assert.equal(second.findings[0]!.severity, "blocking");
-  // No script files are left behind.
-  assert.equal(
-    [...fs.store.keys()].filter((k) => k.endsWith(".script")).length,
-    0,
-  );
+  const result = await dispatchPackets(ctx, deps, { ...PLAN, packets: [DISPATCH_PACKET] }, [
+    DISPATCH_CARD,
+  ]);
+  assert.equal(execCalls, 1);
+  assert.equal(result.packets[0]!.answer.findings.length, 1);
+  assert.equal(result.packets[0]!.answer.findings[0]!.verification?.status, "confirmed");
 });
 
 test("a packet that fails does not take the other packets down", async () => {
