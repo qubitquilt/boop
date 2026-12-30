@@ -215,6 +215,7 @@ export {
   HomeIcon,
   KeyRoundIcon,
   LayersIcon,
+  LoaderCircleIcon,
   LogOutIcon,
   MenuIcon,
   MinusIcon,

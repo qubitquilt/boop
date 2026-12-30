@@ -350,20 +350,27 @@ Scenario("the summary tab names the PR and links to the GitHub thread", async ({
   I.seeNoConsoleErrors();
 });
 
-Scenario("the tenant timeline shows tasks, reasoning, and tool details without artifacts", async ({ I }) => {
+Scenario("the tenant timeline shows generalized review phases without internal details or artifacts", async ({ I }) => {
   await openTenant(I, { path: "/runs/run-99?tab=stages" });
   I.waitForElement('[data-testid="tenant-timeline"]', 20);
+  I.seeElement('[data-testid="tenant-timeline-summary"]');
+  I.seeElement('[data-testid="tenant-phase-list"]');
+  I.seeElement('[data-testid="tenant-phase-queued"]');
+  I.seeElement('[data-testid="tenant-phase-preparing"]');
+  I.seeElement('[data-testid="tenant-phase-analyzing"]');
+  I.seeElement('[data-testid="tenant-phase-publishing"]');
+  I.seeElement('[data-testid="tenant-phase-completed"]');
+  I.see("Preparing");
+  I.see("Analyzing");
+  I.see("Summarizing & posting");
+  I.see("Completed");
   I.dontSeeElement('[data-testid="boop-tab-artifacts"]');
   I.dontSeeElement('[data-testid^="stage-artifacts-"]');
-  await I.usePlaywrightTo("expand the recorded agent activity", async ({ page }) => {
-    await page.getByTestId("stage-row-narrate").getByRole("button").first().click();
-    await page.getByRole("button", { name: "Expert deep: passed", exact: true }).click();
-    await page.getByRole("button", { name: "Model call openrouter: passed", exact: true }).click();
-    await page.getByRole("button", { name: "Thought", exact: true }).click();
-    await page.getByText("Checked the changed call sites before the review.", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Tool read_file: passed", exact: true }).click();
-    await page.getByText("Read 12 lines.", { exact: true }).waitFor();
-  });
+  I.dontSeeElement('[data-testid="execution-trace"]');
+  I.dontSee("Expert deep");
+  I.dontSee("Model call");
+  I.dontSee("Tool read_file");
+  I.dontSee("Thought");
   I.seeNoConsoleErrors();
 });
 

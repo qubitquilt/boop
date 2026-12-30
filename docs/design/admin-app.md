@@ -252,7 +252,7 @@ when a running run's last heartbeat is more than 90 seconds old (or
 absent), the failure class and error tail, lineage chips (`parent`,
 `superseded by`), and a link to the tenant page for the run's findings
 and feedback. The tabs
-are Overview, Stages, Telemetry, Artifacts, and Log: artifacts and logs
+are Overview, Timeline, Telemetry, Artifacts, and Log: artifacts and logs
 are operator surfaces, which is why the tenant console has neither.
 
 ## `/metrics`

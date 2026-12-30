@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { StageTimeline, stageState, stageStatusLabel, type StageTimelineStage } from "./index";
+import {
+  StageTimeline,
+  groupStagesHierarchy,
+  stageState,
+  stageStatusLabel,
+  type StageTimelineStage,
+} from "./index";
 import { ExecutionTrace } from "./execution-trace";
 import { RunLifecycleStrip, type LifecycleWaypoint } from "./lifecycle-strip";
 import { LiveToggle } from "./live-toggle";
@@ -172,5 +178,103 @@ describe("stage timeline", () => {
 
     // Empty waypoints renders nothing.
     expect(renderToStaticMarkup(<RunLifecycleStrip waypoints={[]} />)).toBe("");
+  });
+
+  test("RunLifecycleStrip renders admin payloads outside the ordered list", () => {
+    const html = renderToStaticMarkup(
+      <RunLifecycleStrip
+        showPayload
+        waypoints={[
+          {
+            key: "received",
+            label: "Received",
+            state: "completed",
+            at: "2026-01-01T00:00:00.000Z",
+            payload: { delivery_id: "deliv-1", hmac_outcome: "verified" },
+          },
+          {
+            key: "completed",
+            label: "Completed",
+            state: "completed",
+            at: "2026-01-01T00:01:00.000Z",
+          },
+        ]}
+      />,
+    );
+    const olEnd = html.indexOf("</ol>");
+    const payloadPos = html.indexOf('data-testid="lifecycle-payload-received"');
+    expect(olEnd).toBeGreaterThan(-1);
+    expect(payloadPos).toBeGreaterThan(olEnd);
+    expect(html).toContain("2 fields");
+  });
+
+  test("groupStagesHierarchy nests scoped sub-stages under their macro stage and keeps orphans top-level", () => {
+    const groups = groupStagesHierarchy([
+      stage({ stage: "clone", status: "passed" }),
+      stage({ stage: "sniff", status: "passed" }),
+      stage({ stage: "select", scope: "sniff", status: "passed" }),
+      stage({ stage: "narrate", scope: "sniff", status: "failed" }),
+      stage({ stage: "orphan", scope: "missing-macro", status: "passed" }),
+    ]);
+
+    expect(groups.map((g) => g.stage.stage)).toEqual(["clone", "sniff", "orphan"]);
+    expect(groups[0]?.children).toEqual([]);
+    expect(groups[1]?.children.map((c) => c.stage)).toEqual(["select", "narrate"]);
+    expect(groups[2]?.children).toEqual([]);
+  });
+
+  test("groupStagesHierarchy inserts orphan sub-stages at their recorded index and nests forward-referenced children", () => {
+    const groups = groupStagesHierarchy([
+      stage({ stage: "clone", status: "passed" }),
+      stage({ stage: "early-orphan", scope: "missing-macro", status: "passed" }),
+      stage({ stage: "select", scope: "sniff", status: "passed" }),
+      stage({ stage: "sniff", status: "passed" }),
+      stage({ stage: "late-orphan", scope: "another-missing", status: "passed" }),
+      stage({ stage: "summary", status: "passed" }),
+    ]);
+
+    expect(groups.map((g) => g.stage.stage)).toEqual([
+      "clone",
+      "early-orphan",
+      "sniff",
+      "late-orphan",
+      "summary",
+    ]);
+    expect(groups[2]?.children.map((c) => c.stage)).toEqual(["select"]);
+    expect(groups[1]?.children).toEqual([]);
+    expect(groups[3]?.children).toEqual([]);
+  });
+
+  test("StageTimeline collapses passed sub-stages by default, auto-expands failed ones, and shows summary metrics", () => {
+    const collapsedHtml = renderToStaticMarkup(
+      <StageTimeline
+        startedAt={startedAt}
+        endedAt={endedAt}
+        liveState="terminal"
+        stages={[
+          stage({ stage: "sniff", status: "passed", ended_at: endedAt, duration_ms: 60000 }),
+          stage({ stage: "select", scope: "sniff", status: "passed", ended_at: endedAt, duration_ms: 5000 }),
+        ]}
+      />,
+    );
+    expect(collapsedHtml).toContain("1 stage · 1 sub-stage");
+    expect(collapsedHtml).toContain("1m 0s");
+    expect(collapsedHtml).toContain('aria-expanded="false"');
+    expect(collapsedHtml).not.toContain('data-testid="stage-row-select"');
+
+    const expandedHtml = renderToStaticMarkup(
+      <StageTimeline
+        startedAt={startedAt}
+        endedAt={endedAt}
+        liveState="terminal"
+        stages={[
+          stage({ stage: "sniff", status: "failed", ended_at: endedAt, duration_ms: 60000 }),
+          stage({ stage: "narrate", scope: "sniff", status: "failed", ended_at: endedAt, duration_ms: 30000 }),
+        ]}
+      />,
+    );
+    expect(expandedHtml).toContain('aria-expanded="true"');
+    expect(expandedHtml).toContain('data-testid="stage-row-narrate"');
+    expect(expandedHtml).toContain("2 failed");
   });
 });
