@@ -13,15 +13,18 @@ package webhook
 //
 // Mechanics: the handler deletes the K8s Job (the run id IS
 // the Job name), records the cancel request on the run row
-// (deliberately NOT writing status), and releases the
+// (deliberately NOT writing status), cancels the run's durable
+// review workflow when the orchestrator is on, and releases the
 // repository's per-repo Lease using CAS on holderIdentity == id
 // so a deleted Job cannot leave the repo locked forever (#1447)
 // — draining any queued review for that repo when the Lease is
-// freed. The reconciler owns terminal classification;
-// MarkCanceledRuns transitions the row on its next tick (≤30s),
-// releases the tracked-PR anchor, and the orphan pass skips
-// cancel-requested rows so a deleted Job's run is never labeled
-// a failure.
+// freed. A failed workflow cancel skips that release and drain
+// so no queued review is enqueued behind a workflow that still
+// holds its partition slot (#1660). The reconciler owns terminal
+// classification; MarkCanceledRuns transitions the row on its
+// next tick (≤30s), releases the tracked-PR anchor, and the
+// orphan pass skips cancel-requested rows so a deleted Job's
+// run is never labeled a failure.
 //
 // Race, written down per the discipline doc's "what remains
 // valid after the first failure": if the Job COMPLETED between
@@ -156,21 +159,31 @@ func (h *Handler) AdminCancelRun(w http.ResponseWriter, r *http.Request) {
 	}
 	// #1602: cancel the run's durable review workflow before the Lease
 	// is released. The workflow is parked on its terminal receive, and
-	// ReviewQueue runs one review per tenant/repo partition, so a
-	// workflow left alive keeps the partition slot even after the Lease
-	// is free: the next queued review would sit ENQUEUED with no Job
-	// until the receive times out. Canceling first lets the drain below
-	// hand the slot straight to the next review.
+	// ReviewQueue registers partition concurrency 1 in shared mode and
+	// ReviewPartitionConcurrency (10) in isolated mode (the deployed
+	// mode) per tenant/repo partition, so a workflow left alive holds
+	// one of those slots even after the Lease is free: the next queued
+	// review would sit ENQUEUED with no Job until the receive times
+	// out. Canceling first lets the drain below hand the slot straight
+	// to the next review.
 	//
-	// Best-effort: a DBOS error must not turn a successful cancel into
-	// a 500. The context is detached from the request so a client
-	// disconnect does not skip the call, but it does not bound it:
-	// dbos.CancelWorkflow takes no caller context, so the wait is
-	// bounded only by the DBOS client's own retry policy. The stored
-	// workflow id is the one the completion bridge addresses; the
-	// deterministic review:<runID> is the fallback for a row enqueued
-	// before the column was written (or a run that never had a
-	// workflow, where the cancel reports ErrReviewWorkflowNotFound).
+	// Best-effort on the response: a DBOS error must not turn a
+	// successful cancel into a 500. It is not best-effort on the drain
+	// (#1660): a real cancel error means the workflow may still be
+	// parked on its receive, so releasing the Lease and draining would
+	// enqueue the next review behind the zombie receive. Skip the
+	// release/drain and report the state in the logs instead; the
+	// ErrReviewWorkflowNotFound case has no workflow holding a slot,
+	// so the normal drain still applies. The context is detached from
+	// the request so a client disconnect does not skip the call, but
+	// it does not bound it: dbos.CancelWorkflow takes no caller
+	// context, so the wait is bounded only by the DBOS client's own
+	// retry policy. The stored workflow id is the one the completion
+	// bridge addresses; the deterministic review:<runID> is the
+	// fallback for a row enqueued before the column was written (or a
+	// run that never had a workflow, where the cancel reports
+	// ErrReviewWorkflowNotFound).
+	workflowCancelFailed := false
 	if h.reviewEnqueuer != nil {
 		workflowID := run.WorkflowID
 		if workflowID == "" {
@@ -180,22 +193,27 @@ func (h *Handler) AdminCancelRun(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, ErrReviewWorkflowNotFound) {
 				h.logger.Debug("admin cancel workflow: no workflow to cancel", "run", id, "workflow_id", workflowID)
 			} else {
-				h.logger.Warn("admin cancel workflow", "run", id, "workflow_id", workflowID, "err", err)
+				workflowCancelFailed = true
+				h.logger.Warn("admin cancel workflow: skipped lease release and queue drain",
+					"run", id, "workflow_id", workflowID, "err", err)
 			}
 		}
 	}
-	// #1447: the Job was just deleted, so the reconciler's
-	// terminal-Job pass will never see it again. Release the
-	// repo's Lease with CAS on holderIdentity == id (preserving
-	// any other live holder) and drain queued work if we freed
-	// it. Best-effort with a detached timeout so a client
-	// disconnect after the cancel does not strand the Lease;
-	// the reconciler's orphaned-Lease sweep is the backstop if
-	// this call fails.
-	releaseCtx, releaseCancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeQueryTimeout)
-	defer releaseCancel()
-	h.releaseLeaseForCanceledRun(releaseCtx, run)
-	h.logger.Info("run cancel requested", "run", id, "actor", actor, "reason", body.Reason)
+	if !workflowCancelFailed {
+		// #1447: the Job was just deleted, so the reconciler's
+		// terminal-Job pass will never see it again. Release the
+		// repo's Lease with CAS on holderIdentity == id (preserving
+		// any other live holder) and drain queued work if we freed
+		// it. Best-effort with a detached timeout so a client
+		// disconnect after the cancel does not strand the Lease;
+		// the reconciler's orphaned-Lease sweep is the backstop if
+		// this call fails.
+		releaseCtx, releaseCancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeQueryTimeout)
+		defer releaseCancel()
+		h.releaseLeaseForCanceledRun(releaseCtx, run)
+	}
+	h.logger.Info("run cancel requested", "run", id, "actor", actor, "reason", body.Reason,
+		"drain_skipped", workflowCancelFailed)
 	// The 202 body carries only what the status code does not:
 	// the run it landed on and the actor it recorded (also in
 	// the audit row). The constant `note` field the first draft

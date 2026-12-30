@@ -9,6 +9,7 @@ package webhook
 // fresh status; the confirm/reason discipline is 400.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +29,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/michaelruelas/boop-receiver/internal/auth"
+	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
@@ -420,4 +423,123 @@ func TestAdminCancelRun_WorkflowCancelFailureIsBestEffort(t *testing.T) {
 	if len(got) != 1 || got[0] != "review:boop-acme-live-aaaaaaa" {
 		t.Errorf("canceled workflow ids = %v, want [review:boop-acme-live-aaaaaaa] (the attempt is recorded even on failure)", got)
 	}
+}
+
+// #1660: a real workflow cancel failure leaves the workflow parked on
+// its terminal receive and holding one of the mode's partition slots
+// (1 in shared mode, 10 in isolated mode). Draining the next pending
+// review then enqueues it behind that zombie receive until the receive
+// times out. The handler must skip the Lease release and queue drain
+// and report the state, leaving the pending row and Lease untouched.
+func TestAdminCancelRun_FailedWorkflowCancelSkipsDrain(t *testing.T) {
+	srv, st, kube, _, enq, logs := newCancelDrainFixture(t, errors.New("dbos unavailable"))
+
+	pa := adminRunsFixtureToken(t)
+	code, body := adminAPIPost(t, srv, pa, "/api/admin/runs/boop-acme-live-aaaaaaa/cancel", `{"confirm":true,"reason":"dbos down"}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("cancel status = %d, want 202; body=%s", code, body)
+	}
+	got := enq.canceledIDs()
+	if len(got) != 1 || got[0] != "review:boop-acme-live-aaaaaaa" {
+		t.Errorf("canceled workflow ids = %v, want [review:boop-acme-live-aaaaaaa]", got)
+	}
+	if enq.len() != 0 {
+		t.Errorf("drain enqueued %d workflow(s), want 0 when the cancel failed", enq.len())
+	}
+	ctx := context.Background()
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("jobs = %d, want 0 (the canceled Job deleted and no queued review dispatched)", len(jobs.Items))
+	}
+	pending, err := st.GetPendingReview(ctx, "acme", "boop", 8)
+	if err != nil || pending.HeadSHA != queueSHA8 {
+		t.Errorf("pending review = %#v, err = %v; want the queued PR 8 head %s intact", pending, err, queueSHA8)
+	}
+	lease, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, queueLeaseName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != "boop-acme-live-aaaaaaa" {
+		t.Errorf("lease holder = %v, want boop-acme-live-aaaaaaa preserved (no release behind the live workflow)", lease.Spec.HolderIdentity)
+	}
+	line := logs.String()
+	if !strings.Contains(line, `"msg":"admin cancel workflow: skipped lease release and queue drain"`) ||
+		!strings.Contains(line, `"workflow_id":"review:boop-acme-live-aaaaaaa"`) ||
+		!strings.Contains(line, `"drain_skipped":true`) {
+		t.Errorf("missing state report in logs: %s", line)
+	}
+}
+
+// #1660: ErrReviewWorkflowNotFound means no workflow holds a partition
+// slot, so the ordinary Lease release and drain still run.
+func TestAdminCancelRun_WorkflowNotFoundStillDrains(t *testing.T) {
+	srv, _, kube, _, enq, logs := newCancelDrainFixture(t, ErrReviewWorkflowNotFound)
+
+	pa := adminRunsFixtureToken(t)
+	code, body := adminAPIPost(t, srv, pa, "/api/admin/runs/boop-acme-live-aaaaaaa/cancel", `{"confirm":true,"reason":"already finished"}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("cancel status = %d, want 202; body=%s", code, body)
+	}
+	if enq.len() != 1 {
+		t.Errorf("drain enqueued %d workflow(s), want 1 for the queued PR", enq.len())
+	}
+	lease, err := kube.CoordinationV1().Leases("dev-tools").Get(context.Background(), queueLeaseName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if lease.Spec.HolderIdentity != nil && *lease.Spec.HolderIdentity != "" {
+		t.Errorf("lease holder = %q, want cleared", *lease.Spec.HolderIdentity)
+	}
+	if strings.Contains(logs.String(), "skipped lease release and queue drain") ||
+		!strings.Contains(logs.String(), `"drain_skipped":false`) {
+		t.Errorf("unexpected drain-skip report in logs: %s", logs.String())
+	}
+}
+
+func newCancelDrainFixture(t *testing.T, cancelErr error) (*httptest.Server, *store.Store, *fake.Clientset, *Handler, *recordingEnqueuer, *bytes.Buffer) {
+	t.Helper()
+	const runID = "boop-acme-live-aaaaaaa"
+	holder := runID
+	acquiredAt := metav1.NewMicroTime(time.Now().UTC().Add(-2 * time.Minute))
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      runID,
+			Namespace: "dev-tools",
+			Labels:    map[string]string{"app": "boop"},
+		},
+		Status: batchv1.JobStatus{Active: 1},
+	}
+	lease := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      queueLeaseName,
+			Namespace: "dev-tools",
+			Labels: map[string]string{
+				"app":               "boop",
+				"boop.qubit/role":   "tenant-repo-lock",
+				"boop.qubit/tenant": "acme",
+			},
+		},
+		Spec: coordinationv1.LeaseSpec{
+			HolderIdentity: &holder,
+			AcquireTime:    &acquiredAt,
+			RenewTime:      &acquiredAt,
+		},
+	}
+	srv, st, kube, wh := newRunCancelFixture(t, job, lease)
+	wh.cfg.OrchestratorDBOS = true
+	wh.cfg.JobImage = "ghcr.io/example/boop-runner:dev"
+	wh.cfg.WebhookSecret = "test-secret"
+	wh.cfg.BotLogin = "booppr[bot]"
+	wh.kmsProvider = kms.NewNoop()
+	wh.ghClient = queueGHManager(t, map[int]string{8: queueSHA8})
+	var logs bytes.Buffer
+	wh.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	seedQueueTenant(t, wh)
+	seedQueuedPR(t, wh, 8, queueSHA8)
+	enq := &recordingEnqueuer{cancelErr: cancelErr}
+	wh.SetReviewEnqueuer(enq)
+	return srv, st, kube, wh, enq, &logs
 }
