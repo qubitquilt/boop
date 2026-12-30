@@ -503,8 +503,11 @@ per-language rule layer, the contract cards, every bundle's question
 packet, each finding names the `bundle` whose question it answers so
 the orchestrator and the decision API judge it against that exact
 question; omitting `bundle` falls back to the packet's primary bundle.
-The `git_diff` tool is scoped to those ranges too, so a packet cannot
-read the rest of the change set.
+A finding that names an unknown bundle falls back to the primary bundle
+too, but the remap is recorded on the packet's coverage unit and listed
+in the review's **Review coverage** section, so the evidence is never
+silently re-attributed (#1672). The `git_diff` tool is scoped to those
+ranges too, so a packet cannot read the rest of the change set.
 
 The answer keeps the `Finding` shape **unchanged** — the kill filter,
 the line anchor, the pre-existing gate, the scope validator, the

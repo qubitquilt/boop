@@ -410,6 +410,23 @@ export type PacketAnswer = {
 };
 
 /**
+ * BundleRemap records a finding whose `bundle` named something outside
+ * the packet's own bundles and was attributed to the primary bundle
+ * (#1672). The reviewer sees the remap in the run's coverage report,
+ * so a finding's evidence is never silently re-attributed.
+ */
+export type BundleRemap = {
+  /** The 0-based index of the packet that produced the finding. */
+  packet: number;
+  /** The finding's id. */
+  finding: string;
+  /** The bundle name the finding named. */
+  rawBundle: string;
+  /** The packet's primary bundle it was attributed to. */
+  fallbackBundle: string;
+};
+
+/**
  * PacketResult is one packet's outcome: its answer, and what the
  * runner knows about how that answer came about.
  *
@@ -431,6 +448,8 @@ export type PacketResult = {
   reason: string;
   /** The packet's telemetry row, when the call ran. */
   telemetry: LensTelemetry | null;
+  /** Findings whose unknown bundle was remapped, when any occurred. */
+  bundleRemaps?: BundleRemap[];
 };
 
 // --- The answer orchestrator (BOOP-1375) ---------------------------------

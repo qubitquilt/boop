@@ -7,11 +7,11 @@
 //   - the nudge is a single deterministic line.
 //
 // BOOP-1379 widened the tracker from paths to the ranges and the units
-// the plan assigned. The cases below pin the four facts the published
+// the plan assigned. The cases below pin the five facts the published
 // report names: the units that ran, the question each one answered, the
-// ranges no unit read, and every concern no unit could settle — plus the
-// fallback run, which says the fallback ran rather than implying the
-// plan covered the change.
+// ranges no unit read, every concern no unit could settle, and unknown
+// bundle remaps — plus the fallback run, which says the fallback ran
+// rather than implying the plan covered the change.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -404,6 +404,43 @@ test("BOOP-1394: published coverage names every concern bundle and question a mu
   assert.match(text, /`failure`, `maintainability`/);
   assert.match(text, /What can fail here/);
   assert.match(text, /Will this still read clearly/);
+});
+
+test("#1672: an unknown-bundle remap is carried into the run artifact and rendered for the reviewer", () => {
+  const coverage = createReadCoverage();
+  const remaps = [{
+    packet: 0,
+    finding: "f-template-copy",
+    rawBundle: "failure | maintainability",
+    fallbackBundle: "failure",
+  }];
+  recordUnits(
+    coverage,
+    unitsFromPlan(PLAN, [
+      result(0, {
+        answer: answer({ rangesRead: [BILLING_RANGE] }),
+        bundleRemaps: remaps,
+      }),
+      result(1, { answer: answer({ rangesRead: [LEDGER_RANGE] }) }),
+    ]),
+  );
+  const report = buildCoverageReport(coverage, undefined);
+  assert.deepEqual(report.units[0]!.bundleRemaps, remaps);
+  assert.equal(report.units[1]!.bundleRemaps, undefined);
+  const text = renderCoverageReport(report).join("\n");
+  assert.match(text, /Findings re-attributed from an unknown bundle \(1\)/);
+  assert.match(text, /`f-template-copy` named `failure \| maintainability`/);
+  assert.match(text, /packet 0's bundles; attributed to `failure`/);
+  assert.match(coverageGapLine(report), /1 finding\(s\) re-attributed from an unknown bundle/);
+  // A clean run's gap line stays empty.
+  recordUnits(
+    coverage,
+    unitsFromPlan(PLAN, [
+      result(0, { answer: answer({ rangesRead: [BILLING_RANGE] }) }),
+      result(1, { answer: answer({ rangesRead: [LEDGER_RANGE] }) }),
+    ]),
+  );
+  assert.equal(coverageGapLine(buildCoverageReport(coverage, undefined)), "");
 });
 
 test("BOOP-1396: published coverage names deletions no unit read and clears them when read", () => {

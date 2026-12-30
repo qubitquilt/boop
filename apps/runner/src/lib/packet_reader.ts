@@ -54,6 +54,7 @@ import { pickExpertModel } from "./agents_config.ts";
 import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import { rangeKey } from "../types.ts";
 import type {
+  BundleRemap,
   ContractCard,
   Ctx,
   Deps,
@@ -437,6 +438,8 @@ export type PacketParseResult = {
   answer: PacketAnswer;
   malformed: boolean;
   reason: string;
+  /** Unknown-bundle remaps made while parsing, when any occurred (#1672). */
+  bundleRemaps?: BundleRemap[];
 };
 
 /**
@@ -502,6 +505,8 @@ export type ParsePacketAnswerOptions = {
   /**
    * Called when a finding supplies a non-empty `bundle` value that matches
    * none of the packet's own bundles and falls back to the primary bundle.
+   * The remap is also recorded on `PacketParseResult.bundleRemaps` so the
+   * run artifact and the review state can report it (#1672).
    */
   onUnknownBundle?: (rawBundle: string, fallback: string, findingId: string) => void;
   /**
@@ -550,7 +555,7 @@ export function parsePacketAnswer(
       reason: "the packet's reply was not a JSON object",
     };
   }
-  const findings = readFindings(parsed["findings"], packet, opts);
+  const { findings, remaps } = readFindings(parsed["findings"], packet, opts);
   const rangesRead = readRangesRead(parsed["ranges_read"], packet);
   const unverified = readUnverified(parsed["unverified"]);
   const nonIssues = readNonIssues(parsed["non_issues"]);
@@ -564,6 +569,7 @@ export function parsePacketAnswer(
     },
     malformed: false,
     reason: "",
+    ...(remaps.length > 0 ? { bundleRemaps: remaps } : {}),
   };
 }
 
@@ -604,7 +610,8 @@ export function normalizeVerdict(
  * When a packet carries more than one concern bundle (BOOP-1394),
  * `bundleOverride` selects which of the packet's bundles the finding
  * answered; anything outside the packet's bundle list falls back to
- * the packet's primary bundle.
+ * the packet's primary bundle, and the caller records the remap so it
+ * is visible in the run artifact (#1672).
  *
  * A packet with no bundle falls back to the generic review question:
  * the runner does not invent a concern.
@@ -642,19 +649,21 @@ export function packetAssignment(
  * orchestrator and the decision API know which question it was asked.
  * On a multi-bundle packet, a finding that names one of the packet's
  * bundles in `bundle` is attributed to that bundle and its question;
- * an omitted or unknown bundle falls back to the packet's primary
- * bundle.
+ * an omitted bundle falls back to the packet's primary bundle, and an
+ * unknown one falls back to it too while recording the remap so the
+ * reviewer can see it (#1672).
  */
 function readFindings(
   raw: unknown,
   packet: Packet,
   opts?: ParsePacketAnswerOptions,
-): Finding[] {
-  if (!Array.isArray(raw)) return [];
+): { findings: Finding[]; remaps: BundleRemap[] } {
+  if (!Array.isArray(raw)) return { findings: [], remaps: [] };
   const allowedBundles = normalizedPacketBundles(packet);
   const defaultAssignment = packetAssignment(packet);
   const defaultExpert = packetExpertName(packet);
   const out: Finding[] = [];
+  const remaps: BundleRemap[] = [];
   for (let i = 0; i < raw.length; i++) {
     const entry = raw[i];
     if (!isRecord(entry)) continue;
@@ -669,6 +678,12 @@ function readFindings(
       !allowedBundles.some((b) => b.toLowerCase() === rawBundle.toLowerCase())
     ) {
       opts?.onUnknownBundle?.(rawBundle, assignment.bundle, id);
+      remaps.push({
+        packet: packet.index,
+        finding: id,
+        rawBundle,
+        fallbackBundle: assignment.bundle,
+      });
     }
     const expert = assignment.bundle !== "" ? assignment.bundle : defaultExpert;
     const finding: Finding = {
@@ -692,7 +707,7 @@ function readFindings(
     }
     out.push(finding);
   }
-  return out;
+  return { findings: out, remaps };
 }
 
 /**
@@ -807,6 +822,7 @@ export type PacketAnswerRecord = {
   answer: PacketAnswer;
   malformed: boolean;
   reason: string;
+  bundleRemaps?: BundleRemap[];
 };
 
 /**
@@ -903,6 +919,7 @@ export function makePacketExpert(
       answer: { ...parsed.answer, findings },
       malformed: parsed.malformed,
       reason: parsed.reason,
+      ...(parsed.bundleRemaps ? { bundleRemaps: parsed.bundleRemaps } : {}),
     });
     const telemetry = telemetryFromCallResult(
       packetLensName(packet.index),
@@ -1064,6 +1081,7 @@ export async function dispatchPackets(
       answer: { ...parsed.answer, findings },
       malformed: parsed.malformed,
       reason: parsed.reason,
+      ...(parsed.bundleRemaps ? { bundleRemaps: parsed.bundleRemaps } : {}),
     });
   }
 
@@ -1126,6 +1144,7 @@ export async function dispatchPackets(
       failed: false,
       reason: record.reason,
       telemetry: telemetryByLens.get(name) ?? null,
+      ...(record.bundleRemaps ? { bundleRemaps: record.bundleRemaps } : {}),
     };
   });
 

@@ -1264,6 +1264,48 @@ test("BOOP-1394: a multi-bundle packet asks both questions and attributes each f
   assert.equal(findings[2]!.assignment?.bundle, "failure");
 });
 
+test("#1672: parsePacketAnswer records the unknown-bundle remap on the parse result", () => {
+  const multiPacket: Packet = {
+    index: 0,
+    bundles: ["failure", "maintainability"],
+    contracts: ["the review dispatch pipeline"],
+    ranges: [{ path: WORKFLOW, start: 10, end: 24 }],
+  };
+  const parsed = parsePacketAnswer(
+    JSON.stringify({
+      verdict: "concerns",
+      findings: [
+        {
+          id: "f-template-copy",
+          bundle: "failure | maintainability",
+          title: "model copied the prompt pipe template",
+        },
+        { id: "f-valid", bundle: "MAINTAINABILITY", title: "a valid bundle" },
+      ],
+    }),
+    multiPacket,
+  );
+  assert.equal(parsed.answer.findings.length, 2);
+  assert.equal(parsed.answer.findings[0]!.assignment?.bundle, "failure");
+  assert.equal(parsed.answer.findings[1]!.assignment?.bundle, "maintainability");
+  assert.deepEqual(parsed.bundleRemaps, [
+    {
+      packet: 0,
+      finding: "f-template-copy",
+      rawBundle: "failure | maintainability",
+      fallbackBundle: "failure",
+    },
+  ]);
+  const clean = parsePacketAnswer(
+    JSON.stringify({
+      verdict: "concerns",
+      findings: [{ id: "f-valid", bundle: "failure", title: "a valid bundle" }],
+    }),
+    multiPacket,
+  );
+  assert.equal(clean.bundleRemaps, undefined);
+});
+
 test("BOOP-1394: unknown finding bundle logs a warning and falls back to the primary bundle", async () => {
   const multiPacket: Packet = {
     index: 0,
@@ -1311,6 +1353,69 @@ test("BOOP-1394: unknown finding bundle logs a warning and falls back to the pri
   assert.equal(unknownEvents[0]!.stage, "packet");
   assert.equal(unknownEvents[0]!.fields["raw_bundle"], "failure | maintainability");
   assert.equal(unknownEvents[0]!.fields["fallback"], "failure");
+  assert.deepEqual(result.packets[0]!.bundleRemaps, [
+    {
+      packet: 0,
+      finding: "f-template-copy",
+      rawBundle: "failure | maintainability",
+      fallbackBundle: "failure",
+    },
+  ]);
+});
+
+test("#1672: a crash-resumed packet also records unknown-bundle remaps", async () => {
+  const multiPacket: Packet = {
+    index: 0,
+    bundles: ["failure", "maintainability"],
+    contracts: ["the review dispatch pipeline"],
+    ranges: [{ path: WORKFLOW, start: 10, end: 24 }],
+  };
+  const reply = JSON.stringify({
+    verdict: "concerns",
+    ranges_read: [{ path: WORKFLOW, start: 10, end: 24 }],
+    findings: [
+      {
+        id: "f-template-copy",
+        bundle: "failure | maintainability",
+        title: "model copied the prompt pipe template",
+      },
+    ],
+  });
+  const fs = fakeFs(MOUNTED);
+  const base = "/work/expert-progress.json";
+  const snapshot = packetSnapshotPath(base)!;
+  fs.store.set(
+    snapshot,
+    JSON.stringify({
+      completed: [packetLensName(0)],
+      findings: [],
+      findingsByExpert: {},
+      lensTelemetry: [],
+      failed: [],
+    }),
+  );
+  fs.store.set(
+    packetReplyPath(snapshot, 0)!,
+    JSON.stringify({ index: 0, text: reply }),
+  );
+  const { fn } = answeringCallOpenRouter(() => {
+    throw new Error("the completed packet must not call the model");
+  });
+  const result = await dispatchPackets(
+    baseCtx as unknown as Ctx,
+    makeDeps(fn, { fs, dispatchSnapshotPath: base }),
+    { ...PLAN, packets: [multiPacket] },
+    [DISPATCH_CARD],
+  );
+  assert.equal(result.packets[0]!.answer.findings[0]!.assignment?.bundle, "failure");
+  assert.deepEqual(result.packets[0]!.bundleRemaps, [
+    {
+      packet: 0,
+      finding: "f-template-copy",
+      rawBundle: "failure | maintainability",
+      fallbackBundle: "failure",
+    },
+  ]);
 });
 
 test("BOOP-1396: a deletion-only packet renders deletion scope and forwards deletionScope to git_diff", async () => {
