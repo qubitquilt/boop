@@ -32,7 +32,7 @@ func acceptanceResultOpenAPI(r store.AcceptanceResult) openapi.AcceptanceResult 
 		out.RunId = &runID
 	}
 	if r.Confidence != nil {
-		c := float32(*r.Confidence)
+		c := *r.Confidence
 		out.Confidence = &c
 	}
 	if r.Source != "" {

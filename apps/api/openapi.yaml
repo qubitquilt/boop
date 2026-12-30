@@ -7063,6 +7063,7 @@ components:
         answer: { type: string }
         confidence:
           type: number
+          format: double
           minimum: 0
           maximum: 1
         met: { type: boolean }

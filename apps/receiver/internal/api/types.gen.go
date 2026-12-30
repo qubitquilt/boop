@@ -678,7 +678,7 @@ const (
 type AcceptanceResult struct {
 	Answer     string   `json:"answer"`
 	Attempt    int      `json:"attempt"`
-	Confidence *float32 `json:"confidence,omitempty"`
+	Confidence *float64 `json:"confidence,omitempty"`
 
 	// Dimension Closed platform-fixed criterion evaluation dimension (BOOP-552,
 	// BOOP-551). Mirrors apps/runner/src/lib/decisions/criteria.ts and

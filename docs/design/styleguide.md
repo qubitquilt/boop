@@ -605,10 +605,14 @@ hidden from assistive technology and a screen-reader-only sentence takes its
 place: "confidence 80.4% measured against a threshold of 80%". The visible
 text carries the same information, and the sentence says what it is.
 
-**The outcome is read from the measurement, not from a flag.** The strip
-compares the confidence with the threshold itself, so a caller cannot
-render a met criterion the number does not support. A criterion that was
-not measured says so; it is not a criterion that failed.
+**The outcome follows the receiver's `met` verdict for a measured
+criterion.** The API sends `met` as a required boolean, computed in float64
+precision; the strip checks for an absent or non-finite `confidence` first
+so an unmeasured criterion is never misreported as failed even when the API
+sends `met: false`. For a measured criterion, `met` is authoritative —
+re-deriving from the wire confidence would disagree on a borderline value
+that rounds up to the threshold — and the strip falls back to comparing
+confidence against the threshold only when `met` is absent.
 
 **The dimension is the criterion's identity.** A criterion list holds one
 criterion per dimension: the definition schema refuses a list that carries

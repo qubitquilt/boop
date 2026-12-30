@@ -172,8 +172,9 @@ func TestBOOP556_MetDerivedFromConfidenceAgainstCriterionThreshold(t *testing.T)
 	const runID = "boop-acme-widget-42-threshold"
 	seedAcceptanceRun(t, s, runID, "acme", "acme", "widget", 42, ProfileReview)
 	// Deliberately disagree with the verdict's per-dimension flags: the
-	// console's acceptanceOutcome reads confidence against the criterion's
-	// threshold, so the store must project the same verdict.
+	// console's acceptanceOutcome trusts the measured `met` flag the store
+	// projects, so the store must derive it from confidence against the
+	// criterion's threshold.
 	if err := s.UpsertRunVerdict(ctx, RunVerdict{
 		RunID: runID, Attempt: 1, Outcome: VerdictOutcomeNotMet,
 		TicketCompletion: DimensionVerdict{Met: false, Score: 0.86, Threshold: 0.8, Source: VerdictSourceJev, Reason: "Delivered"},
