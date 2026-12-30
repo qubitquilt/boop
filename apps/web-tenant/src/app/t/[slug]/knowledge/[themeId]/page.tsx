@@ -41,6 +41,9 @@ import { collectThemePRs, prRefHref } from "./_theme-prs";
 /** Bounded number of goal plans inspected for pull requests. */
 const PLAN_GOAL_LIMIT = 5;
 
+/** Bounded number of ticket pages inspected for goals and pull requests. */
+const TICKET_PAGE_LIMIT = 5;
+
 type Section<T> = {
   data: T;
   error: string | null;
@@ -141,15 +144,23 @@ export default function ThemeDetailPage(props: {
       for (const ticket of ticketsSection.data.tickets) {
         if (ticket.goal_id) goalIds.add(ticket.goal_id);
       }
+      const notices: string[] = [];
+      if (ticketsSection.data.truncated) notices.push(ticketTruncatedNotice());
+
       const ids = [...goalIds].slice(0, PLAN_GOAL_LIMIT);
-      if (ids.length === 0) return;
+      if (ids.length === 0) {
+        setPlanResult({
+          items: [],
+          notice: notices.length > 0 ? notices.join(" ") : null,
+        });
+        return;
+      }
 
       const planResults = await Promise.allSettled(
         ids.map((goalId) => api.getTenantGoalPlan(slug, goalId)),
       );
       if (!active) return;
       const items: PlanItem[] = [];
-      const notices: string[] = [];
       for (const result of planResults) {
         if (result.status !== "fulfilled") {
           notices.push(tenantActionError(result.reason, "load goal plans"));
@@ -268,8 +279,8 @@ export default function ThemeDetailPage(props: {
             <div className="flex flex-col gap-2">
               {sections.tickets.data.truncated ? (
                 <p className="m-0 text-xs text-muted-foreground">
-                  Showing the first page of tickets; older tickets are not
-                  listed.
+                  Showing the first {TICKET_PAGE_LIMIT} pages of tickets; older
+                  tickets are not listed.
                 </p>
               ) : null}
               <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
@@ -466,6 +477,10 @@ function planTruncatedNotice(): string {
   return `Only the first ${PLAN_GOAL_LIMIT} goal plans were checked, so pull requests from other goals may be missing.`;
 }
 
+function ticketTruncatedNotice(): string {
+  return `Only the first ${TICKET_PAGE_LIMIT} pages of tickets were checked, so some goals may be missing and their pull requests may not appear.`;
+}
+
 /** Tickets with this theme, following the cursor while there are more pages. */
 async function loadThemeTickets(
   api: ReturnType<typeof tenantApi>,
@@ -474,7 +489,7 @@ async function loadThemeTickets(
 ): Promise<{ tickets: Ticket[]; truncated: boolean }> {
   const matched: Ticket[] = [];
   let cursor: string | undefined;
-  for (let page = 0; page < 5; page++) {
+  for (let page = 0; page < TICKET_PAGE_LIMIT; page++) {
     const res = await api.listTenantTickets(slug, {
       limit: 200,
       ...(cursor ? { cursor } : {}),

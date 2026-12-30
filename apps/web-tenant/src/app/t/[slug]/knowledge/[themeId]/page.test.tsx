@@ -508,8 +508,41 @@ test("follows ticket pages and says so when the ticket cursor is truncated", asy
     "tickets:3",
     "tickets:4",
   ]);
-  expect(text).toContain("Showing the first page of tickets");
+  expect(text).toContain("Showing the first 5 pages of tickets");
+  expect(
+    textOf(renderer, findAll(renderer, "theme-prs-section")[0]),
+  ).toContain(
+    "Only the first 5 pages of tickets were checked, so some goals may be missing and their pull requests may not appear.",
+  );
   expect(findAll(renderer, "theme-ticket")).toHaveLength(5);
+
+  await act(async () => {
+    renderer.unmount();
+  });
+});
+
+test("discloses truncated tickets in the PR section even when no goals are checked", async () => {
+  resetServer();
+  server.themes[0]!.goal_id = undefined;
+  server.entries = [];
+  server.ticketPages = Array.from({ length: 5 }, (_, i) => ({
+    tickets: [
+      ticket({
+        id: `ticket-page-${i}`,
+        title: `Page ${i} ticket`,
+        goal_id: undefined,
+      }),
+    ],
+    next_cursor: String(i + 1),
+  }));
+
+  const renderer = await renderPage();
+  const prs = textOf(renderer, findAll(renderer, "theme-prs-section")[0]);
+  expect(prs).toContain(
+    "Only the first 5 pages of tickets were checked, so some goals may be missing and their pull requests may not appear.",
+  );
+  expect(prs).toContain("No pull requests linked to this theme yet.");
+  expect(server.calls.filter((c) => c.startsWith("plan:"))).toEqual([]);
 
   await act(async () => {
     renderer.unmount();
