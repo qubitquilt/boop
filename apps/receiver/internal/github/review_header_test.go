@@ -114,7 +114,7 @@ func TestExtractPriorReviewSHA(t *testing.T) {
 	// must never anchor the next review's delta.
 	degraded := ReviewSummaryHeader(2) + "\n\nbody\n\n" +
 		"<!-- boop-head-sha: " + fullSHA + " -->\n" +
-		"<!-- boop-review-degraded: 2 failed experts -->"
+		RenderDegradedMarker("2 failed experts")
 	if got := extractPriorReviewSHA(degraded); got != "" {
 		t.Errorf("degraded-marker extract = %q, want empty", got)
 	}
@@ -125,6 +125,52 @@ func TestExtractPriorReviewSHA(t *testing.T) {
 		"<!-- boop-head-sha: " + fullSHA + " -->"
 	if got := extractPriorReviewSHA(legacy); got != "" {
 		t.Errorf("legacy degraded template extract = %q, want empty", got)
+	}
+}
+
+// BOOP-1128: RenderDegradedMarker is the Go-side fixture for the marker
+// the runner emits with renderDegradedMarker
+// (apps/runner/src/lib/github/markers.ts). Pin the sanitizer's escape
+// guard, dash-run collapse, and incomplete default so the wire string
+// stays byte-identical on both sides.
+func TestRenderDegradedMarker(t *testing.T) {
+	cases := []struct {
+		name   string
+		reason string
+		want   string
+	}{
+		{
+			name:   "plain prose",
+			reason: "2 failed experts",
+			want:   "<!-- boop-review-degraded: 2 failed experts -->",
+		},
+		{
+			name:   "escape guard and dash runs",
+			reason: "2 failed experts\n--> ---> ----",
+			want:   "<!-- boop-review-degraded: 2 failed experts - -  - -  - - -->",
+		},
+		{
+			name:   "dash run alone",
+			reason: "---",
+			want:   "<!-- boop-review-degraded: - - -->",
+		},
+		{
+			name:   "empty reason defaults to incomplete",
+			reason: "",
+			want:   "<!-- boop-review-degraded: incomplete -->",
+		},
+		{
+			name:   "whitespace-only reason defaults to incomplete",
+			reason: " \r\n ",
+			want:   "<!-- boop-review-degraded: incomplete -->",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := RenderDegradedMarker(c.reason); got != c.want {
+				t.Errorf("RenderDegradedMarker(%q) = %q, want %q", c.reason, got, c.want)
+			}
+		})
 	}
 }
 
@@ -141,7 +187,7 @@ func TestCountPriorReviewsAnchorRules(t *testing.T) {
 		return ReviewSummaryHeader(2) + "\n\nbody\n<!-- boop-head-sha: " + sha + " -->"
 	}
 	degraded := func(sha, reason string) string {
-		return complete(sha) + "\n<!-- boop-review-degraded: " + reason + " -->"
+		return complete(sha) + "\n" + RenderDegradedMarker(reason)
 	}
 	legacyDegraded := ReviewSummaryHeader(1) + "\n\nThe multi-expert review could not run to completion. This is not an approval.\n<!-- boop-head-sha: " + shaA + " -->"
 
