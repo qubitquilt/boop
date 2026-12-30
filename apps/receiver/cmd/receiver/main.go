@@ -1485,7 +1485,7 @@ func attachOrchestrator(ctx context.Context, h *webhook.Handler, repoMode string
 	// BOOP-574 (#1084): the handler is the dispatch executor (coder
 	// Job env filling + foreman handoff) and the foreman workflow's
 	// slice submitter, replacing the acceptance-only nil executor.
-	opts := append(workflow.ReviewOptions(h, h.Store(), repoMode), workflow.DispatchOptions(h)...)
+	opts := append(workflow.ReviewOptions(h, h.Store(), repoMode, h.OrchestratorDBOS()), workflow.DispatchOptions(h)...)
 	opts = append(opts, workflow.ForemanOptions(h, h.Store())...)
 	orchestrator, err := workflow.New(ctx, workflow.FromEnv(
 		os.Getenv(workflow.EnvSystemDatabaseURL),

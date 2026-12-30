@@ -336,3 +336,54 @@ func (s *Store) DeletePendingReview(ctx context.Context, owner, repo string, prN
 	}
 	return nil
 }
+
+// ParkedCleanup transitions a run created for a parked submission
+// (no Job was submitted) to StatusCanceled and deletes its pending
+// review row in one transaction. It is called only in DBOS mode where
+// the queue drain does not run; in non-DBOS mode a parked run is left
+// for the drain to eventually dispatch.
+//
+// The coordinates are validated before any write so an invalid pending
+// key cannot cancel the run and leave the row behind. The run update
+// is guarded to non-terminal statuses (queued, pending, running,
+// parked): UpdateRunStatus's regression guard would allow a succeeded,
+// failed, or canceled row to take the parked error message over its
+// own. The delete is head-guarded so a newer push that replaced the
+// pending row survives. Both writes commit together or neither does,
+// as in RollbackQueuedRun and CreateRerun.
+func (s *Store) ParkedCleanup(ctx context.Context, runID string, owner, repo string, prNumber int, headSHA string) error {
+	if runID == "" {
+		return errors.New("store: ParkedCleanup: empty run id")
+	}
+	if owner == "" || repo == "" || prNumber <= 0 || headSHA == "" {
+		return ErrEmptyPendingReviewKey
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin parked cleanup tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE runs SET
+			status     = $1,
+			ended_at   = $2,
+			error      = COALESCE(NULLIF($3, ''), error),
+			updated_at = $2
+		WHERE id = $4
+		  AND status IN ('queued', 'pending', 'running', 'parked')
+	`, string(StatusCanceled), now, "parked: review was not submitted", runID); err != nil {
+		return fmt.Errorf("store: parked cleanup: update run status: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM pr_pending_reviews
+		WHERE owner = $1 AND repo = $2 AND pr_number = $3 AND head_sha = $4
+	`, owner, repo, prNumber, headSHA); err != nil {
+		return fmt.Errorf("store: parked cleanup: delete pending review: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit parked cleanup tx: %w", err)
+	}
+	return nil
+}

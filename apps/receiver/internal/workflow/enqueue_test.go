@@ -163,7 +163,7 @@ func TestReviewPartitionConcurrency_AllowsTenReviewsPerRepo(t *testing.T) {
 	// within seconds, not minutes.
 	orchestrator, err := New(context.Background(),
 		FromEnv(dsn, "boop-receiver-test", DefaultApplicationVersion), quietLogger(),
-		ReviewOptions(submit, rec, webhook.RepoModeIsolated,
+		ReviewOptions(submit, rec, webhook.RepoModeIsolated, false,
 			dbos.WithQueueBasePollingInterval(50*time.Millisecond))...,
 	)
 	if err != nil {
@@ -234,7 +234,7 @@ func TestReviewPartitionConcurrency_SharedModeCapsAtOne(t *testing.T) {
 	rec := newRecordingStore()
 	orchestrator, err := New(context.Background(),
 		FromEnv(dsn, "boop-receiver-test", DefaultApplicationVersion), quietLogger(),
-		ReviewOptions(submit, rec, webhook.RepoModeShared,
+		ReviewOptions(submit, rec, webhook.RepoModeShared, false,
 			dbos.WithQueueBasePollingInterval(50*time.Millisecond))...,
 	)
 	if err != nil {

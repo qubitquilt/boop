@@ -941,8 +941,12 @@ and owns a run across its lifecycle:
    intact so a coalesced push is not lost. A contended submit parks the
    review (`webhook.ErrSubmissionParked`, from a held Lease, the tenant
    budget, or same-stack denial): step 1 ends the workflow cleanly
-   without a receive and without projecting failure, leaving
-   `pr_pending_reviews` intact.
+   without a receive and without projecting failure. With
+   `BOOP_ORCHESTRATOR_DBOS=1`, the `parked-cleanup` step transitions
+   the run to `canceled` and deletes its head-guarded
+   `pr_pending_reviews` row so neither the run nor the PR is stranded
+   with no queue drain to pick it up. With the flag off, the legacy
+   queue drain handles the parked row and step 1 leaves it intact.
 2. **Project running (`project-running`).** Immediately after Job
    acceptance, projects `runs.status = running` via `UpdateRunStatus` in
    its own step so a transient store error never fails step 1 or triggers
@@ -1037,11 +1041,12 @@ registered partition concurrency is chosen from `BOOP_REPO_MODE` by
   per repository from enqueue through terminal reconciliation, matching
   the per-repo K8s Lease (`boop-<tenant>-<owner>-<repo>-lock`) that
   still serializes Job creation over the shared PVC working tree.
-  Contended submissions park in `pr_pending_reviews` and end the
-  workflow non-terminally (`webhook.ErrSubmissionParked`); the
-  reconciler never drains Lease-contended rows into new Jobs under the
-  flag. The Lease is released once on terminal Job completion or via
-  `reapOrphanedLeases` with holder-identity CAS.
+  Contended submissions park (`webhook.ErrSubmissionParked`) and the
+  `parked-cleanup` step cancels their run and deletes their head-guarded
+  `pr_pending_reviews` row, because the reconciler never drains
+  Lease-contended rows into new Jobs under the flag. The Lease is
+  released once on terminal Job completion or via `reapOrphanedLeases`
+  with holder-identity CAS.
 - **Isolated mode (`BOOP_REPO_MODE=isolated`, deployed).** Each review
   uses its own emptyDir working tree, so `submitIntent` takes no
   per-repo Lease and up to ten reviews of one repository run at once.

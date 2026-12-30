@@ -134,14 +134,38 @@ func (s *recordingStore) DeletePendingReview(_ context.Context, owner, repo stri
 	return nil
 }
 
+func (s *recordingStore) ParkedCleanup(_ context.Context, runID string, owner, repo string, prNumber int, headSHA string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.order = append(s.order, "parked-cleanup")
+	s.status = store.StatusCanceled
+	// Record the clear like DeletePendingReview does, for assertions.
+	s.cleared = [3]string{owner, repo, headSHA}
+	delete(s.pending, fmt.Sprintf("%s/%s#%d", owner, repo, prNumber))
+	_ = runID // recorded via s.status
+	return nil
+}
+
 // startReviewOrchestrator launches an orchestrator with the review queue
 // and workflow registered against a database of its own.
 func startReviewOrchestrator(t *testing.T, dsn string, submit SubmitEdge, s ReviewStore) *Orchestrator {
 	t.Helper()
 	orchestrator, err := New(context.Background(), FromEnv(dsn, "boop-receiver-test", DefaultApplicationVersion), quietLogger(),
-		ReviewOptions(submit, s, webhook.RepoModeShared)...)
+		ReviewOptions(submit, s, webhook.RepoModeShared, false)...)
 	if err != nil {
 		t.Fatalf("create the review orchestrator: %v", err)
+	}
+	return orchestrator
+}
+
+// startReviewOrchestratorDBOS is like startReviewOrchestrator but enables
+// the DBOS orchestrator flag so the workflow cleans up parked submissions.
+func startReviewOrchestratorDBOS(t *testing.T, dsn string, submit SubmitEdge, s ReviewStore) *Orchestrator {
+	t.Helper()
+	orchestrator, err := New(context.Background(), FromEnv(dsn, "boop-receiver-test", DefaultApplicationVersion), quietLogger(),
+		ReviewOptions(submit, s, webhook.RepoModeShared, true)...)
+	if err != nil {
+		t.Fatalf("create the DBOS review orchestrator: %v", err)
 	}
 	return orchestrator
 }
@@ -403,6 +427,73 @@ func TestAParkedSubmissionIsNonTerminalAndLeavesThePendingRow(t *testing.T) {
 		t.Errorf("store writes after a parked submission: order=%v status=%q cleared=%v",
 			reconcile.order, reconcile.status, reconcile.cleared)
 	}
+}
+
+// TestBOOP1659_AParkedSubmissionInDBOSModeCleansUpRunAndPendingRow
+// is the DBOS-mode counterpart of TestAParkedSubmissionIsNonTerminalAndLeavesThePendingRow.
+// In non-DBOS mode the queue drain eventually dispatches a parked review,
+// so the pending row is left intact. In DBOS mode the queue drain does not
+// run, so a parked submission would strand the run (stuck in queued) and the
+// pending row forever. The workflow cleans both up by transitioning the run
+// to StatusCanceled and deleting the pending row, so a later push or
+// "Review now" starts a review without operator action.
+func TestBOOP1659_AParkedSubmissionInDBOSModeCleansUpRunAndPendingRow(t *testing.T) {
+	ctx := context.Background()
+	dsn, st := receiverDatabase(t)
+	intent := reviewIntentForTest()
+	const workflowID = "review-parked-dbos-cleanup"
+
+	// Seed the queued run AND the pending review the way the HTTP path
+	// does before enqueueing the workflow. Without a real runs row, the
+	// cancel write would return ErrUnknownRun and never prove the run
+	// transition this change is named for.
+	seedQueuedRunForProjection(t, ctx, st, intent, workflowID)
+
+	// The submit edge returns ErrSubmissionParked, the way a held Lease
+	// or a tenant-budget denial does.
+	parkErr := fmt.Errorf("submit intent: the review is parked (lease): %w", webhook.ErrSubmissionParked)
+	fakeSubmit := &fakeSubmitEdgeThatParks{err: parkErr}
+
+	// Use the real store so ParkedCleanup actually transitions the run
+	// and removes the pending row in the real DB.
+	orchestrator := startReviewOrchestratorDBOS(t, dsn, fakeSubmit, st)
+	defer func() { _ = orchestrator.Shutdown(ctx, 10*time.Second) }()
+
+	handle := enqueueReview(t, orchestrator, workflowID, intent)
+	outcome, err := handle.GetResult(dbos.WithHandleTimeout(30 * time.Second))
+	if err != nil {
+		t.Fatalf("a parked submission must end the workflow cleanly: %v", err)
+	}
+	if outcome != (TerminalOutcome{}) {
+		t.Errorf("outcome = %+v, want the zero outcome", outcome)
+	}
+
+	// The stranded run must be canceled with the parked reason.
+	run, err := st.GetRun(ctx, intent.JobName())
+	if err != nil {
+		t.Fatalf("read the parked run: %v", err)
+	}
+	if run.Status != store.StatusCanceled {
+		t.Errorf("run status = %q, want %q", run.Status, store.StatusCanceled)
+	}
+	if !strings.Contains(run.Error, "parked: review was not submitted") {
+		t.Errorf("run error = %q, want the parked cleanup reason", run.Error)
+	}
+
+	// The pending row must be gone so a later push starts fresh.
+	if _, err := st.GetPendingReview(ctx, intent.Owner, intent.Repo, intent.PRNumber); !errors.Is(err, store.ErrUnknownPendingReview) {
+		t.Errorf("pending row survived after DBOS-mode parked cleanup: %v", err)
+	}
+}
+
+// fakeSubmitEdgeThatParks is a fake submit edge that always returns
+// ErrSubmissionParked.
+type fakeSubmitEdgeThatParks struct {
+	err error
+}
+
+func (f *fakeSubmitEdgeThatParks) SubmitIntent(_ context.Context, intent webhook.ReviewIntent) (webhook.Submission, error) {
+	return webhook.Submission{}, f.err
 }
 
 // TestBOOP525_TheParkedWorkflowResumesAfterARestart proves the durable

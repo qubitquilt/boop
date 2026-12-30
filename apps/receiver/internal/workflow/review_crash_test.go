@@ -84,6 +84,9 @@ func (noopReviewStore) FinishLatestRunAttempt(context.Context, string, string) e
 func (noopReviewStore) DeletePendingReview(context.Context, string, string, int, string) error {
 	return nil
 }
+func (noopReviewStore) ParkedCleanup(context.Context, string, string, string, int, string) error {
+	return nil
+}
 
 // TestBOOP525CrashChild is the process that dies mid-step. It only runs
 // when the parent asks for it through the environment.
@@ -99,7 +102,7 @@ func TestBOOP525CrashChild(t *testing.T) {
 	defer db.Close()
 
 	orchestrator, err := New(context.Background(), FromEnv(dsn, "boop-receiver-test", DefaultApplicationVersion), quietLogger(),
-		ReviewOptions(&crashSubmitEdge{db: db, crash: true}, noopReviewStore{}, webhook.RepoModeShared)...)
+		ReviewOptions(&crashSubmitEdge{db: db, crash: true}, noopReviewStore{}, webhook.RepoModeShared, false)...)
 	if err != nil {
 		t.Fatalf("launch the child orchestrator: %v", err)
 	}
@@ -159,7 +162,7 @@ func TestBOOP525_CrashBetweenJobCreateAndCheckpointLeavesOneJob(t *testing.T) {
 	intent := reviewIntentForTest()
 	restartSubmit := &crashSubmitEdge{db: db, crash: false}
 	orchestrator, err := New(ctx, FromEnv(dsn, "boop-receiver-test", DefaultApplicationVersion), quietLogger(),
-		ReviewOptions(restartSubmit, newRecordingStore(), webhook.RepoModeShared)...)
+		ReviewOptions(restartSubmit, newRecordingStore(), webhook.RepoModeShared, false)...)
 	if err != nil {
 		t.Fatalf("launch the restarted orchestrator: %v", err)
 	}

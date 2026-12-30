@@ -3414,6 +3414,10 @@ func writeAckWithRun(w http.ResponseWriter, status, detail, delivery, runID, wor
 // directly to read.
 func (h *Handler) Store() *store.Store { return h.store }
 
+// OrchestratorDBOS reports whether the durable DBOS orchestrator is
+// enabled for this handler (BOOP-523).
+func (h *Handler) OrchestratorDBOS() bool { return h.cfg.OrchestratorDBOS }
+
 // publicRunURL builds the tenant-side run-view URL for the
 // summary footer: <PublicBaseURL>/t/<tenant>/runs/<job>. Empty
 // PublicBaseURL yields "" (the runner omits the link rather than
