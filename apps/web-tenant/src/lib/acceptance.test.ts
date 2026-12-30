@@ -60,7 +60,9 @@ test("one failing criterion drops progress by one and blocks the goal", () => {
   expect(displayGoalState("abandoned", progress)).toBe("abandoned");
 });
 
-test("an unmeasured criterion counts against met but is not a failure", () => {
+test("an unmeasured criterion with met: false counts against met but is not a failure", () => {
+  // The API always serializes `met`, including false for an unmeasured
+  // criterion; only a measured criterion can block the goal.
   const progress = goalAcceptanceProgress([
     result({ confidence: undefined, met: false, answer: "Not measured", evidence: [] }),
   ]);
@@ -72,9 +74,18 @@ test("a borderline float64 confidence that rounds up in float32 stays NOT met", 
   // A float64 confidence a hair under the threshold (e.g. 0.7999999999999999)
   // would round up to the threshold if cast to float32 on the wire.
   // With float64 on the wire, re-derivation agrees with the stored met.
-  // The receiver computed met=false; the console re-derives false.
   const progress = goalAcceptanceProgress([
     result({ confidence: 0.7999999999999999, threshold: 0.8, met: false, answer: "Near the line" }),
+  ]);
+  expect(progress).toEqual({ met: 0, total: 1, blocked: true });
+  expect(displayGoalState("active", progress)).toBe("blocked");
+});
+
+test("a measured borderline criterion trusts the stored met over the wire number", () => {
+  // A float64 confidence a hair under 0.8 rounds to 0.8 on a narrower
+  // wire format, but the receiver's met=false is authoritative.
+  const progress = goalAcceptanceProgress([
+    result({ confidence: 0.8, threshold: 0.8, met: false, answer: "Near the line" }),
   ]);
   expect(progress).toEqual({ met: 0, total: 1, blocked: true });
   expect(displayGoalState("active", progress)).toBe("blocked");

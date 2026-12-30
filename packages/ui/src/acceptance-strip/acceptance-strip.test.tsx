@@ -98,16 +98,25 @@ describe("acceptance strip", () => {
     ).toBe("confidence 80.4% measured against a threshold of 80%");
   });
 
-  test("reads the measurement against the bar rather than trusting the flag", () => {
-    // A caller that claims "met" for a measurement under the bar
-    // does not get to.
+  test("trusts the measured flag and only re-derives when it is absent", () => {
+    // The API always sends `met`; for a measured criterion it is
+    // authoritative, even when the wire confidence rounds up to the
+    // threshold on a borderline value.
     expect(
       acceptanceOutcome(criterion({ confidence: 0.5, met: true })),
-    ).toBe("not-met");
+    ).toBe("met");
     expect(
       acceptanceOutcome(criterion({ confidence: 0.9, met: false })),
-    ).toBe("met");
-    // A criterion nobody measured is not a criterion that failed.
+    ).toBe("not-met");
+    expect(
+      acceptanceOutcome(criterion({ confidence: 0.8, threshold: 0.8, met: false })),
+    ).toBe("not-met");
+    // A caller that bypassed the API and omitted `met` still gets the
+    // verdict re-derived from the measurement against the bar.
+    expect(acceptanceOutcome(criterion({ confidence: 0.91 }))).toBe("met");
+    expect(acceptanceOutcome(criterion({ confidence: 0.5 }))).toBe("not-met");
+    // The API serializes `met: false` for an unmeasured criterion;
+    // nobody measured it, so it is not a criterion that failed.
     expect(
       acceptanceOutcome(criterion({ confidence: undefined, met: false })),
     ).toBe("not-measured");
@@ -129,28 +138,40 @@ describe("acceptance strip", () => {
     ).toBe("not-measured");
   });
 
-  test("renders the outcome the measurement supports, not the flag", () => {
-    // The rendered strip, not just the helper: a caller that claims
-    // "met" for a measurement under the bar does not get to render it.
+  test("renders the outcome the measured flag decides", () => {
+    // The rendered strip, not just the helper: a measured criterion's
+    // `met` flag wins over the wire confidence.
     const under = renderToStaticMarkup(
       <AcceptanceStrip criteria={[criterion({ confidence: 0.5, met: true })]} />,
     );
     expect(under).toContain('data-testid="acceptance-outcome-ticket-completion"');
-    expect(under).toContain("Not met");
-    expect(under).not.toContain(">Met<");
+    expect(under).toContain(">Met<");
+    expect(under).not.toContain("Not met");
 
     const over = renderToStaticMarkup(
       <AcceptanceStrip criteria={[criterion({ confidence: 0.9, met: false })]} />,
     );
-    expect(over).toContain(">Met<");
-    expect(over).not.toContain("Not met");
+    expect(over).toContain("Not met");
+    expect(over).not.toContain(">Met<");
 
-    // A measurement that is not a number renders as unmeasured, not
-    // as a criterion that failed.
+    const borderline = renderToStaticMarkup(
+      <AcceptanceStrip
+        criteria={[criterion({ confidence: 0.8, threshold: 0.8, met: false })]}
+      />,
+    );
+    expect(borderline).toContain("Not met");
+
+    // An absent or non-finite measurement renders as unmeasured, even
+    // when the API sends `met: false`, not as a criterion that failed.
     const unmeasured = renderToStaticMarkup(
-      <AcceptanceStrip criteria={[criterion({ confidence: Number.NaN })]} />,
+      <AcceptanceStrip criteria={[criterion({ confidence: Number.NaN, met: true })]} />,
     );
     expect(unmeasured).toContain("Not measured");
+    const apiUnmeasured = renderToStaticMarkup(
+      <AcceptanceStrip criteria={[criterion({ confidence: undefined, met: false })]} />,
+    );
+    expect(apiUnmeasured).toContain("Not measured");
+    expect(apiUnmeasured).not.toContain("Not met");
   });
 
   test("says so when a criterion was not measured", () => {

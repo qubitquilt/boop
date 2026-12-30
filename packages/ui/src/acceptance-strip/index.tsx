@@ -43,10 +43,11 @@ export type AcceptanceCriterion = {
    */
   confidence?: number;
   /**
-   * Whether the measurement cleared the threshold. The strip reads
-   * the measurement against the threshold itself when this is
-   * absent, so a caller cannot claim a met criterion the number
-   * does not support.
+   * Whether the measurement cleared the threshold, as decided by the
+   * receiver in float64 precision. For a measured criterion the strip
+   * trusts this flag and only re-derives the verdict from the confidence
+   * against the threshold when it is absent. An unmeasured criterion is
+   * never met, even when the API serializes `met: false` for it.
    */
   met?: boolean;
   /**
@@ -160,14 +161,21 @@ const outcomes: Record<Outcome, OutcomeShape> = {
 /**
  * The outcome of one criterion.
  *
- * A measurement decides the outcome, and the caller's `met` flag only
- * agrees with it. The strip reads the number against the bar rather
- * than trusting the flag, so a caller cannot render a met criterion
- * the measurement does not support.
+ * An absent or non-finite confidence means the criterion was not measured,
+ * which is not the same as a failure — check that first, because the API
+ * always serializes `met` (`false` even for an unmeasured criterion).
+ * For a measured criterion the receiver's `met` flag is authoritative: it
+ * was computed in float64 precision, while the wire confidence can round
+ * up to the threshold on a borderline value. Re-derivation from
+ * confidence and threshold is the fallback when `met` is absent (an older
+ * schema or a caller that bypassed the API).
  */
 export function acceptanceOutcome(criterion: AcceptanceCriterion): Outcome {
   if (criterion.confidence === undefined || !Number.isFinite(criterion.confidence)) {
     return "not-measured";
+  }
+  if (criterion.met !== undefined) {
+    return criterion.met ? "met" : "not-met";
   }
   return criterion.confidence >= criterion.threshold ? "met" : "not-met";
 }
