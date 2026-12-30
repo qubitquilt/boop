@@ -260,37 +260,22 @@ beforeAll(async () => {
  * Wait until the fake API stops receiving calls, with a timeout so an
  * extra await in the loader fails with a meaningful error instead of a
  * text mismatch.
- *
- * When expectedCalls is non-empty, validates that all expected calls were
- * observed before returning (call this AFTER act() completes, not inside it,
- * since the async useEffect runs after act() returns).
  */
-async function settleUntilIdle(expectedCalls: string[] = []): Promise<void> {
-  const deadline = Date.now() + 2000;
+async function settleUntilIdle(timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
   let idleTicks = 0;
   while (Date.now() < deadline) {
     const before = server.calls.length;
     await new Promise((resolve) => setTimeout(resolve, 5));
     if (server.calls.length === before) {
       idleTicks++;
-      if (idleTicks >= 2) {
-        // Validate expected calls if any were specified.
-        if (
-          expectedCalls.length > 0 &&
-          !expectedCalls.every((c) => server.calls.includes(c))
-        ) {
-          throw new Error(
-            `fake API did not reach expected calls within 2000ms; saw: ${server.calls.join(", ")}, expected: ${expectedCalls.join(", ")}`,
-          );
-        }
-        return;
-      }
+      if (idleTicks >= 2) return;
     } else {
       idleTicks = 0;
     }
   }
   throw new Error(
-    `fake API did not settle within 2000ms; calls: ${server.calls.join(", ")}`,
+    `fake API did not settle within ${timeoutMs}ms; calls: ${server.calls.join(", ")}`,
   );
 }
 
@@ -304,10 +289,7 @@ async function renderPage(): Promise<ReactTestRenderer> {
         />
       </Suspense>,
     );
-    // Wait for the async useEffect to complete. The original idle-tick
-    // approach worked because the mock functions run synchronously when
-    // called, so 2 ticks is enough for them to complete.
-    await settleUntilIdle([]);
+    await settleUntilIdle();
   });
   return renderer;
 }
@@ -526,8 +508,41 @@ test("follows ticket pages and says so when the ticket cursor is truncated", asy
     "tickets:3",
     "tickets:4",
   ]);
-  expect(text).toContain("Showing the first page of tickets");
+  expect(text).toContain("Showing the first 5 pages of tickets");
+  expect(
+    textOf(renderer, findAll(renderer, "theme-prs-section")[0]),
+  ).toContain(
+    "Only the first 5 pages of tickets were checked, so some goals may be missing and their pull requests may not appear.",
+  );
   expect(findAll(renderer, "theme-ticket")).toHaveLength(5);
+
+  await act(async () => {
+    renderer.unmount();
+  });
+});
+
+test("discloses truncated tickets in the PR section even when no goals are checked", async () => {
+  resetServer();
+  server.themes[0]!.goal_id = undefined;
+  server.entries = [];
+  server.ticketPages = Array.from({ length: 5 }, (_, i) => ({
+    tickets: [
+      ticket({
+        id: `ticket-page-${i}`,
+        title: `Page ${i} ticket`,
+        goal_id: undefined,
+      }),
+    ],
+    next_cursor: String(i + 1),
+  }));
+
+  const renderer = await renderPage();
+  const prs = textOf(renderer, findAll(renderer, "theme-prs-section")[0]);
+  expect(prs).toContain(
+    "Only the first 5 pages of tickets were checked, so some goals may be missing and their pull requests may not appear.",
+  );
+  expect(prs).toContain("No pull requests linked to this theme yet.");
+  expect(server.calls.filter((c) => c.startsWith("plan:"))).toEqual([]);
 
   await act(async () => {
     renderer.unmount();
