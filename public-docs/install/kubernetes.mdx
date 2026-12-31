@@ -1,0 +1,82 @@
+---
+title: "Kubernetes installation"
+description: "Deploy with the Kustomize base and overlay, or the Helm chart; what each surface owns."
+---
+
+Two supported shapes, both in this repository. The receiver renders the
+per-PR Job template itself from code; neither shape templates Jobs.
+
+## Option A: Kustomize (`apps/k8s`)
+
+```text
+apps/k8s/
+  base/       cluster-agnostic: receiver, consoles, runner-config, RBAC,
+              network policies, backup job, RustFS artifact store
+  overlays/
+    pugquilt/ the hosted service's overlay (example only, see below)
+```
+
+Deploy to a new cluster by writing your own overlay:
+
+```sh
+# apps/k8s/overlays/<your-cluster>/kustomization.yaml
+# bases: ../../base, plus your namespace, image tags/digests,
+# ingress hosts, and storage class patches.
+
+kubectl kustomize apps/k8s/overlays/<your-cluster> | kubectl apply -f -
+# validate the render first:
+kubectl kustomize apps/k8s/overlays/<your-cluster> > /tmp/rendered.yaml
+```
+
+The base pins the runner skill catalog in a ConfigMap
+(`apps/k8s/base/runner-config/`). Editing a skill file needs no image
+rebuild: ArgoCD (or a manual apply) syncs the ConfigMap and the next
+Job picks it up. Regenerate the skill index when you change catalog
+files; see [packages](/install/packages) for the generated-file rule.
+
+<Note>
+  The `pugquilt` overlay is the live hosted deployment's overlay. Treat it as a
+  sanitized example of shape, not as values to copy: image digests, hosts, and
+  storage classes are deployment-specific. The cluster behind it is production;
+  nothing in these docs authorizes touching it.
+</Note>
+
+## Option B: Helm (`chart/`)
+
+`chart/boop` is the cluster-portable chart (alpha surface for other
+clusters): receiver Deployment, Service, ConfigMap, PVC, ServiceAccount,
+RBAC, NetworkPolicy, ingress (Traefik mode or none), and an optional
+long-lived runner. `chart/boop-db` provides a Postgres StatefulSet.
+
+```sh
+helm show values chart/boop
+helm lint chart/boop
+helm template boop chart/boop -f values-prod.yaml | less
+helm install boop chart/boop -f values-prod.yaml --create-namespace
+```
+
+Presets ship as values files: `values.staging.yaml` (port-forward only,
+no ingress) and `values.production.yaml` (Traefik ingress, digest-pinned
+images). Production values to set yourself: image repositories and
+digests (pin digests, not `:latest`), ingress hosts, storage class and
+backup size, and `secretRefs` pointing at the Secret your secret-manager
+sync creates. Review values travel through the chart's ConfigMap
+(`LOG_LEVEL`, `PORT`, `JOB_IMAGE`, `TARGET_NAMESPACE`, model routing).
+
+<Warning>
+  The Helm chart does not deploy the webhook IngressRoute the receiver's
+  controller manages per tenant, and its ingress modes are `traefik` or `none`
+  only. Clusters without Traefik should use the Kustomize base or add their own
+  ingress routing to `/webhook/{slug}`.
+</Warning>
+
+## After install
+
+1. Create the receiver Secret from your secret manager (see
+   [external wiring](/install/external-wiring)). The Deployment env must
+   name every required receiver variable; a rendered manifest does not
+   prove a value arrived: check the receiver's env and boot log.
+2. Roll the Deployment and confirm boot lines (data layer enabled,
+   repo mode, admin gate state).
+3. Create the GitHub App and point its webhook at your receiver (next
+   pages), then run the [smoke test](/install/smoke-test).

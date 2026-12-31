@@ -1,0 +1,67 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "version": 2,
+  "name": "BoopPr Docs",
+  "colors": {
+    "primary": "#7C3AED"
+  },
+  "navigation": {
+    "groups": [
+      {
+        "group": "Getting started",
+        "icon": "rocket",
+        "pages": ["index", "quickstart"]
+      },
+      {
+        "group": "Tenant guide",
+        "icon": "building-2",
+        "pages": [
+          "tenant/sign-in-and-workspaces",
+          "tenant/github-app-install",
+          "tenant/review-settings",
+          "tenant/reviews-and-results",
+          "tenant/cli-and-api",
+          "tenant/troubleshooting"
+        ]
+      },
+      {
+        "group": "Admin guide",
+        "icon": "shield",
+        "pages": [
+          "admin/platform-roles",
+          "admin/tenant-operations",
+          "admin/runs-and-diagnostics",
+          "admin/secrets-and-rotation"
+        ]
+      },
+      {
+        "group": "Installation",
+        "icon": "wrench",
+        "pages": [
+          "install/prerequisites",
+          "install/local-workspace",
+          "install/receiver",
+          "install/runner-and-cli",
+          "install/web-apps",
+          "install/packages",
+          "install/kubernetes",
+          "install/external-wiring",
+          "install/github-app",
+          "install/smoke-test"
+        ]
+      },
+      {
+        "group": "Reference",
+        "icon": "book-open",
+        "pages": [
+          "reference/cli",
+          "reference/http-api",
+          "reference/environment-variables",
+          "reference/glossary",
+          "reference/troubleshooting-faq"
+        ]
+      }
+    ]
+  }
+}

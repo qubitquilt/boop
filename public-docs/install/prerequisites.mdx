@@ -1,0 +1,67 @@
+---
+title: "Prerequisites"
+description: "Exact tool versions from the repository files, and the external accounts a self-host needs."
+---
+
+Versions below are traced to `go.mod`, `package.json`, Dockerfiles, and
+the checked-in Compose file. Where a doc and a file disagree, the file
+wins.
+
+## Toolchain
+
+| Tool              | Version                                                                            | Why                                                                 |
+| ----------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Go                | 1.27 (`go 1.27.0` in `apps/receiver/go.mod`, `golang:1.27-alpine` build image)     | Receiver build                                                      |
+| Node.js           | 26 (`engines.node >=26` in root and runner `package.json`; web images use Node 26) | Web workspace and runner tests/runtime                              |
+| pnpm              | 12.5.1 (`packageManager` in root `package.json`)                                   | Web workspace installer. Do not run `bun install` at the root       |
+| Bun               | 1.4 or newer                                                                       | Runner install/typecheck/build loop and the unified CLI build       |
+| PostgreSQL        | 16 (`postgres:16-alpine` in `docker-compose.yml`)                                  | Receiver data layer; receiver tests need a role that can `CREATEDB` |
+| Docker            | Current                                                                            | Local Postgres, image builds                                        |
+| kubectl           | Current                                                                            | Kubernetes deploys and Job inspection                               |
+| Helm              | Current                                                                            | Only for the Helm chart path                                        |
+| GitHub CLI (`gh`) | Current                                                                            | Local PR reviews; optional for hosted-only use                      |
+
+Verify quickly:
+
+```sh
+go version        # go1.27+
+node --version    # v26+
+pnpm --version    # 12.5.1
+bun --version     # 1.4+
+docker --version
+kubectl version --client
+```
+
+## External accounts and credentials
+
+Self-hosting needs accounts outside this repository. You supply every
+value; examples in these docs use placeholders.
+
+- **A GitHub App** you own (see [GitHub App creation](/install/github-app)).
+- **A model provider key**, by default an OpenRouter API key
+  (`OPENROUTER_API_KEY`) or a tenant BYOK key. The runner also supports
+  the OpenCode provider (`OPENCODE_API_KEY`) when the operator selects
+  it.
+- **A Kubernetes cluster** with permission to submit Jobs, Leases, and
+  (for the routed webhook path) Traefik IngressRoute CRs in the target
+  namespace, plus an RWX-capable StorageClass for tenant PVCs.
+- **A secret manager** pattern of your choice. Production wiring with
+  OpenBao, External Secrets Operator, and a GitOps repository is
+  described in [external wiring](/install/external-wiring).
+- **A public webhook endpoint**: GitHub must reach
+  `POST /webhook/{slug}` on the receiver. Local development forwards
+  with a webhook tunnel such as smee.
+
+## Optional
+
+- **`tokenade` on `PATH`** for the runner's structural index. Without
+  it, a run has no structural context and says so in its run stats;
+  file reads need nothing.
+- **smee** (`npx smee`) for forwarding GitHub webhooks to a local
+  receiver during development.
+
+<Note>
+  The runner image is built for `linux/arm64` in its Makefile target and also
+  supports `linux/amd64` via its Dockerfile stages. Check the target platform of
+  your cluster before building images locally.
+</Note>

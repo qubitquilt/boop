@@ -1,0 +1,96 @@
+---
+title: "Reviews and results"
+description: "Runs, pull requests, findings, reports, audit, KPIs, and billing in the tenant console."
+---
+
+## Runs
+
+**Runs** lists every review for the tenant; a run detail shows stages,
+findings, telemetry (model, token counts, cost, step count), lifecycle
+waypoints, and the error if a run failed. Run statuses are `pending`,
+`queued`, `running`, `parked`, `succeeded`, `failed`, and `canceled`.
+The `waiting` filter matches both `queued` and `parked`.
+
+- `parked` means the run is waiting for a concurrency slot: a
+  repository Lease in shared working-tree mode, or the tenant's
+  concurrent-review budget in isolated mode. It is not a failure.
+- Re-running the same head SHA does not start a second Job; the
+  receiver dedupes on SHA plus the delivery ring. A comment-triggered
+  re-review of an already-reviewed commit answers "Already sniffed".
+- From a run or PR view you can read the agent **fix prompt**: the
+  findings rendered as instructions for a coding agent, with coverage
+  counts showing what the filter included and excluded.
+
+## Triggering a review
+
+This is the authoritative trigger contract; other pages link here.
+
+- **First open:** a pull request's first open triggers a review
+  automatically.
+- **Later pushes do not trigger.** A human `synchronize` push never
+  starts a review on its own: mid-run it is coalesced so the follow-up
+  reviews the newest head, otherwise it is acknowledged ignored. The
+  one carve-out is BoopPr's own auto-fix push, which triggers exactly
+  one depth-of-one re-review.
+- **On demand:** comment on the PR with `@BoopPr review`. Also accepted
+  (case-insensitive): `@BoopPr please review`,
+  `@BoopPr, can you review this`, `@BoopPr re-review`,
+  `@BoopPr to review`. Bare mentions do not trigger. The receiver
+  reacts with eyes on your comment — the only reaction — and the runner
+  posts the usual status thread.
+- **Same head:** triggering on a commit that already has a terminal run
+  starts nothing new; the answer is "Already sniffed". Push a new
+  commit and trigger again for a fresh review.
+
+## Pull requests
+
+**Pull requests** lists PRs the receiver has seen, open and closed,
+with each PR's runs and findings over time. The PR view aggregates
+findings across runs (`pr_findings`): still open, fixed, or carried as
+a note when it cannot be re-verified at the new head.
+
+## Reports, audit, and KPIs
+
+- **Reports** break runs down by dimension: by model, by repo, by
+  skill, by user.
+- **Audit** shows tenant events: configuration changes, repository
+  changes, member changes, with actor and time.
+- **KPIs** summarize review volume and outcomes for the tenant.
+
+## Feedback
+
+Tenant members can post feedback on a run, optionally tied to a
+specific finding. Feedback is the path for "this review was wrong"
+reports; it feeds the same record operators read in the admin console.
+
+## On the PR itself
+
+Every run posts, in order:
+
+1. A status comment with a progress checklist (each re-review gets its
+   own).
+2. One summary comment headed `## Boop review` (or `## Boop re-review #N`),
+   with findings tiered Blocking, Follow-up, and Optional.
+3. Up to eight inline comments on added or modified lines.
+
+A re-review diffs from the previously reviewed commit and retires its
+own stale threads: outdated inline threads are resolved and prior Boop
+comments minimized, so the current review leads the thread. BoopPr
+never approves or merges; humans decide.
+
+## Billing and usage
+
+The **Billing** page renders your plan and its limits from the plan
+ladder the receiver enforces:
+
+| Plan       | Review depth | Concurrent reviews | Packet ceiling | Auto-fix |
+| ---------- | ------------ | ------------------ | -------------- | -------- |
+| Free       | base         | 1                  | 3              | No       |
+| Team       | plus         | 3                  | 5              | Yes      |
+| Business   | apex         | 6                  | 8              | Yes      |
+| Enterprise | apex         | 12                 | 12             | Yes      |
+
+Enforcement is at submission time: a tenant at its daily cap or kicked
+to `rate_limited` gets a queued acknowledgement, not a crashed webhook.
+Team-and-up plans carry a platform token budget; a tenant-supplied
+provider key (BYOK) pays for its own tokens instead.

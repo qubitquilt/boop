@@ -1,0 +1,95 @@
+---
+title: "Receiver (Go)"
+description: "Build and run the receiver, its complete environment table, and the Postgres/migrations model."
+---
+
+The receiver (`apps/receiver`, binary name `boop-receiver`) is the
+long-lived Go HTTP server: webhooks, tenant onboarding, session auth,
+`/api/*`, and Kubernetes Job creation. It listens on `:8080` by default.
+
+## Build, test, container
+
+```sh
+cd apps/receiver
+make build          # -> ./bin/receiver (version/commit stamped via -ldflags)
+make vet            # go vet ./...
+make test           # go test ./... (needs BOOP_TEST_DATABASE_URL)
+make run            # build + ./bin/receiver
+make docker-build IMAGE=ghcr.io/<your-handle>/boop-receiver:dev
+```
+
+The build image is `golang:1.27-alpine`; the runtime image is
+distroless and exposes `8080`.
+
+## Database and migrations
+
+The data layer is Postgres 16. Migrations apply automatically on boot
+from the receiver's embedded, ordered, additive migration chain. A
+landed migration is never edited; a schema change is a new migration.
+`BOOP_DATABASE_URL` empty is a legal boot (webhook path only); the
+data-layer endpoints then answer 503. Locally:
+
+```sh
+make dev-db
+export BOOP_DATABASE_URL='postgres://boop:boop@localhost:5432/boop?sslmode=disable'
+make dev            # ensures the DB, then runs the receiver against it
+```
+
+Each receiver test gets its own database cloned from a template the
+test process migrates once; the test role needs `CREATEDB`.
+
+## Environment reference
+
+Required means the receiver exits at boot without it.
+
+| Variable                                                             | Required / default                                   | Purpose                                                                                                                                        |
+| -------------------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_APP_ID`                                                      | Required, non-zero integer                           | The (platform) GitHub App the receiver acts as                                                                                                 |
+| `GITHUB_APP_PRIVATE_KEY`                                             | Required, PKCS#1 RSA PEM                             | Mints App JWTs and installation tokens                                                                                                         |
+| `WEBHOOK_SECRET`                                                     | Required at boot, regardless of any flag             | Shared legacy-path secret; per-tenant secrets are sealed on tenant rows (see the KMS row below). Empty exits at boot                           |
+| `BOOP_JOB_TOKEN_SECRET`                                              | Required                                             | HMAC secret for per-Job runner tokens (`openssl rand -hex 32`)                                                                                 |
+| `BOOP_SESSION_JWT_SECRET`                                            | Required                                             | Signs tenant session JWTs (`openssl rand -hex 32`)                                                                                             |
+| `BOOP_ADMIN_SESSION_JWT_SECRET`                                      | Optional; empty disables admin SSO                   | Signs admin session JWTs. Distinct from the tenant secret.                                                                                     |
+| `BOOP_PLATFORM_ADMIN_IDS`                                            | Optional; empty 403s `/api/admin/*` (warned at boot) | Comma-separated GitHub user IDs minted the `platform_admin` claim                                                                              |
+| `BOOP_PLATFORM_OAUTH_CLIENT_ID`, `BOOP_PLATFORM_OAUTH_CLIENT_SECRET` | Optional; empty 503s the login routes                | GitHub OAuth credentials for tenant/admin sign-in and signup                                                                                   |
+| `BOOP_DATABASE_URL`                                                  | Optional; empty disables the data layer              | Postgres DSN, e.g. `postgres://boop:boop@localhost:5432/boop?sslmode=disable`                                                                  |
+| `PORT`                                                               | Default `8080`                                       | Listen port                                                                                                                                    |
+| `PUBLIC_API_URL`                                                     | Optional                                             | Public receiver origin; builds the tenant OAuth `redirect_uri` (`<base>/auth/callback`) and run/PR links                                       |
+| `BOOP_ADMIN_UI_URL`                                                  | Optional                                             | Admin console origin; builds the admin `redirect_uri` (`<base>/auth/admin/callback`)                                                           |
+| `JOB_IMAGE`                                                          | Default `ghcr.io/qubitquilt/boop-runner:stable`      | Runner image stamped onto review Jobs. Pin your own digest in production                                                                       |
+| `TARGET_NAMESPACE`                                                   | Default `dev-tools`                                  | Namespace Jobs, Leases, and PVCs are submitted in                                                                                              |
+| `BOOP_REPO_MODE`                                                     | Default `shared`; or `isolated`                      | Working-tree mode. Unknown values fall back to `shared` with a warning                                                                         |
+| `BOOP_ORCHESTRATOR_DBOS`                                             | Optional; `1` enables                                | Durable orchestrator (DBOS) switch. Read once at boot                                                                                          |
+| `BOOP_LLM_PROVIDER`                                                  | Default `openrouter`                                 | Forwarded to every Job: `openrouter` or `opencode`                                                                                             |
+| `OPENROUTER_MODEL`                                                   | Optional; empty fails loudly on first review         | Model ID forwarded to every Job                                                                                                                |
+| `BOOP_KMS_PROVIDER`                                                  | Default `noop` — dev/CI only                         | Envelope provider for tenant secrets. `noop` sealing is identity: secrets sit in Postgres as readable plaintext. Production: `openbao-transit` |
+
+The full environment table — every remaining variable (isolation,
+GitHub host override, artifact store, backup/retention durations and
+counts, one-shot boot modes, first-tenant seed) — lives once in
+[environment variables](/reference/environment-variables). This page
+keeps only the rows you need to boot.
+
+The receiver reads env once at boot. Changing a value requires a
+restart (a rollout), even when the manifest already renders the new
+value.
+
+## Run it
+
+```sh
+export GITHUB_APP_ID=<your-app-id>
+export GITHUB_APP_PRIVATE_KEY="$(cat /path/to/key.pem)"
+export WEBHOOK_SECRET=$(openssl rand -hex 32)
+export BOOP_JOB_TOKEN_SECRET=$(openssl rand -hex 32)
+export BOOP_SESSION_JWT_SECRET=$(openssl rand -hex 32)
+export BOOP_DATABASE_URL='postgres://boop:boop@localhost:5432/boop?sslmode=disable'
+make -C apps/receiver dev
+curl -s http://localhost:8080/health
+curl -s http://localhost:8080/api/version
+```
+
+`GET /api/version` is unauthenticated and returns the build version and
+commit. A bare `/webhook` is a 404, an unknown slug is a 404, and a bad
+signature is a 401 rejected before any routing. The legacy path is
+always mounted; its fallback flag only matters for deliveries whose
+installation matches no tenant.

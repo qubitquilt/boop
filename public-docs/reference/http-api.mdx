@@ -1,0 +1,106 @@
+---
+title: "HTTP API reference"
+description: "The receiver HTTP surface by audience: webhooks, auth, tenant, admin, runner, and legacy reads."
+---
+
+All routes are served by the receiver. Consoles proxy `/api/*` and
+`/auth/*` same-origin. Auth is a session cookie (`boop_session` for
+tenants, `boop_admin_session` for admins), a per-Job HMAC token for
+runner reports, or the platform-admin claim for `/api/admin/*`.
+Unknown tenants and runs fail closed (403/404), never as empty success.
+The machine-readable contract is `apps/api/openapi.yaml` (135 paths);
+this page groups it by audience.
+
+## Health and version
+
+| Route              | Auth | Purpose                  |
+| ------------------ | ---- | ------------------------ |
+| `GET /health`      | none | Liveness/readiness       |
+| `GET /metrics`     | none | Prometheus metrics       |
+| `GET /api/version` | none | Build version and commit |
+
+## Webhooks
+
+| Route                  | Purpose                                                                                                                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /webhook/{slug}` | Per-tenant entry point; slug-first HMAC verify against the tenant's sealed secret. Handles `pull_request`, `issue_comment`, `issues`, `push`, `installation`, `installation_repositories` |
+| `POST /webhook/legacy` | Legacy platform-App entry point. Always mounted; `BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1` only lets deliveries whose installation matches no tenant verify against the shared legacy secret    |
+
+Redelivery never produces a second Job: dedupe keys on head SHA plus
+the delivery-ID ring.
+
+## Auth
+
+| Route                                               | Purpose                                                                                                                      |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `GET /auth/tenant/{slug}/login`                     | Start tenant GitHub OAuth (seeds state + slug cookies)                                                                       |
+| `GET /auth/callback`                                | Static tenant callback; issues `boop_session` after a live membership check                                                  |
+| `POST /auth/tenant/{slug}/cli-callback`             | Loopback CLI code exchange for `{session_jwt, tenant_id, role, expires_at}` (single-use, 2 min)                              |
+| `POST /auth/tenant/{slug}/refresh`                  | CLI session refresh                                                                                                          |
+| `POST /auth/logout`                                 | Revoke + clear the tenant session                                                                                            |
+| `GET /auth/admin/login`, `GET /auth/admin/callback` | Admin OAuth; callback requires operator-org ownership, issues `boop_admin_session`                                           |
+| `POST /auth/admin/logout`                           | Revoke + clear the admin session                                                                                             |
+| `GET /api/me`, `GET /api/me/tenants`                | Session claims; live memberships                                                                                             |
+| `GET /api/signup/status`                            | Unauthenticated post-install resolution; the signup-done page polls it with `?installation_id=N` until the tenant row exists |
+
+## Tenant API (`/api/tenants/{id}/...`, member reads, admin writes)
+
+- Summary and plan limits: `GET /api/tenants/{id}`
+- Configuration: `GET .../config`, `PATCH .../config/{field}` (422 with `{field, message}` on invalid)
+- Runs: `GET .../runs`, `GET .../runs/{runID}` plus `findings`, `telemetry`,
+  `events`, `events/{spanID}/detail`, `lifecycle`, `summary`, `feedback`,
+  `artifacts`, `fix-prompt`, `acceptance-results`
+- Pull requests: `GET .../prs`, `GET .../prs/{owner}/{repo}/{number}` plus
+  `acceptance-results`, `merge-records`, `fix-prompt`;
+  `POST .../prs/{owner}/{repo}/{number}/review` triggers a review
+- Repositories: `GET .../repos`, `POST .../repos`,
+  `POST .../repos/{owner}/{name}/resync`, `DELETE .../repos/{owner}/{name}`
+- Members: `GET/POST .../members`, `PATCH/DELETE .../members/{userID}`
+  (last-admin guard returns 409)
+- Secrets and providers: `GET .../secrets`, `PUT/DELETE .../secrets/{kind}`;
+  `GET .../providers`, `GET/PUT/DELETE .../providers/{slot}`
+- Models: `POST .../models/test`
+- Review context (CLI): `GET .../review-context?owner=<o>&repo=<r>`
+- Knowledge: `.../knowledge/learnings`, `.../knowledge/rules` (+ approve/delete),
+  `.../knowledge/risk-areas`
+- Goals, initiatives, themes, tickets, plans approval, routing rules,
+  personas, profiles, skills: nested under `/api/tenants/{id}/...`
+- Reports and audit: `GET .../reports/by-model|by-repo|by-skill|by-user`,
+  `GET .../audit`, `GET .../kpis`
+- Feedback: `POST .../runs/{runID}/feedback`
+
+## Admin API (`/api/admin/...`, platform-admin claim required)
+
+- Metrics and health: `GET /api/admin/metrics` (+ `series`, `by-tenant`,
+  `models`), `GET /api/admin/system/health`
+- Tenants: `GET /api/admin/tenants`, `GET .../{id}` (+ config override
+  `PATCH .../{id}/config/{field}` with `{doc, override_reason}`), `pause`,
+  `resume`, `repos`, `members`, `runs`, `prs`, reports, `audit`, `kpis`
+- Runs: `GET /api/admin/runs`, `GET .../{id}` (+ `events`, `lifecycle`,
+  `logs`, `logs/raw`, `logs/stream`, `artifacts/{artifactId}/raw`,
+  `rerun-preview`), `POST .../{id}/rerun`, `POST .../{id}/cancel`
+- Settings: flags (`/api/admin/settings/flags...`), admins, secret-rotation
+  status (`GET /api/admin/settings/secret-rotation`, fingerprints only)
+- Catalog: personas (+ `preview`), profiles, skills, tiers
+  (`PATCH /api/admin/tiers/{tier}`), pr-type experts, retrospectives,
+  retro themes
+- Billing and audit: `GET /api/admin/billing`, `GET /api/admin/audit`
+
+## Runner-facing API (per-Job token)
+
+`POST /api/runs/{id}/status`, `/telemetry`, `/stats`, `/findings`,
+`/events`, `/stages`, `/heartbeat`, `/manifests`, `/model-calls`,
+`/tool-calls`, `/verdict`, `/triage-verdict`, `/plan`, `/coding-result`,
+`/merge-record`, `/foreman-slice-result`, `/knowledge`, `/mined-rules`,
+`/risk-areas`, `/lens_telemetry`, `/bot_findings`, `/reactions`,
+`/retrospective`, `/prior_findings`, artifact presign/index, and
+`GET/POST /api/runs/{id}/learnings`. These are written by the runner
+under its per-Job token; operators read them back through the tenant
+and admin run surfaces above.
+
+## Legacy platform reads (platform-admin gated)
+
+`GET /api/reviews` (in-flight/recent Jobs), `GET /api/installations`,
+`GET /api/runs`, `GET /api/stats` (+ findings/kill-filter breakdowns),
+`GET /api/skills`. All require a database-backed receiver and the
+platform-admin claim.

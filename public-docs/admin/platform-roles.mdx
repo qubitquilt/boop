@@ -1,0 +1,58 @@
+---
+title: "Platform roles"
+description: "Platform admins versus self-host operators, and how each sign-in is admitted."
+---
+
+BoopPr has two different operator populations. They do not share
+authority, sessions, or secrets.
+
+## BoopPr platform admins
+
+Platform admins operate the hosted service from `admin.booppr.com`:
+tenants, cross-tenant runs, platform metrics, feature flags, personas,
+skill catalog, and secret rotation status.
+
+- Sign-in is GitHub OAuth on the admin origin:
+  `/auth/admin/login`, callback at `<admin-origin>/auth/admin/callback`.
+- Admission is ownership of the operator GitHub organization: the
+  callback reads the caller's organization role with the caller's own
+  access token and admits only org owners. A failed GitHub lookup fails
+  closed (502); a signed-in non-owner is refused (403 page).
+- The session cookie is `boop_admin_session`, signed with
+  `BOOP_ADMIN_SESSION_JWT_SECRET`. It verifies only on the admin
+  surface.
+- The receiver gates `/api/admin/*` on the `platform_admin` claim,
+  minted for GitHub user IDs listed in `BOOP_PLATFORM_ADMIN_IDS`. An
+  empty allowlist 403s every caller; the receiver warns at boot.
+
+## Self-host operators
+
+A self-host operator runs the same binaries in their own cluster. They
+are **not** automatically platform admins of the hosted service, and
+hosted admins have no standing in a self-hosted deployment.
+
+<Warning>
+  As shipped, the admin admission check compares against a single hard-coded
+  operator organization (`adminOrg` in `apps/receiver/internal/auth/admin.go`).
+  There is no environment variable that changes it. A self-hoster who is not an
+  owner of that organization cannot complete hosted-style admin sign-in without
+  a code change; plan for that before relying on the admin console locally. See
+  [local workspace](/install/local-workspace) for the receiver-side gates that
+  do work for operators.
+</Warning>
+
+## The two session secrets stay separate
+
+| Secret                          | Signs                                 | Verified by                            |
+| ------------------------------- | ------------------------------------- | -------------------------------------- |
+| `BOOP_SESSION_JWT_SECRET`       | Tenant sessions (`boop_session`)      | Receiver and tenant console middleware |
+| `BOOP_ADMIN_SESSION_JWT_SECRET` | Admin sessions (`boop_admin_session`) | Receiver and admin console middleware  |
+
+They are deliberately distinct: rotating one logs out only its own
+surface, and a token minted under one verifies on neither the other
+surface nor the other console. `BOOP_JOB_TOKEN_SECRET` is a third
+secret: it signs per-Job HMAC tokens the runner presents when reporting
+back, and is unrelated to either browser session.
+
+Cookies are host-only on both surfaces. Do not add a domain-wide cookie:
+it would reach the API, webhook, and marketing origins.

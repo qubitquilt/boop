@@ -1,0 +1,85 @@
+---
+title: "End-to-end smoke test"
+description: "From install to a posted review comment, including re-review, trigger grammar, and duplicate handling."
+---
+
+Run this after any fresh install or major wiring change. Use a test
+repository/PR you own.
+
+## 1. Boot checks
+
+```sh
+kubectl rollout status deploy/boop-receiver -n <your-namespace>
+kubectl logs deploy/boop-receiver -n <your-namespace> --tail=200
+curl -s https://<api-host>/health
+curl -s https://<api-host>/api/version
+```
+
+Confirm the boot lines for the features you enabled (data layer,
+repo mode, admin gate). A missing boot line means that feature did not
+boot: check the four-places secret process (Deployment env,
+ExternalSecret, secret manager key, inventory row), then roll the
+Deployment again, because the receiver reads env once at boot.
+
+## 2. First review
+
+1. Install the App on a test repository and confirm the tenant and repo
+   appear in the console (**Settings → Repositories**).
+2. Open a pull request with a small, obvious change.
+3. Expect, within seconds, a status comment with a progress checklist;
+   within roughly 1–3 minutes, a `## Boop review` summary and inline
+   comments. The checklist advances stage by stage and completes; the
+   trigger never needs a terminal reaction.
+
+## 3. Re-review on a new head
+
+Push a second commit, then comment `@BoopPr review` on the new head.
+The push alone starts nothing: a human push is coalesced mid-run or
+acknowledged ignored, never a trigger (the only push trigger is
+BoopPr's own auto-fix commit). The status label reads re-review, and
+the new summary reviews the delta from the previous head, not the full
+PR base. Prior Boop threads are retired as described in
+[Reviews and results](/tenant/reviews-and-results#on-the-pr-itself).
+
+## 4. Trigger contract checks
+
+The authoritative trigger contract — first-open-only automation,
+accepted phrasings, the eyes-only reaction, "Already sniffed" on a
+repeat trigger — lives in
+[Reviews and results](/tenant/reviews-and-results#triggering-a-review).
+On this install, verify the mechanics:
+
+- Comment `@BoopPr review` on a new head: the receiver reacts with
+  eyes (the only reaction) and a status comment with checklist follows.
+- Comment again on the same head: "Already sniffed", no second run
+  (dedupe is keyed on SHA plus delivery ring).
+
+## 5. Read the run record
+
+```sh
+boop runs list
+boop runs get <run-id>        # or open the run in the tenant console
+boop prs get 'owner/repo#<N>'
+boop doctor                   # workstation prerequisites and session
+```
+
+On the cluster, Jobs carry labels `app=boop`, `pr-number=<N>`, and
+`sha=<head SHA>`:
+
+```sh
+kubectl get jobs -n <your-namespace> -l app=boop
+kubectl logs -n <your-namespace> -l app=boop,pr-number=<N> --tail=200
+```
+
+## What success looks like
+
+- Status thread completes; summary carries non-empty findings or an
+  explicit clean result; inline comments pin to changed lines.
+- The run row in the console shows succeeded status, model, tokens,
+  and cost.
+- A second identical delivery produces no second Job.
+
+If the status thread sweeps to failed with an error block, open the
+run detail before retrying: the error tail names the stage that died,
+and a new commit (new SHA) plus `@BoopPr review` on that head is the
+clean re-run (redelivering the old delivery dedupes instead).

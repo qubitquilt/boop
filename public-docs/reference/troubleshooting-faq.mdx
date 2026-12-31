@@ -1,0 +1,95 @@
+---
+title: "Troubleshooting and FAQ"
+description: "Cross-audience answers: triggers, dedupe, previews, limits, and where to look first."
+---
+
+## Why did not BoopPr review my PR?
+
+Automatic review fires on first open only. Later pushes, reopens, and
+ready-for-review transitions do not retrigger. Comment
+`@BoopPr review` on the current head, or push and trigger. Bare mentions
+(`@BoopPr hi`) never trigger. If nothing arrived at all, check that the
+repo is connected and the App is installed on it, then check the PR row
+exists in the console: every accepted event upserts it before the
+review gates.
+
+## Why "Already sniffed" instead of a new review?
+
+That head SHA already has a succeeded Job. Dedupe keys on SHA plus the
+delivery ring, so a redelivery or repeat trigger returns the existing
+result. Push a new commit for a fresh run.
+
+## What is the status comment, and why two comments?
+
+Every run posts its own status comment with a progress checklist. The
+summary (`## Boop review`) is a separate comment, and up to eight inline
+comments pin findings to lines. On re-review, prior Boop threads go
+outdated and are resolved or minimized so the current review leads.
+
+## How long does a review take?
+
+Typically one to three minutes; the Job deadline is 30 minutes (45 for
+re-reviews in some configurations) with a 25-minute hard ceiling on a
+single model call. Large panels at low concurrency take longer by
+waves. A run stuck at the ceiling leaves a failed status block with the
+error tail.
+
+## Which files are skipped?
+
+A deterministic selector skips binaries, secret paths (never
+re-admitted), generated code, lockfiles, snapshots, fixtures, vendored
+deps, build output, deleted files, and oversize diffs. The summary's
+coverage footer names anything skipped and why. Repos tune selection
+with `.boop/review.yaml` (`include` / `exclude` / `max_lines_per_file`).
+
+## Does BoopPr run my tests or check CI?
+
+No. It reads the diff (plus, when configured, a repo-committed CI
+artifact injected as untrusted data). It does not fetch live CI status,
+run builds, or look at the deployment target. Merging stays a human
+decision.
+
+## Can BoopPr approve or block the merge?
+
+No. It posts a review with a confidence and verdict signal derived from
+open blocking findings and coverage. GitHub branch protection stays
+yours to configure.
+
+## Sign-in loops or 403s?
+
+Tenant-console sign-in failures live in
+[Tenant troubleshooting](/tenant/troubleshooting#sign-in-problems)
+(single home for that audience). The one cross-cutting rule: tenant and
+admin sessions are separate cookies under separate secrets, both
+host-only, and a tenant session opens nothing on the admin console.
+
+## Webhooks rejected, or reviews never queue
+
+Status codes on the webhook path:
+
+- **401** — HMAC signature mismatch (the secret in GitHub does not
+  match the tenant's stored secret), or, on the legacy path, the
+  closed unknown-tenant fallback. Fix the mismatch, then redeliver
+  from GitHub.
+- **404** — unknown tenant slug on the per-tenant path, or a bare
+  `/webhook` with no slug (the per-tenant path is `/webhook/{slug}`).
+- **503** — the tenant's stored secret could not be read; check the
+  receiver's KMS/store health.
+
+There is no 412 on this path. The legacy route is always mounted; its
+flag gates only the unknown-tenant shared-secret fallback.
+
+## A run is parked or queued forever
+
+Parked means no concurrency slot. Tenants: see
+[Tenant troubleshooting](/tenant/troubleshooting). Operators: queue
+state, stale Leases, and slot recovery are covered in
+[Runs and diagnostics](/admin/runs-and-diagnostics#reading-a-stuck-run).
+
+## Self-host: the manifest renders but the feature 503s
+
+Boot-required secrets crashloop the receiver at boot instead; optional
+secrets fail silently as 503s. The four-places check, rollout proof,
+and boot-log reading live in
+[Secrets and rotation](/admin/secrets-and-rotation) and
+[External wiring](/install/external-wiring#rollout-proof).

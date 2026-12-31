@@ -1,0 +1,97 @@
+---
+title: "CLI reference"
+description: "Every boop command group: local review, tenant operations, and platform admin."
+---
+
+The unified `boop` CLI (`make -C apps/runner build-cli`, Bun 1.4+)
+runs local reviews and covers both consoles. `--json` works in any
+position; errors in JSON mode print as
+`{"error":{"status":N,"body":"..."}}`.
+
+## Global
+
+| Flag              | Purpose                                               |
+| ----------------- | ----------------------------------------------------- |
+| `--json`          | Structured JSON output (and JSON error envelopes)     |
+| `--offline`       | Do not contact the hosted service during local review |
+| `--timeout <dur>` | Request timeout (default `30s`)                       |
+| `--version`       | Print version (`--short` prints the SHA only)         |
+| `--help`, `-h`    | Help                                                  |
+| `boop health`     | Check receiver liveness                               |
+| `boop version`    | Print CLI and receiver versions                       |
+
+Config precedence: built-in defaults (`api_url` =
+`https://app.booppr.com`, `oauth_client_id` = `boop-cli`), then
+`$XDG_CONFIG_HOME/boop/config.json` (fallback `~/.config/boop/config.json`,
+mode `0600`), then non-empty env (`BOOP_API_URL`, `BOOP_TENANT_ID`,
+`BOOP_SESSION_FILE`, `BOOP_OFFLINE`).
+
+## Local review
+
+```sh
+boop doctor                  # gh, git, model key, skill catalog, session
+boop self-check              # bundled skill catalog and OpenTUI
+boop review 'owner/repo#123'                 # local PR review, tenant context
+boop review                                # working-tree/branch review
+boop review --base main                    # explicit base for a git-diff review
+boop review 'owner/repo#123' --offline     # local defaults only
+boop review 'owner/repo#123' --remote      # hosted review
+boop prompt 'owner/repo#123' > fix-prompt.md
+boop rules check src/index.ts              # winning per-language rule file
+```
+
+Terminal mode shows the stage tree (arrows + Enter, Ctrl+K palette for
+model/clone/rerun); pipes and CI get plain stage transitions. `--no-tui`
+forces plain output; `--verbose` keeps raw runner JSON logs.
+
+## Tenant commands (`app.booppr.com`)
+
+```text
+boop auth login <tenant-slug> [--no-switch] | whoami | logout
+boop config show | path | set --api-url <url>
+boop tenant list | use <slug> | show | info | billing | logout
+boop tenant config get | set <field> <json-value>
+boop tenant models test [--json-body <json>]
+boop runs list | get | findings | telemetry | events | event-detail <run-id> <span-id> |
+       lifecycle | summary | prompt | rerun
+boop prs list | get | review | prompt
+boop feedback post <run-id> --rating <1-5> --category <cat> [--comment ...] [--finding <pk>]
+boop repos list | resync <owner/repo> | delete <owner/repo>
+boop members list | set-role <user-id> <admin|member> | remove <user-id>
+boop secrets list | set <kind> --value <v> | delete <kind>
+boop providers list | get <slot> | set <slot> --json-body <json> | delete <slot>
+boop routing list | set <event-type> --json-body <json> | delete <event-type>
+boop skills list [--global] | personas list | profiles list
+boop knowledge learnings list | set <owner/repo> --file <path> --revision <n>
+boop knowledge rules list | approve <rule-id> | delete <rule-id>
+boop knowledge risk-areas
+boop goals list | get <id> | create | update | delete | plan
+boop plans approve <plan-id>
+boop initiatives list | get <id> | create | update | delete
+boop themes list | get <id> | confirm | archive | knowledge
+boop tickets list | get <id> | adopt
+boop reports <dimension> [--from T] [--to T]
+boop audit list [--action A] [--from T] [--to T] [--limit N] [--cursor C]
+boop kpis [--from T] [--to T]
+```
+
+## Admin commands (`admin.booppr.com`)
+
+```text
+boop admin system health
+boop admin metrics [summary|series|by-tenant|models] [--from T] [--to T] [--bucket B]
+boop admin billing | audit | secret-rotation
+boop admin tenants list | get | config get|set | pause | resume |
+       repos | members | runs | prs | reports | audit | kpis
+boop admin runs list | get | events | lifecycle | logs [--raw|--stream] |
+       artifact | rerun | cancel
+boop admin retros list | get | themes
+boop admin flags list | set | delete
+boop admin admins list | add | remove
+boop admin personas list | get | update | preview
+boop admin profiles list
+boop admin skills list | get | update
+boop admin tiers update <tier> --json-body <json>
+boop admin pr-type-experts list | update <pr-type> --json-body <json>
+boop reviews | installations | stats | retros   # top-level aliases
+```

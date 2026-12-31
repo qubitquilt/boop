@@ -25,6 +25,7 @@ on:
   pull_request:
     paths:
       - '**/*.md'
+      - '**/*.mdx'
       - '.prettierrc.json'
       - '.prettierignore'
       - 'package.json'
@@ -32,6 +33,7 @@ on:
     branches: [main]
     paths:
       - '**/*.md'
+      - '**/*.mdx'
       - '.prettierrc.json'
       - '.prettierignore'
       - 'package.json'

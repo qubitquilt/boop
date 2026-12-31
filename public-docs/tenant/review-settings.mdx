@@ -1,0 +1,60 @@
+---
+title: "Review settings"
+description: "Tenant configuration: persona, models, skills, budget, runner, repositories, secrets, and members."
+---
+
+Tenant settings live under **Settings** in the tenant console and edit
+one `tenant_config` row. Writes require the tenant `admin` role, are
+validated field by field, and land an audit event (`config.<field>.update`)
+with actor, diff, and request IP. An invalid value returns `422` with
+`{field, message}` in the body instead of saving.
+
+## Settings pages
+
+| Page              | What it controls                                                                                                                                |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Providers & keys  | Model-provider credentials for the tenant (BYOK), sealed by the receiver's KMS provider and mounted into Jobs as files, never as Job env values |
+| Stage models      | Per-stage models, routing, and fallback behavior                                                                                                |
+| Voice & persona   | The platform persona, tier-filtered to your plan, plus your persona addendum (vocabulary, forbidden terms, tone)                                |
+| Skills & lenses   | The resolved skill set, toggles against your plan's dispatch ceiling, and tenant-authored custom lenses                                         |
+| Runners & routing | Runner image and resources, routing rules                                                                                                       |
+| Repositories      | Connected repositories: resync or remove                                                                                                        |
+| Setup manifest    | The repo-facing setup document stamped onto Jobs                                                                                                |
+| Legacy secret     | The legacy secret surface for older installations                                                                                               |
+| Budget            | Review budget behavior when caps are hit                                                                                                        |
+| Members           | Invite by GitHub login, change roles, remove members                                                                                            |
+
+## Configuration fields
+
+The stored document is:
+
+- `persona` — voice configuration document
+- `models` — stage model configuration document, also applied as
+  `BOOP_MODELS_JSON` on the Job
+- `default_skill_set` — allowed skill names, or empty meaning the
+  classifier picks the panel
+- `budget` — budget document, including cap-exceeded behavior
+- `runner_image`, `runner_resources` — Job image and resource envelope
+  (deadlines, CPU, memory)
+- `setup_manifest` — setup document for the run
+- `retention` — how long run intelligence is kept
+- `allowed_repos` — repository allowlist
+- `custom_skills` — tenant-authored lenses: `{name, prompt}` with
+  optional per-lens `model` and `temperature`. Authored lenses share
+  the plan's dispatch ceiling with the catalog panel and dispatch last.
+  (Lens is the primary term; see the [glossary](/reference/glossary).)
+
+## Plans bound the settings
+
+Your plan sets the ceiling for review depth, concurrent reviews,
+storage, retention, auto-fix eligibility, and packets dispatched per
+review. The single table of plan limits lives under
+[Billing and usage](/tenant/reviews-and-results#billing-and-usage);
+this page does not restate it.
+
+## Verifying a settings change
+
+Settings apply to runs submitted after the change; check the next run's
+resolved configuration in the console. If a change seems to have no
+effect, see
+[Tenant troubleshooting](/tenant/troubleshooting#settings-changes-did-not-take-effect).

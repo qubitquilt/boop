@@ -17,7 +17,9 @@
 #      /user) are not receiver claims and are excluded by the namespace
 #      anchor; the receiver's web proxy rewrite (/dashboard) has no mux
 #      registration and is likewise out of scope.  Historical docs (plans/,
-#      adrs/, design/) do not make claims.
+#      adrs/, design/) do not make claims.  The public Mintlify pages under
+#      public-docs/ (*.mdx) make the same route and env-var claims and are
+#      scanned when that directory exists.
 #   2. Env var names — a docs mention of `BOOP_*` (uppercase) outside
 #      plans/, adrs/, design/ claims that the codebase consumes that var.
 #      Verified against any occurrence of the name in receiver/CLI Go,
@@ -186,12 +188,25 @@ scan_routes() {
   fi
 
   # Collect claim lines with file:line in one pass, so each annotation names
-  # the actual claim site.  Historical docs do not make claims.
+  # the actual claim site.  Historical docs do not make claims.  The public
+  # Mintlify pages under public-docs/ (*.mdx) make the same claims and are
+  # scanned when that directory exists (fixture roots omit it).
   records="$(grep -rnI --include='*.md' -E "${ROUTE_PAIR}" "${docs_dir}" 2>/dev/null \
     | grep -vE '/(plans|adrs|design)/')" || status=$?
   if [ "${status:-0}" -gt 1 ]; then
     echo "route scan failed (grep exit ${status})" >&2
     return 2
+  fi
+  local public_dir="${root}/public-docs"
+  if dir_is_readable "${public_dir}"; then
+    local pub_records
+    status=0
+    pub_records="$(grep -rnI --include='*.md' --include='*.mdx' -E "${ROUTE_PAIR}" "${public_dir}" 2>/dev/null)" || status=$?
+    if [ "${status:-0}" -gt 1 ]; then
+      echo "route scan failed (public-docs grep exit ${status})" >&2
+      return 2
+    fi
+    records="$(printf '%s\n%s\n' "${records}" "${pub_records}")"
   fi
 
   # Claim index: one line per claimed route variant,
@@ -425,11 +440,23 @@ scan_env_vars() {
   fi
 
   # Collect BOOP_ mentions with file:line in one pass.  Historical docs do
-  # not make claims.
+  # not make claims.  Public Mintlify pages (*.mdx under public-docs/) are
+  # scanned too when that directory exists.
   records="$(grep -rnI --include='*.md' -oE '\$?BOOP_[A-Z][A-Z0-9_]*' "${docs_dir}" 2>/dev/null)" || status=$?
   if [ "${status:-0}" -gt 1 ]; then
     echo "env-var scan failed (grep exit ${status})" >&2
     return 2
+  fi
+  local public_dir="${root}/public-docs"
+  if dir_is_readable "${public_dir}"; then
+    local pub_records
+    status=0
+    pub_records="$(grep -rnI --include='*.md' --include='*.mdx' -oE '\$?BOOP_[A-Z][A-Z0-9_]*' "${public_dir}" 2>/dev/null)" || status=$?
+    if [ "${status:-0}" -gt 1 ]; then
+      echo "env-var scan failed (public-docs grep exit ${status})" >&2
+      return 2
+    fi
+    records="$(printf '%s\n%s\n' "${records}" "${pub_records}")"
   fi
   records="$(printf '%s\n' "${records}" | grep -vE '/(plans|adrs|design)/')" || status=$?
   if [ "${status:-0}" -gt 1 ]; then

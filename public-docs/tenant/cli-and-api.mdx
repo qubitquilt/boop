@@ -1,0 +1,78 @@
+---
+title: "Tenant CLI and API"
+description: "The unified boop CLI for tenant work and the session-authenticated HTTP API behind the console."
+---
+
+## The `boop` CLI
+
+`boop` is one standalone binary for local reviews and for the tenant
+and admin APIs. Build and install it from a checkout:
+
+```sh
+make -C apps/runner build-cli     # -> apps/runner/bin/boop
+make -C apps/runner install-cli   # -> ~/.local/bin/boop
+boop doctor                       # check gh, git, model key, skills, session
+```
+
+Building requires Bun 1.4 or newer. Local PR reviews need `gh`, `git`,
+and an `OPENROUTER_API_KEY`; local git-diff reviews need only `git` and
+the key.
+
+### Sign in
+
+```sh
+boop auth login <tenant-slug>   # loopback OAuth; makes the tenant active
+boop auth whoami
+boop config show
+boop config set --api-url https://app.booppr.com
+```
+
+Sessions live in `~/.config/boop/session.json` (mode `0600`) or the OS
+keychain when `BOOP_USE_KEYCHAIN=1`. Configuration resolves from
+built-in defaults, then `$XDG_CONFIG_HOME/boop/config.json`, then
+environment variables (`BOOP_API_URL`, `BOOP_TENANT_ID`,
+`BOOP_SESSION_FILE`, `BOOP_OFFLINE`).
+
+### Local and hybrid reviews
+
+```sh
+boop review 'owner/repo#123'            # local PR review, remote tenant context
+boop review --base main                 # local working-tree diff review
+boop review 'owner/repo#123' --offline  # local defaults only, no hosted calls
+boop review 'owner/repo#123' --remote   # trigger a hosted review instead
+boop prompt 'owner/repo#123' > fix-prompt.md
+```
+
+When signed in and not offline, a local review fetches non-secret tenant
+context (persona, skills, custom lenses, models, flags, repo learnings)
+from the receiver and applies it locally. Explicit flags override
+remote defaults. A pipe or CI job gets plain-text stage output; a
+terminal gets the full-screen stage view (`--no-tui` forces plain text).
+
+### Tenant commands
+
+Tenant work — runs, PRs, repos, members, feedback, reports, audit,
+KPIs, billing, config, secrets, providers, routing, knowledge, goals,
+plans, themes, tickets — is covered by the `boop` command groups in
+the [CLI reference](/reference/cli), which is the single home for
+command shapes and arguments. Two shapes worth knowing before you go:
+
+- `boop runs event-detail <run-id> <span-id>` reads one execution
+  event's detail.
+- `boop feedback post <run-id> --rating <1-5> --category <cat>` records
+  run feedback (`--finding <pk>` ties it to findings; categories are
+  `wrong`, `noisy`, `missed`, `outdated`, `other`).
+
+Every command accepts `--json`; in JSON mode errors print as
+`{"error":{"status":N,"body":"..."}}`.
+
+## HTTP API
+
+The tenant console and CLI talk to the receiver over session-authenticated
+JSON under `/api/tenants/{id}/...`, same-origin through the console's
+proxy. Reads require a member role; writes require the admin role.
+The route list lives once in the
+[HTTP API reference](/reference/http-api), grouped by audience
+(tenant, admin, runner, auth, webhooks); this page does not restate it.
+A failed lookup fails closed: an unknown tenant or run is an error
+response, never an empty success.
