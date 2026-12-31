@@ -1,0 +1,62 @@
+---
+title: "Tenant operations"
+description: "Provisioning, membership, pause and resume, config overrides, and platform settings from the admin console."
+---
+
+The admin console (`admin.booppr.com`) is the platform operator's view.
+Every route is platform-admin gated; the bare-route exception is a
+tracked defect, not a feature.
+
+## Tenants
+
+- **List and detail:** every tenant with plan, repositories, members,
+  runs, and PRs. The tenant detail mirrors the tenant console's tabs for
+  diagnosis.
+- **Provisioning:** installs onboard tenants automatically (the
+  `installation.created` webhook creates the row and the installer's
+  admin membership). Operators can also pause and resume a tenant.
+  A paused tenant's webhooks are acknowledged as rate-limited with
+  reason `tenant_paused`; resuming is an operator action.
+- **Repositories and members:** read mirrors of the tenant's connected
+  repos and membership rows, plus mined-rule approval for the tenant.
+- **Config override:** an operator can override a tenant config field
+  with `PATCH /api/admin/tenants/{id}/config/{field}`. The request must
+  carry `{doc, override_reason}`; the reason is required and audited.
+  Overrides are for incident response, not routine tenant settings,
+  which belong to tenant admins.
+
+## Platform settings
+
+- **Feature flags:** per-tenant or per-repo runner flags
+  (`/api/admin/settings/flags`). Flags gate runner behavior. The one
+  deliberate receiver-routing flag is `auto_fix`, sent only to eligible
+  plans. The admin UI warns on flag keys the runner catalog does not
+  know.
+- **Admins:** manage the platform-admin settings list
+  (`/api/admin/settings/admins`).
+- **Personas:** platform voices, preview included. Tenant personas are
+  tier-filtered from this catalog.
+- **Skills and profiles:** the review skill catalog and the runner
+  profile registry (token permissions, repository scope, deadlines per
+  profile).
+- **Tiers:** the plan ladder itself (`PATCH /api/admin/tiers/{tier}`),
+  including packet ceilings and concurrent-review budgets.
+- **Secret rotation:** fingerprints and configured state for the
+  receiver's secrets, with no secret bytes. See
+  [secrets and rotation](/admin/secrets-and-rotation).
+
+## Metrics, billing, audit
+
+- **Metrics:** platform counts, series, by-tenant, and by-model views,
+  plus the system-health aggregation and error breakdowns.
+- **Queue:** in-flight and recent review Jobs (`GET /api/reviews`),
+  GitHub App installations, and run statistics.
+- **Billing:** the platform billing view over tenant plans and usage.
+- **Audit:** platform audit events, including operator actions on
+  tenants, runs, and settings.
+
+## Retrospectives
+
+The admin console surfaces retrospectives and retro themes built from
+run records. They read the same stored runs and findings as the rest of
+the platform; `boop admin retros` exposes them in the CLI.

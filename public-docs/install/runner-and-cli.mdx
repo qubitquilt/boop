@@ -1,0 +1,96 @@
+---
+title: "Runner and boop CLI"
+description: "Build the runner Job image and the unified boop CLI; local modes, config, and runner env."
+---
+
+There are two runner surfaces from `apps/runner`:
+
+1. **The Job runner** (`node dist/index.js`): the one-shot review worker
+   the receiver submits into Kubernetes.
+2. **The unified `boop` CLI** (`apps/runner/src/cli`, Bun-compiled):
+   local reviews plus tenant/admin API parity on a workstation.
+
+## Build
+
+```sh
+cd apps/runner
+make install        # bun install
+make typecheck      # bun x tsc --noEmit + script gates
+make build          # bun x tsc -> dist/index.js
+make test           # node --test under Node 26 (the production runtime)
+make build-cli      # -> bin/boop (requires Bun 1.4+)
+make install-cli    # -> ~/.local/bin/boop
+make docker-build IMAGE=ghcr.io/<your-handle>/boop-runner:dev
+```
+
+Production runs `node dist/index.js`; there is no `tsx` in production.
+Bun owns install, typecheck, and build locally; the test suite runs
+under Node because Node 26 is the production runtime.
+
+## The Job runner's env contract
+
+Jobs receive their configuration from the receiver. You rarely set
+these by hand outside local runs; `loadConfig` in
+`apps/runner/src/lib/config.ts` is the authoritative consumer.
+
+Core inputs (stamped by the receiver):
+
+| Variable | Purpose |
+| --- | --- |
+| `PR_OWNER`, `PR_REPO`, `PR_NUMBER`, `PR_HEAD_SHA`, `PR_BASE_REF` | The pull request under review (head/base are required) |
+| `PR_PREVIOUS_HEAD_SHA` | Previous reviewed commit for re-review delta |
+| `PR_TITLE`, `PR_BODY` | PR text, byte-capped before prompting |
+| `BOOP_PROFILE` | Run profile: `review` (default), `review-autofix`, `triage`, `planning`, `coding`, `coding-foreman`, `learning` |
+| `BOOP_GITHUB_TOKEN_PATH` | Path to the per-Job narrowed token file (default `/secrets/github-token`). The runner holds no App credential |
+| `BOOP_OPENROUTER_API_KEY_PATH` | Path to the model key file (tenant BYOK path or platform path) |
+| `OPENROUTER_MODEL` | Default model ID for the run |
+| `BOOP_LLM_PROVIDER` | `openrouter` (default) or `opencode` |
+| `BOOP_*_JSON` documents | `BOOP_PERSONA_JSON`, `BOOP_MODELS_JSON`, `BOOP_SKILLS_JSON`, `BOOP_CUSTOM_SKILLS_JSON`, `BOOP_DEFAULT_SKILL_SET_JSON`, `BOOP_PACKET_SET_JSON`, `BOOP_FEATURE_FLAGS_JSON`, tenant config stamped by the receiver |
+| `BOOP_STATUS_COMMENT_ID` | Status thread to PATCH (empty outside Jobs) |
+| `BOOP_JOB_DEADLINE_SECS` | Job deadline budget signal; stages skip gracefully when it runs low |
+| `BOOP_REPO_DIR`, `BOOP_TENANT_CACHE_DIR`, `BOOP_TOKENADE_DIR` | Isolated-mode working tree and caches |
+| `BOOP_CONFIG_SRC` | Skill mount root (default `/home/runner/.config/runner`) |
+
+Operator knobs (all optional): `BOOP_EXPERT_CONCURRENCY` (default 3),
+`BOOP_STE_LINT_ENABLED` (`0` bypasses the STE polisher),
+`BOOP_VALIDATE_ENABLED` (`0` swaps the validator loop for one-shot
+meta-review), `BOOP_DECISIONS_ENABLED` (`0` disables the Decisions API),
+`BOOP_DECISION_MODEL`, `BOOP_OPENROUTER_MODEL_FALLBACKS`,
+`BOOP_OPENROUTER_PROVIDER_*` routing, `BOOP_MAX_OUTPUT_TOKENS`, step and
+timeout caps (`BOOP_STEP_CAP`, `BOOP_WALKTHROUGH_TIMEOUT_MS`,
+`BOOP_EXPERT_TIMEOUT_MS`, `BOOP_RUNNER_CALL_TIMEOUT_MS`), and per-role
+model overrides (`BOOP_AGENT_<ROLE>_MODEL/TEMPERATURE`).
+
+<Warning>
+  No key value rides the Job spec. Secrets mount as files; the Job env
+  carries only paths. A `kubectl get job -o yaml` therefore shows
+  pointers, never credentials.
+</Warning>
+
+## Local runs
+
+Source-mode developer loop, no cluster:
+
+```sh
+cd apps/runner
+cp .env.local.example .env.local   # fill in OPENROUTER_API_KEY + PR constants
+(source .env.local && make local-run)
+```
+
+The wrapper verifies the staged skill mount and pre-staged repo before
+invoking the runner. A local run against a real PR is a real review: it
+posts to the PR it is pointed at. Use a test PR.
+
+Workstation reviews with the CLI:
+
+```sh
+boop doctor
+boop review 'owner/repo#123'           # local PR review, hosted tenant context
+boop review --base main                # local git-diff review (git + model key only)
+boop review 'owner/repo#123' --offline # no hosted calls
+boop review 'owner/repo#123' --remote  # hosted review instead
+```
+
+Source-mode helpers also exist: `bun run review <owner/repo#N>`,
+`bun run review-all`, `bun run gc` (prune `$BOOP_HOME`, default
+`~/.boop`).

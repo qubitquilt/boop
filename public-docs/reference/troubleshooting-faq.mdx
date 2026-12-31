@@ -1,0 +1,95 @@
+---
+title: "Troubleshooting and FAQ"
+description: "Cross-audience answers: triggers, dedupe, previews, limits, and where to look first."
+---
+
+## Why did not BoopPr review my PR?
+
+Automatic review fires on first open only. Later pushes, reopens, and
+ready-for-review transitions do not retrigger. Comment
+`@BoopPr review` on the current head, or push and trigger. Bare mentions
+(`@BoopPr hi`) never trigger. If nothing arrived at all, check that the
+repo is connected and the App is installed on it, then check the PR row
+exists in the console: every accepted event upserts it before the
+review gates.
+
+## Why "Already sniffed" instead of a new review?
+
+That head SHA already has a succeeded Job. Dedupe keys on SHA plus the
+delivery ring, so a redelivery or repeat trigger returns the existing
+result. Push a new commit for a fresh run.
+
+## What is the status comment, and why two comments?
+
+Every run posts its own status comment with a progress checklist. The
+summary (`## Boop review`) is a separate comment, and up to eight inline
+comments pin findings to lines. On re-review, prior Boop threads go
+outdated and are resolved or minimized so the current review leads.
+
+## How long does a review take?
+
+Typically one to three minutes; the Job deadline is 30 minutes (45 for
+re-reviews in some configurations) with a 25-minute hard ceiling on a
+single model call. Large panels at low concurrency take longer by
+waves. A run stuck at the ceiling leaves a failed status block with the
+error tail.
+
+## Which files are skipped?
+
+A deterministic selector skips binaries, secret paths (never
+re-admitted), generated code, lockfiles, snapshots, fixtures, vendored
+deps, build output, deleted files, and oversize diffs. The summary's
+coverage footer names anything skipped and why. Repos tune selection
+with `.boop/review.yaml` (`include` / `exclude` / `max_lines_per_file`).
+
+## Does BoopPr run my tests or check CI?
+
+No. It reads the diff (plus, when configured, a repo-committed CI
+artifact injected as untrusted data). It does not fetch live CI status,
+run builds, or look at the deployment target. Merging stays a human
+decision.
+
+## Can BoopPr approve or block the merge?
+
+No. It posts a review with a confidence and verdict signal derived from
+open blocking findings and coverage. GitHub branch protection stays
+yours to configure.
+
+## Sign-in loops or 403s?
+
+Tenant and admin sessions are separate cookies under separate secrets,
+both host-only. A tenant session opens nothing on the admin console.
+403 on a tenant page means no membership row (or the action needs the
+admin role); memberships are checked live. The CLI loopback flow
+(`boop auth login <slug>`) bypasses browser-cookie issues for API work.
+
+## Webhooks return 412 or reviews never queue
+
+412-class rejections mean HMAC failure: the secret in GitHub does not
+match the tenant's stored secret. Fix the mismatch, then redeliver
+from GitHub. A missing route is a plain 404: the per-tenant path is
+`/webhook/{slug}`, and the legacy path exists only behind the explicit
+fallback flag.
+
+## A run is parked or queued forever
+
+Parked means no concurrency slot: a held Lease (shared mode) or the
+tenant budget (isolated mode). Check the queue view and the in-flight
+Jobs for the repo. A stale Lease is an operator action; deleting a
+stuck Job frees its slot and the reconciler dispatches the next queued
+head.
+
+## Self-host: the manifest renders but the feature 503s
+
+Env is read once at boot. Confirm the value is in the running
+Deployment's env, the ExternalSecret, and the secret manager (all
+four places), roll the Deployment, and read the boot log line for the
+feature. Missing line, missing feature.
+
+## Where do I self-host the docs tooling?
+
+You do not: these docs are Mintlify config and MDX under
+`public-docs/`. Local preview is `npx mint dev` from that directory;
+publishing is the maintainer automation described to operators
+separately. Production docs hosting is external to the application
+cluster.

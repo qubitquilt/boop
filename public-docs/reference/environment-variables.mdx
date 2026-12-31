@@ -1,0 +1,92 @@
+---
+title: "Environment variables"
+description: "Consolidated env reference for the receiver, runner, web apps, and CLI."
+---
+
+Detail pages own the prose; this page is the lookup table. Placeholders
+only: generate real secret values with `openssl rand -hex 32` and store
+them in your secret manager.
+
+## Receiver (`apps/receiver`)
+
+Boot-required (the receiver exits without them): `GITHUB_APP_ID`
+(non-zero), `GITHUB_APP_PRIVATE_KEY` (PEM), `WEBHOOK_SECRET`,
+`BOOP_JOB_TOKEN_SECRET`, `BOOP_SESSION_JWT_SECRET`.
+
+| Variable | Default / required | Purpose |
+| --- | --- | --- |
+| `BOOP_ADMIN_SESSION_JWT_SECRET` | Optional | Admin session signer; empty disables admin SSO |
+| `BOOP_PLATFORM_ADMIN_IDS` | Optional | GitHub user IDs minted the `platform_admin` claim |
+| `BOOP_PLATFORM_OAUTH_CLIENT_ID`, `BOOP_PLATFORM_OAUTH_CLIENT_SECRET` | Optional | OAuth legs for sign-in/signup |
+| `BOOP_DATABASE_URL` | Optional | Postgres DSN; empty disables the data layer |
+| `PORT` | `8080` | Listen port |
+| `LOG_LEVEL` | library default | Log level |
+| `PUBLIC_API_URL` | Optional | Public origin for tenant callbacks and run links |
+| `BOOP_ADMIN_UI_URL` | Optional | Admin origin for the admin callback |
+| `JOB_IMAGE` | `ghcr.io/qubitquilt/boop-runner:stable` | Runner image for Jobs (pin a digest in production) |
+| `TARGET_NAMESPACE` | `dev-tools` | Job/Lease/PVC namespace |
+| `TENANT_PVC_STORAGE_CLASS` | cluster default | RWX StorageClass for tenant PVCs |
+| `BOT_LOGIN` | Optional | Bot login for self-mention filtering |
+| `BOOP_GITHUB_BASE_URL` | github.com | GitHub host override |
+| `BOOP_KEEP_LEGACY_WEBHOOK_SECRET` | off; `1` on | Legacy webhook fallback |
+| `BOOP_REPO_MODE` | `shared` (or `isolated`) | Working-tree mode |
+| `BOOP_ORCHESTRATOR_DBOS` | off; `1` on | Durable orchestrator |
+| `BOOP_RUNNER_ISOLATION`, `BOOP_RUNNER_RUNTIME_CLASS`, `BOOP_RUNNER_NODE_SELECTOR` | off | Runner sandbox isolation |
+| `BOOP_LLM_PROVIDER` | `openrouter` | Provider forwarded to Jobs |
+| `BOOP_OPENROUTER_API_KEY` | Optional | Platform fallback model key |
+| `OPENROUTER_MODEL` | Optional | Model forwarded to Jobs |
+| `OPENROUTER_HTTP_REFERER`, `OPENROUTER_APP_TITLE`, `OPENROUTER_APP_CATEGORIES` | Optional | Attribution headers |
+| `BOOP_MODEL_ROUTING_JSON` | Optional | Diff-size model routing |
+| `BOOP_CI_ARTIFACT_PATH` | Optional | Repo-relative CI artifact for reviews |
+| `RUSTFS_ENDPOINT` | in-cluster default | Artifact store endpoint |
+| `RUSTFS_BUCKET` | `boop-artifacts` | Artifact bucket |
+| `RUSTFS_PUBLIC_ENDPOINT`, `RUSTFS_ACCESS_KEY`, `RUSTFS_SECRET_KEY` | Optional | Presigned artifact URLs |
+| `BOOP_KMS_PROVIDER` | `noop` | Tenant-secret envelope provider |
+| `BOOP_KMS_TRANSIT_ADDR`, `_MOUNT`, `_KEY`, `_TOKEN`, `_TOKEN_PATH`, `_CA_FILE` | Optional | Transit KMS wiring |
+| `BOOP_KMS_BACKFILL` | on; `0` off | Boot KMS backfill |
+| `RUNNER_TOKEN` | Optional, deprecated | Legacy rerun surface |
+| `KUBECONFIG` | in-cluster when unset | Kubeconfig path |
+| `BACKUP_DIR`, `BACKUP_EVERY`, `BACKUP_KEEP` | `/backups`, library defaults | Backup loop |
+| `DB_RETENTION`, `DB_CLEANUP_INTERVAL`, `DB_VACUUM_INTERVAL` | library defaults | Retention loop |
+| `BOOP_SMOKE`, `BOOP_BACKFILL_PR_FINDINGS` | off; `1` | One-shot boot modes |
+| `BOOP_HOMELAB_TENANT_ID`, `_INSTALLATION_ID`, `_DISPLAY_NAME`, `_PLAN`, `_PRIORITY_CLASS` | Optional | First-tenant boot seed |
+| `BOOP_WEBHOOK_HOST` | Optional | Managed webhook route host |
+
+## Runner Job (`apps/runner`)
+
+Stamped by the receiver; see [runner and CLI](/install/runner-and-cli)
+for the full contract. Essentials: `PR_OWNER`, `PR_REPO`, `PR_NUMBER`,
+`PR_HEAD_SHA`, `PR_BASE_REF` (required), `PR_PREVIOUS_HEAD_SHA`,
+`BOOP_PROFILE`, `BOOP_GITHUB_TOKEN_PATH`, `BOOP_OPENROUTER_API_KEY_PATH`,
+`OPENROUTER_MODEL`, `BOOP_LLM_PROVIDER`, the `BOOP_*_JSON` tenant
+documents, `BOOP_STATUS_COMMENT_ID`, `BOOP_JOB_DEADLINE_SECS`.
+
+Operator knobs: `BOOP_EXPERT_CONCURRENCY`, `BOOP_STE_LINT_ENABLED`,
+`BOOP_VALIDATE_ENABLED`, `BOOP_DECISIONS_ENABLED`, `BOOP_DECISION_MODEL`,
+`BOOP_OPENROUTER_MODEL_FALLBACKS`, `BOOP_OPENROUTER_PROVIDER_*`,
+`BOOP_MAX_OUTPUT_TOKENS`, `BOOP_STEP_CAP`, `BOOP_*_TIMEOUT_MS`,
+`BOOP_AGENT_<ROLE>_MODEL`, `BOOP_AGENT_<ROLE>_TEMPERATURE`.
+
+Local runs add: `BOOP_REPO_DIR`, `BOOP_CONFIG_SRC`, `BOOP_HOME`
+(default `~/.boop`), `BOOP_LOCAL_REVIEW`, and the `OPENROUTER_API_KEY`
+the local wrapper stages into the secret-file path.
+
+## Web apps
+
+| Variable | App | Purpose |
+| --- | --- | --- |
+| `BOOP_SESSION_JWT_SECRET` | web-tenant | Verify tenant sessions (same value as receiver) |
+| `BOOP_ADMIN_SESSION_JWT_SECRET` | web-admin | Verify admin sessions (same value as receiver) |
+| `BOOP_RECEIVER_URL` | web-tenant | Receiver origin for rewrites |
+| `BOOP_API_PROXY_URL` | web-admin | Receiver origin for rewrites |
+| `NEXT_PUBLIC_BOOP_VERSION` | web apps | UI build stamp |
+
+web-site needs no env vars. Ports: web-admin 3001, web-tenant 3002,
+web-site 3003, receiver 8080, Postgres 5432 (Compose default).
+
+## CLI (`boop`)
+
+`BOOP_API_URL`, `BOOP_TENANT_ID`, `BOOP_SESSION_FILE`, `BOOP_OFFLINE`,
+`BOOP_USE_KEYCHAIN`, plus `OPENROUTER_API_KEY` for local reviews and
+`BOOP_HOME` for the local review tree. See the
+[CLI reference](/reference/cli).

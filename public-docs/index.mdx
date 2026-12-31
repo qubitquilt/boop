@@ -1,0 +1,68 @@
+---
+title: "BoopPr documentation"
+description: "BoopPr reviews pull requests with a multi-expert pipeline, posts a status thread and inline findings, and keeps the record in the tenant console."
+---
+
+BoopPr is a multi-tenant GitHub App that reviews pull requests. Each tenant
+installs the App on the repositories it wants reviewed. BoopPr reads the
+pull request, runs a staged review, and posts the result back to the PR:
+a status comment that advances as stages pass, one summary comment headed
+`## Boop review`, and line-pinned inline comments.
+
+## How a review happens
+
+<Steps>
+  <Step title="GitHub sends a webhook">
+    Opening a pull request (or commenting `@BoopPr review`) delivers a
+    webhook to the receiver when the App is subscribed to the event.
+  </Step>
+  <Step title="The Go receiver accepts and queues it">
+    The receiver (`apps/receiver`) verifies the per-tenant HMAC signature,
+    deduplicates by head SHA and delivery ID, checks the tenant's plan and
+    concurrency budget, and serializes reviews per repository with a Lease.
+  </Step>
+  <Step title="Kubernetes runs one Job per review">
+    The receiver submits a one-shot Kubernetes Job and mints a narrowed,
+    repository-scoped GitHub installation token for that Job only.
+  </Step>
+  <Step title="The TypeScript runner posts the review">
+    The runner (`apps/runner`) clones the PR at its head SHA, runs the
+    review pipeline, and posts the status thread, summary, and inline
+    comments to GitHub. It reports telemetry back to the receiver.
+  </Step>
+</Steps>
+
+## Choose your path
+
+<Columns cols={3}>
+  <Card title="Tenant" icon="building-2" href="/tenant/sign-in-and-workspaces">
+    You use the hosted tenant console at `app.booppr.com` to connect
+    repositories and read results.
+  </Card>
+  <Card title="Platform admin" icon="shield" href="/admin/platform-roles">
+    You operate the hosted BoopPr platform itself: tenants, runs, flags,
+    and secret rotation from `admin.booppr.com`.
+  </Card>
+  <Card title="Self-host" icon="server" href="/install/prerequisites">
+    You run the receiver, runner, and consoles in your own cluster from
+    this repository.
+  </Card>
+</Columns>
+
+## What a review looks like
+
+- **Status comment** with a progress checklist that fills in as stages
+  pass. Re-reviews get their own status comment.
+- **One summary comment** per review: TL;DR, findings by tier (Blocking,
+  Follow-up, Optional), what the PR does well, and a collapsed
+  "Non-Issues" section for things checked and found sound.
+- **Inline comments** pinned to added or modified lines, at most eight
+  for a product review.
+- **Re-review delta.** A re-review diffs from the previously reviewed
+  commit, not the full PR, and carries prior findings that are still
+  open instead of raising them as new.
+
+<Check>
+  New here? Start with the [quickstart](/quickstart). Installing BoopPr
+  yourself? Start with [prerequisites](/install/prerequisites).
+</Check>

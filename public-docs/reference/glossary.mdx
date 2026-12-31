@@ -1,0 +1,48 @@
+---
+title: "Glossary"
+description: "Codebase terms used across these docs, defined as the code uses them."
+---
+
+- **Tenant** — the RBAC and billing boundary: one GitHub App
+  installation, a slug, member rows, plan limits, and one
+  `tenant_config` document. Unknown tenants are rejected.
+- **Lease** — the per-(tenant, repo) serialization token a review holds
+  while it runs in shared working-tree mode. Losing the Lease aborts
+  submission; a colliding submission parks as `queued` instead of
+  racing. Isolated mode replaces it with the tenant concurrency budget.
+- **Delivery ring** — the bounded FIFO of recent webhook delivery IDs
+  used, with the head SHA, to dedupe redeliveries so a redelivery never
+  produces a second Job.
+- **Expert / lens** — one review skill in the catalog: a system-prompt
+  lens that reviews the diff and returns findings. Tenants author
+  custom lenses in `custom_skills`. ("Expert" and "lens" name the same
+  unit in different console copy.)
+- **Persona** — the platform voice configuration the narrator renders
+  summaries in, tier-filtered per tenant, with a tenant addendum. Persona
+  never appears in inline comment bodies.
+- **Profile (facet)** — the runner profile a run executes under:
+  `review`, `review-autofix`, `triage`, `planning`, `coding`,
+  `coding-foreman`, or `learning`. Each profile narrows its per-Job
+  token permissions and repository scope below the App ceiling.
+- **Packet / bundle** — a concern bundle of skills dispatched together;
+  plan ceilings bound packets per review (Free 3, Team 5, Business 8,
+  Enterprise 12).
+- **Depth** — the review-size tier a plan allows: `base`, `plus`, or
+  `apex`.
+- **Status thread** — the progress-checklist comment the runner posts
+  and PATCHes for every run, including comment-triggered re-reviews.
+- **BYOK** — bring your own key: a tenant-supplied model provider key,
+  stored encrypted and mounted into Jobs as a file.
+- **Session claims** — the JWT payload (subject, tenant memberships,
+  `platform_admin`) minted by the receiver. Claims are a cache; the
+  membership row is the authority and role checks re-resolve live.
+- **Parked** — a run waiting for a Lease or concurrency slot. Parked is
+  a queue state, not a failure.
+- **Signup status** — the post-install handshake: setup URL lands on
+  the tenant console, which polls until the tenant row created by
+  `installation.created` exists.
+- **Structural index (Tokenade)** — the optional code index the runner
+  builds for structural context when the `code_graph` flag is on.
+- **Learnings** — the repo-scoped rolling knowledge document a run
+  reads (heading TOC only) and reflects into at the end, behind its
+  feature flag.

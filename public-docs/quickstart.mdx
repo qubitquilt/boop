@@ -1,0 +1,61 @@
+---
+title: "Quickstart"
+description: "Connect a repository, open a pull request, and read the review."
+---
+
+This page is the shortest path to a first review on the hosted service.
+Self-hosters follow the same shape in [the smoke test](/install/smoke-test).
+
+## 1. Sign in and create or join a tenant
+
+Go to `app.booppr.com` and sign in with GitHub. The tenant console is
+scoped to a tenant slug: `/t/<slug>/home`. The installer of the GitHub
+App becomes the tenant's first admin. See
+[sign-in and workspaces](/tenant/sign-in-and-workspaces).
+
+## 2. Install the GitHub App
+
+Install BoopPr on the account and repositories you want reviewed. The
+install webhook onboards the tenant; one App serves every tenant, and
+lives on the tenant row as that tenant's installation. Required
+permissions and events are listed in
+[GitHub App installation](/tenant/github-app-install).
+
+## 3. Confirm the repository is connected
+
+Open **Settings → Repositories** in the tenant console. A connected
+repository can be resynced or removed there. Repository onboarding also
+happens automatically from install events.
+
+## 4. Open or update a pull request
+
+A review runs automatically when a pull request is first opened.
+Pushes after that do not retrigger a review on their own; ask for one
+with a PR comment:
+
+```text
+@BoopPr review
+```
+
+The receiver reacts with eyes on your comment, then the runner posts a
+status comment with a progress checklist. The summary follows when the
+run finishes, typically within a few minutes.
+
+## 5. Read the run in the console
+
+Follow the run under **Runs** in the tenant console: stages, findings,
+telemetry, and any error. The same data is available from the `boop`
+CLI. See [reviews and results](/tenant/reviews-and-results) and
+[CLI and API](/tenant/cli-and-api).
+
+<Note>
+  Commenting `@BoopPr review` when the current head was already reviewed
+  does not start a second run. BoopPr replies that the commit was
+  already sniffed. Push a new commit for a fresh review.
+</Note>
+
+## Next steps
+
+- Tune behavior in [review settings](/tenant/review-settings).
+- Run reviews from your workstation with the [CLI reference](/reference/cli).
+- Self-host the whole stack from [prerequisites](/install/prerequisites).

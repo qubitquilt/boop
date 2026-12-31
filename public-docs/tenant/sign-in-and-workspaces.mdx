@@ -1,0 +1,58 @@
+---
+title: "Sign-in and workspaces"
+description: "GitHub sign-in, tenant slugs, membership, and roles in the tenant console."
+---
+
+The tenant console (`app.booppr.com`) is a Next.js app gated by a
+receiver-issued session. Sign-in is GitHub OAuth against the tenant's
+own GitHub App credentials.
+
+## Sign in
+
+1. Open your tenant's login route, `/login?slug=<tenant>` on the tenant
+   console origin. The button calls the receiver's
+   `/auth/tenant/{slug}/login`, which seeds a CSRF state cookie and the
+   `boop_oauth_tenant` slug cookie, then redirects to GitHub.
+2. GitHub calls back on one static path for every tenant,
+   `<tenant-origin>/auth/callback`. The slug rides the cookie, so a new
+   tenant needs no new callback registration.
+3. The receiver exchanges the code, checks your tenant membership row,
+   and issues the `boop_session` cookie: HttpOnly, Secure,
+   SameSite=Strict, a 24-hour HS256 JWT, host-only for the console
+   origin. It is never a domain-wide cookie.
+
+A user with no memberships signs in successfully and then sees the
+console's "no tenants" state: there is no tenant to open.
+
+## Tenants are the RBAC boundary
+
+A tenant (workspace) is addressed by slug: `/t/<slug>/home`,
+`/t/<slug>/runs`, `/t/<slug>/settings/...`. The `tenant_memberships`
+row is the authorization source of truth. Claims stamped into a session
+are a cache of that row, and role checks re-resolve membership live.
+
+- **Unknown tenant:** rejected. There is no fallback that guesses a
+  tenant from an unknown slug.
+- **Non-member:** 403 from the receiver, whether or not the tenant
+  exists. The tenant console redirects unauthenticated requests to
+  `/login`; a signed-in non-member sees the failure, not a quiet pass.
+- **Roles:** `admin` and `member`. Member-gated reads admit admins too.
+  Settings writes (config, members, repos, secrets) require the `admin`
+  role. The last admin of a tenant cannot be demoted or removed; the
+  store refuses it.
+
+## Membership mechanics
+
+- The GitHub App installer is upserted as the tenant's admin member at
+  install time.
+- Tenant admins invite members by GitHub login in
+  **Settings → Members**; the receiver resolves the login through the
+  tenant's App installation. Role changes and removals are audited.
+- Membership changes take effect on the next role check. There is no
+  separate IdP to synchronize.
+
+## Signing out
+
+`POST /auth/logout` revokes the session token and clears the cookie.
+The CLI keeps its own session file or keychain entry; see
+[CLI and API](/tenant/cli-and-api).

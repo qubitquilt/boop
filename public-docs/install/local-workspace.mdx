@@ -1,0 +1,111 @@
+---
+title: "Local dev workspace"
+description: "Clone, install, and run the full workspace locally: database, receiver, runner, and the three web apps."
+---
+
+## Clone and install
+
+```sh
+git clone https://github.com/qubitquilt/boop.git
+cd boop
+pnpm install            # web workspace (pnpm is the only root installer)
+make -C apps/runner install   # bun install for the standalone runner package
+```
+
+The web apps are a pnpm/Turbo workspace from the repo root.
+`apps/runner` is a standalone Bun package with its own lockfile. Never
+run `pnpm build` while `pnpm dev` is up: both write the same
+`apps/web-*/.next` directory and the dev server serves stale asset
+paths (the page renders unstyled). Stop the dev server, delete
+`apps/web-*/.next`, and restart to recover.
+
+## Start the database
+
+```sh
+make -C apps/receiver dev-db
+# postgres:16-alpine on localhost:5432, user/password/db: boop/boop/boop
+export BOOP_DATABASE_URL='postgres://boop:boop@localhost:5432/boop?sslmode=disable'
+```
+
+Data persists under `./.docker-data/postgres` (gitignored). Reset with
+`docker compose down -v` and a fresh `dev-db`.
+
+## Run the receiver locally
+
+See [receiver installation](/install/receiver) for the full env table.
+The short form:
+
+```sh
+export GITHUB_APP_ID=<your-app-id>
+export GITHUB_APP_PRIVATE_KEY="$(cat /path/to/key.pem)"
+export WEBHOOK_SECRET=$(openssl rand -hex 32)
+export BOOP_JOB_TOKEN_SECRET=$(openssl rand -hex 32)
+export BOOP_SESSION_JWT_SECRET=$(openssl rand -hex 32)
+make -C apps/receiver dev     # dev-db + receiver on :8080, migrations on boot
+```
+
+`make dev` runs the receiver against the Compose database via
+`BOOP_DATABASE_URL`. `make -C apps/receiver smoke` runs the tenant +
+run + feedback round-trip against the dev DB.
+
+## Run the web apps
+
+```sh
+pnpm dev    # Turbo: web-admin :3001, web-tenant :3002, web-site :3003
+```
+
+Each console needs the receiver's session secret, shared by value:
+
+```sh
+# apps/web-tenant/.env.local
+BOOP_RECEIVER_URL=http://localhost:8080
+BOOP_SESSION_JWT_SECRET=<same hex as the receiver's>
+
+# apps/web-admin/.env.local
+BOOP_API_PROXY_URL=http://localhost:8080
+BOOP_ADMIN_SESSION_JWT_SECRET=<same hex as the receiver's admin secret>
+```
+
+Both consoles rewrite `/api/*` and `/auth/*` to the receiver same-origin
+and verify the session JWT in middleware. If you add a `BOOP_*`
+variable, declare it in `turbo.json` under the `dev` task's `env` array:
+Turbo's strict env mode silently strips undeclared variables. The
+marketing site (`apps/web-site`, :3003) is static content with no env
+vars and no auth.
+
+<Warning>
+  Browser sign-in needs a GitHub round trip whose callback URL is
+  registered on the App as the public origin. A pure-localhost loop
+  needs a tunnel forwarding to the receiver, or a temporary callback
+  URL on your own App. The admin admission check also has a hard-coded
+  operator organization; see [platform roles](/admin/platform-roles)
+  before planning local admin sign-in.
+</Warning>
+
+## Forward webhooks locally
+
+GitHub cannot reach `localhost`. Point a throwaway webhook URL (for
+example via smee) at your App, and forward it to
+`http://localhost:8080/webhook/{slug}` — or to `/webhook/legacy` only
+when the legacy fallback flag is deliberately on.
+
+## Test commands
+
+```sh
+pnpm typecheck && pnpm lint && pnpm test   # workspace TypeScript
+pnpm test:e2e                              # CodeceptJS; boots workspace + mock receiver
+make -C apps/receiver test                 # Go receiver (needs BOOP_TEST_DATABASE_URL)
+make -C apps/runner test                   # runner suite under Node 26
+make -C apps/runner build-cli              # unified boop CLI
+pnpm format:docs:check                     # markdown formatting
+```
+
+The receiver suite needs Postgres with a `CREATEDB` role:
+
+```sh
+export BOOP_TEST_DATABASE_URL='postgres://boop:boop@localhost:5432/boop?sslmode=disable'
+```
+
+Do not start `pnpm dev` before `pnpm test:e2e`: the e2e harness boots
+its own servers (mock receiver on :8080, JWT secrets set) and reuses a
+running dev server that lacks them.

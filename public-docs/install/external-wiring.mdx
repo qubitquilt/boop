@@ -1,0 +1,99 @@
+---
+title: "External production wiring"
+description: "GitOps, secret sync, and edge routing as external prerequisites, with placeholders."
+---
+
+This repository ships the application manifests. The systems around
+them live in other repositories and accounts. This page describes the
+shape so a self-hoster can reproduce it; every value is a placeholder.
+
+## The shape
+
+```text
+OpenBao (secret manager)
+  secret/<your-path>/boop
+        │  External Secrets Operator (sync)
+        ▼
+  boop-secrets (Kubernetes Secret, your namespace)
+        │  envFrom / secretRefs on Deployments
+        ▼
+  receiver + consoles read env at boot / request time
+```
+
+## Secret manager keys
+
+One key per receiver secret, named for the env var it feeds:
+
+- `github-app-id`, `github-app-private-key`
+- `webhook-secret` (legacy fallback only)
+- `job-token-secret`
+- `session-jwt-secret`, `admin-session-jwt-secret`
+- `platform-oauth-client-id`, `platform-oauth-client-secret`
+- `openrouter-api-key`
+- `rustfs-access-key`, `rustfs-secret-key`
+
+An ExternalSecret in your cluster repository maps each key into the
+`boop-secrets` Secret. The refresh interval is yours to choose; the
+hosted deployment syncs every minute. New secret checklist: Deployment
+env entry, ExternalSecret entry, secret-manager key, inventory doc row.
+All four, every time, or the value silently arrives empty.
+
+## GitOps repository
+
+An ArgoCD Application in a separate cluster repository tracks this
+repository's Kustomize overlay for your cluster:
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: boop-<your-cluster>
+  namespace: argocd
+spec:
+  project: <your-project>
+  source:
+    repoURL: https://github.com/<your-org>/boop.git
+    targetRevision: main
+    path: apps/k8s/overlays/<your-cluster>
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: <your-namespace>
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+```
+
+Image digests are pinned in the overlay by a digest-sync step after
+release builds; `:latest` is never what production runs.
+
+## Edge routing
+
+GitHub webhooks, the tenant console, the admin console, and the
+marketing site are separate hosts behind your ingress or tunnel:
+
+| Host (example) | Routes to |
+| --- | --- |
+| `hooks.<your-domain>` | `POST /webhook/{slug}` on the receiver |
+| `app.<your-domain>` | Tenant console; `/api/*`, `/auth/*` rewrite to the receiver |
+| `admin.<your-domain>` | Admin console; same rewrites |
+| `<your-domain>` | Marketing site (static) |
+
+The receiver's own router controller also manages per-tenant webhook
+IngressRoutes (`boop-webhook-<slug>`) on Traefik clusters. Host-only
+session cookies mean each console origin is its own cookie domain;
+never widen cookies to the parent domain.
+
+## Rollout proof
+
+The receiver reads env once at boot, so after changing a secret:
+
+```sh
+kubectl rollout restart deploy/boop-receiver -n <your-namespace>
+kubectl logs deploy/boop-receiver -n <your-namespace> --tail=200 | grep -i <feature>
+kubectl get deploy boop-receiver -n <your-namespace> -o json \
+  | jq -r '.spec.template.spec.containers[0].env[].name'
+```
+
+If the feature's boot line is absent, the feature did not boot,
+regardless of what the manifest says.

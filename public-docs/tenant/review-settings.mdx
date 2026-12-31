@@ -1,0 +1,60 @@
+---
+title: "Review settings"
+description: "Tenant configuration: persona, models, skills, budget, runner, repositories, secrets, and members."
+---
+
+Tenant settings live under **Settings** in the tenant console and edit
+one `tenant_config` row. Writes require the tenant `admin` role, are
+validated field by field, and land an audit event (`config.<field>.update`)
+with actor, diff, and request IP. An invalid value returns `422` naming
+the field and reason instead of saving.
+
+## Settings pages
+
+| Page | What it controls |
+| --- | --- |
+| Providers & keys | Model-provider credentials for the tenant (BYOK), stored encrypted and mounted into Jobs as files, never as Job env values |
+| Stage models | Per-stage models, routing, and fallback behavior |
+| Voice & persona | The platform persona, tier-filtered to your plan, plus your persona addendum (vocabulary, forbidden terms, tone) |
+| Skills & lenses | The resolved skill set, toggles against your plan's dispatch ceiling, and tenant-authored custom lenses |
+| Runners & routing | Runner image and resources, routing rules |
+| Repositories | Connected repositories: resync or remove |
+| Setup manifest | The repo-facing setup document stamped onto Jobs |
+| Legacy secret | The legacy secret surface for older installations |
+| Budget | Review budget behavior when caps are hit |
+| Members | Invite by GitHub login, change roles, remove members |
+
+## Configuration fields
+
+The stored document is:
+
+- `persona` — voice configuration document
+- `models` — stage model configuration document, also applied as
+  `BOOP_MODELS_JSON` on the Job
+- `default_skill_set` — allowed skill names, or empty meaning the
+  classifier picks the panel
+- `budget` — budget document, including cap-exceeded behavior
+- `runner_image`, `runner_resources` — Job image and resource envelope
+  (deadlines, CPU, memory)
+- `setup_manifest` — setup document for the run
+- `retention` — how long run intelligence is kept
+- `allowed_repos` — repository allowlist
+- `custom_skills` — tenant-authored lenses: `{name, prompt}` with
+  optional per-lens `model` and `temperature`. Authored lenses share
+  the plan's dispatch ceiling with the catalog panel and dispatch last.
+
+## Plans bound the settings
+
+Your plan sets the ceiling for several values: review depth, concurrent
+reviews, storage, retention days, whether the write-capable auto-fix
+profile may dispatch, and the maximum number of review packets
+(bundles) dispatched per review: Free 3, Team 5, Business 8,
+Enterprise 12. The billing page renders your plan limits; see
+[reviews and results](/tenant/reviews-and-results).
+
+## Verifying a settings change
+
+Open the next run and check its resolved configuration in the console.
+Secrets never appear in a Job spec: a tenant provider key mounts as a
+file (`BOOP_OPENROUTER_API_KEY_PATH` points at it), and disappears with
+the Job.

@@ -1,0 +1,64 @@
+---
+title: "Packages for contributors"
+description: "@boop/api-client generated types and @boop/ui primitives and tokens: what is generated and how to regenerate it."
+---
+
+Contributors touching the web surfaces work in two shared packages.
+Both are cross-surface contracts: a change here can break every app.
+
+## `@boop/api-client`
+
+Generated API types and typed fetchers for the receiver's `/api/*`
+surface, consumed by both consoles and the e2e fixtures.
+
+- `src/types.gen.ts` is **generated. Never hand-edit it.** Its producer
+  is the OpenAPI 3.1 spec at `apps/api/openapi.yaml`.
+- Regenerate with the receiver's drift flow, which regenerates both
+  sides (TypeScript and Go) together:
+
+  ```sh
+  make -C apps/receiver api-gen      # regenerates both type targets
+  make -C apps/receiver api-drift    # CI check: regen + git diff must be clean
+  ```
+
+- `make -C apps/api lint` (Redocly) must pass with zero errors on any
+  spec change; the spec requires operation IDs, security declarations,
+  and 2xx + 4xx responses.
+- Hand-written typed fetchers live beside the generated types; their
+  return types narrow off the generated schemas.
+
+Adding an endpoint means: Go handler and route in the receiver, path
+and schemas in `openapi.yaml`, then regenerate in the same commit.
+
+## `@boop/ui`
+
+Shared React primitives and design tokens for all three web apps.
+
+- `src/tokens.source.ts` is the only place a color is written by hand.
+  Change it there, then regenerate:
+
+  ```sh
+  cd packages/ui
+  bun scripts/gen-theme.ts     # -> src/tokens.css, src/brand/palette.ts, web-site theme JSON
+  bun scripts/check-theme.ts   # drift check; also proves Tailwind still scans this package
+  bun test src                 # palette contrast contract
+  ```
+
+- `src/tokens.css` is generated. Do not edit it.
+- Domain primitives (badges, tables, timelines) keep their names, props,
+  and `data-testid` across restyles; the e2e suite asserts on those IDs.
+- Validation: workspace `pnpm typecheck && pnpm lint`, the affected app
+  builds, and the theme checks above.
+
+## Generated files: the complete rule
+
+Never hand-edit, in any package:
+
+- `packages/api-client/src/types.gen.ts`
+- `apps/receiver/internal/api/types.gen.go`
+- The runner skill-index and volume generators' outputs
+  (`skill_index.gen.ts`, `skillvolumes_gen.go`)
+- `flagkeys_gen.go` (regenerate with
+  `cd apps/runner && bun scripts/gen-flag-keys.ts`)
+
+Regenerate in the same commit as the source change. CI fails on drift.

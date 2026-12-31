@@ -1,0 +1,71 @@
+---
+title: "Web apps"
+description: "The tenant console, admin console, and marketing site: env, commands, ports, and builds."
+---
+
+Three Next.js apps share `@boop/ui` tokens and (for the consoles)
+`@boop/api-client`. All three build standalone bundles.
+
+| App | Package | Dev port | Role |
+| --- | --- | --- | --- |
+| Tenant console | `@boop/web-tenant` | 3002 | `app.booppr.com` |
+| Admin console | `@boop/web-admin` | 3001 | `admin.booppr.com` |
+| Marketing site | `@boop/web-site` | 3003 | `booppr.com` |
+
+## Commands
+
+```sh
+pnpm install
+pnpm dev                                             # all three via Turbo
+pnpm --filter @boop/web-tenant dev                   # one app
+pnpm --filter @boop/web-tenant build                 # standalone bundle
+pnpm --filter @boop/web-tenant lint                  # eslint
+pnpm --filter @boop/web-tenant typecheck             # tsc --noEmit
+pnpm --filter @boop/web-tenant test                  # bun test src
+pnpm build                                           # every app's standalone bundle
+```
+
+`web-site` has no `test` script; its gate is typecheck (and the
+workspace lint). Never run `pnpm build` while `pnpm dev` is up.
+
+Standalone smoke test of a built app:
+
+```sh
+PORT=3002 node apps/web-tenant/.next/standalone/apps/web-tenant/server.js
+```
+
+Images build from each app's Dockerfile (Node 26, distroless runtime,
+the app's port exposed).
+
+## Environment
+
+| Variable | App | Purpose |
+| --- | --- | --- |
+| `BOOP_SESSION_JWT_SECRET` | web-tenant | Verifies `boop_session` in middleware. Must equal the receiver's tenant secret |
+| `BOOP_ADMIN_SESSION_JWT_SECRET` | web-admin | Verifies `boop_admin_session` in middleware. Must equal the receiver's admin secret |
+| `BOOP_RECEIVER_URL` | web-tenant | Receiver origin for `/api/*` and `/auth/*` rewrites (default in-cluster origin; local dev: `http://localhost:8080`) |
+| `BOOP_API_PROXY_URL` | web-admin | Receiver origin for the same rewrites (local dev: `http://localhost:8080`) |
+| `NEXT_PUBLIC_BOOP_VERSION` | web apps | Build stamp surfaced in the UI where wired |
+
+The marketing site needs no env vars: it is static content with one
+route, no auth, and no API proxy. Its funnel links point at the tenant
+app (`https://app.booppr.com/signup` on the hosted service).
+
+## How the consoles reach the receiver
+
+Both consoles rewrite `/api/*` and `/auth/*` to the receiver
+same-origin, so session cookies stay first-party and host-only. The
+middleware verifies the JWT locally with the shared secret and fails
+closed: missing, expired, or wrong-secret claims redirect to `/login`;
+a receiver outage on a membership check answers 503. The two consoles
+verify different cookies under different secrets; a tenant session
+opens nothing on the admin console and vice versa.
+
+## Local sign-in caveat
+
+The OAuth callback URLs are registered on the GitHub App as public
+origins, so a full browser sign-in locally needs a tunnel to the
+receiver or a temporary callback URL on your own App. For UI work
+without the GitHub hop, seed a correctly signed session cookie with
+the matching secret and develop against the mock receiver used by
+`pnpm test:e2e`.

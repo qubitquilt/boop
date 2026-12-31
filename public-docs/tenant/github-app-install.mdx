@@ -1,0 +1,75 @@
+---
+title: "GitHub App installation"
+description: "Install the BoopPr GitHub App, the permissions and events it needs, and how repositories connect."
+---
+
+## One App, per-tenant installations
+
+There is one platform GitHub App. What is per-tenant is the
+installation: installing the App on your account creates an
+installation ID stored on your tenant row. The receiver resolves the
+tenant from the webhook slug path or the installation ID, and mints
+per-Job installation tokens narrowed to one repository.
+
+## Permissions
+
+The App's permission set is the ceiling every installation accepts;
+per-Job tokens are narrowed below it.
+
+| Permission | Access | Why |
+| --- | --- | --- |
+| Pull requests | read and write | Post the summary and inline review comments |
+| Issues | read and write | The status thread is an issue comment; the trigger ack is an issue reaction |
+| Contents | read and write | Clone the PR; the auto-fix profile can push its bounded fix commit. A read-only installation still reviews; the fix push skips |
+| Reactions | read and write | The eyes ack on a comment-triggered review |
+| Metadata | read | Granted by default |
+| Organization Members | read | Powers the platform-admin admission check on the hosted service |
+
+Member permissions (OAuth scopes) for sign-in: none checked. The
+sign-in flows request no OAuth scope.
+
+<Note>
+  Adding a permission to the App is a fleet-wide change. Every
+  installation must re-accept the new permission before tokens can use
+  it. Self-hosters create their own App; see the
+  [installation procedure](/install/github-app).
+</Note>
+
+## Events and webhook URL
+
+Subscribe the App to these events:
+
+- `pull_request`
+- `issue_comment`
+- `installation`
+- `installation_repositories`
+
+The webhook URL is per tenant: `https://<hooks-host>/webhook/<slug>`,
+where `<slug>` is the tenant ID. The receiver verifies the delivery
+HMAC against the tenant's webhook secret, stored encrypted on the
+tenant row. A legacy single-App path exists only behind an explicit
+operator flag and is off by default; an unknown tenant is rejected
+rather than verified against a shared fallback secret.
+
+## What installation does
+
+- `installation.created` onboards the tenant: tenant row, encrypted App
+  credentials, the installer's admin membership, and one onboarding
+  pass per repository.
+- `installation_repositories` keeps the connected repository set in
+  sync when repositories are added to or removed from the installation.
+- The App's setup URL lands on the tenant console's signup-done page,
+  which polls signup status until the tenant row exists.
+
+## Callback URLs
+
+The App registers exactly two OAuth callback URLs, wildcard matching
+off:
+
+- `https://<tenant-origin>/auth/callback` (for example,
+  `https://app.booppr.com/auth/callback` on the hosted service)
+- `https://<admin-origin>/auth/admin/callback` (for example,
+  `https://admin.booppr.com/auth/admin/callback`)
+
+The admin path stays under `/auth/admin/` because both console origins
+reach the same receiver; the path is what selects the admin handler.

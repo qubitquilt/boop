@@ -1,0 +1,83 @@
+---
+title: "End-to-end smoke test"
+description: "From install to a posted review comment, including re-review, trigger grammar, and duplicate handling."
+---
+
+Run this after any fresh install or major wiring change. Use a test
+repository/PR you own.
+
+## 1. Boot checks
+
+```sh
+kubectl rollout status deploy/boop-receiver -n <your-namespace>
+kubectl logs deploy/boop-receiver -n <your-namespace> --tail=200
+curl -s https://<api-host>/health
+curl -s https://<api-host>/api/version
+```
+
+Confirm the boot lines for the features you enabled (data layer,
+repo mode, admin gate). A missing boot line means that feature did not
+boot: check the four-places secret process (Deployment env,
+ExternalSecret, secret manager key, inventory row), then roll the
+Deployment again, because the receiver reads env once at boot.
+
+## 2. First review
+
+1. Install the App on a test repository and confirm the tenant and repo
+   appear in the console (**Settings → Repositories**).
+2. Open a pull request with a small, obvious change.
+3. Expect, within seconds, a status comment with a progress checklist;
+   within roughly 1–3 minutes, a `## Boop review` summary and inline
+   comments. The checklist advances stage by stage and completes; the
+   trigger never needs a terminal reaction.
+
+## 3. Re-review by push
+
+Push a second commit. The status label reads re-review, and the new
+summary reviews the delta from the previous head, not the full PR base.
+Prior Boop threads on lines no longer in the diff are auto-resolved and
+prior Boop comments minimized, so the PR thread leads with the new
+review.
+
+## 4. Re-review by comment
+
+Comment `@BoopPr review` on a new head:
+
+- The receiver reacts with eyes on your comment (the only reaction).
+- A status comment and checklist follow, as for any run.
+- Commenting again on the same head answers "Already sniffed" and
+  starts no second run: dedupe is keyed on SHA plus delivery ring.
+
+Accepted phrasings (case-insensitive) include `@BoopPr review`,
+`@BoopPr please review`, `@BoopPr, can you review this`,
+`@BoopPr re-review`, and `@BoopPr to review`. Bare mentions do not
+trigger.
+
+## 5. Read the run record
+
+```sh
+boop runs list
+boop runs get <run-id>        # or open the run in the tenant console
+boop prs get 'owner/repo#<N>'
+boop doctor                   # workstation prerequisites and session
+```
+
+On the cluster, Jobs carry labels `app=boop`, `pr-number=<N>`, and
+`sha=<head SHA>`:
+
+```sh
+kubectl get jobs -n <your-namespace> -l app=boop
+kubectl logs -n <your-namespace> -l app=boop,pr-number=<N> --tail=200
+```
+
+## What success looks like
+
+- Status thread completes; summary carries non-empty findings or an
+  explicit clean result; inline comments pin to changed lines.
+- The run row in the console shows succeeded status, model, tokens,
+  and cost.
+- A second identical delivery produces no second Job.
+
+If the status thread sweeps to failed with an error block, open the
+run detail before retrying: the error tail names the stage that died,
+and a new commit (new SHA) is the clean re-run.

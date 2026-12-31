@@ -1,0 +1,62 @@
+---
+title: "Tenant troubleshooting"
+description: "Tenant-visible failures: no review, queued runs, sign-in problems, and wrong results."
+---
+
+## No status comment appeared
+
+The App is not installed on the repository, the webhook did not arrive,
+or the review was filtered before a Job existed. Check, in order:
+
+1. **Settings → Repositories**: the repo is connected to the tenant.
+2. The PR is in a repository the App installation covers. Reviews only
+   run where the App is installed.
+3. The trigger: automatic review fires on first open only. Later pushes
+   need `@BoopPr review`, and a bare mention does not trigger a run.
+4. The run list: every accepted event upserts the PR row, even when the
+   review gates stop it. A missing PR row means the webhook never
+   landed; a present row with no run means a gate stopped it.
+
+## Status comment exists, but no review
+
+The Job is queued, running, parked, or failed. Open the run in the
+console:
+
+- `parked` or `queued`: waiting for a repository Lease or the tenant's
+  concurrency budget. It starts when a slot frees; no action needed.
+- `failed`: the run detail carries the error. A push of a new commit is
+  a clean retry; recovery is automatic on delivery redelivery.
+- Already reviewed head: `@BoopPr review` on a commit that already has a
+  succeeded run answers "Already sniffed" instead of re-running.
+
+## Sign-in problems
+
+- **Redirect loop to login:** the session cookie is host-only and
+  SameSite=Strict. Sign-in must complete on the console origin; an
+  ad-blocked or third-party-cookie-blocked browser flow can strand the
+  callback. `boop auth login <slug>` is the CLI path.
+- **Signed in, but no tenant:** your GitHub user has no membership row
+  in any tenant. A tenant admin invites you by GitHub login under
+  **Settings → Members**.
+- **403 on a tenant page:** you are not a member of that tenant, or the
+  action needs the admin role. Membership is checked live, so a newly
+  granted role applies without waiting for session expiry.
+
+## The review looks wrong
+
+- **Overclaimed finding:** post feedback on the run from the console or
+  with `boop feedback post`. Feedback tied to a finding helps operators
+  tune the lens.
+- **Reviewed the wrong commit:** re-trigger latest head with
+  `@BoopPr review` after a push. Re-reviews diff from the previously
+  reviewed commit.
+- **Files skipped:** the summary carries a coverage footer naming any
+  changed file the deterministic selector skipped and why (binary,
+  generated, lockfile, secret path, oversize). Secret paths are never
+  reviewed, even when a repo includes them.
+
+## Settings changes did not take effect
+
+Settings apply to runs submitted after the change. An in-flight Job
+keeps the configuration it was submitted with. Confirm the next run's
+resolved configuration in its detail view.
