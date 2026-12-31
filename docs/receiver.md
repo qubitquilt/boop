@@ -434,7 +434,7 @@ flips the ConfigMap key. In the isolated mode the per-repo Lease leaves
 the review path entirely, and the tenant's **concurrency budget**
 becomes the admission control. `tenants.max_concurrent_reviews` is how many
 reviews a tenant may have in flight at once; 0 reads as the plan's
-default (solo 1, power solo 3, team 6, enterprise 12). A submission
+default (free 1, team 3, business 6, enterprise 12). A submission
 that would exceed the budget is parked in the same
 `pr_pending_reviews` table and acknowledged HTTP 202 `queued`.
 
@@ -448,6 +448,14 @@ The budget is resolved **inside** that transaction, not by the
 caller: resolving it outside meant the number could be read a moment
 before the transaction that relies on it began, so a read failure in
 between silently turned a bounded tenant into an unbounded one.
+
+A `pending` row is a reservation only while it is fresh. The
+retention tick terminalizes `pending`, `parked`, and `queued`
+rows older than 48 hours as `failed` with a stale-run error
+(`ReapStalePendingRuns`, #1717), so a row that never reached
+submission cannot consume the budget until the 365-day prune.
+A cancel-requested row is left to the reconciler's cancel
+transition.
 
 The drain is tenant-scoped, not repo-scoped: a tenant's work waits
 for a tenant's slot, not for one repository's Lease. The reconciler
