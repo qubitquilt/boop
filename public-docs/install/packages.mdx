@@ -6,6 +6,20 @@ description: "@boop/api-client generated types and @boop/ui primitives and token
 Contributors touching the web surfaces work in two shared packages.
 Both are cross-surface contracts: a change here can break every app.
 
+## Generated files: never hand-edit
+
+This rule is repo-wide, stated here so no package page buries it.
+Never hand-edit, in any package:
+
+- `packages/api-client/src/types.gen.ts`
+- `apps/receiver/internal/api/types.gen.go`
+- The runner skill-index and volume generators' outputs
+  (`skill_index.gen.ts`, `skillvolumes_gen.go`)
+- `flagkeys_gen.go` (regenerate with
+  `cd apps/runner && bun scripts/gen-flag-keys.ts`)
+
+Regenerate in the same commit as the source change. CI fails on drift.
+
 ## `@boop/api-client`
 
 Generated API types and typed fetchers for the receiver's `/api/*`
@@ -49,16 +63,3 @@ Shared React primitives and design tokens for all three web apps.
   and `data-testid` across restyles; the e2e suite asserts on those IDs.
 - Validation: workspace `pnpm typecheck && pnpm lint`, the affected app
   builds, and the theme checks above.
-
-## Generated files: the complete rule
-
-Never hand-edit, in any package:
-
-- `packages/api-client/src/types.gen.ts`
-- `apps/receiver/internal/api/types.gen.go`
-- The runner skill-index and volume generators' outputs
-  (`skill_index.gen.ts`, `skillvolumes_gen.go`)
-- `flagkeys_gen.go` (regenerate with
-  `cd apps/runner && bun scripts/gen-flag-keys.ts`)
-
-Regenerate in the same commit as the source change. CI fails on drift.

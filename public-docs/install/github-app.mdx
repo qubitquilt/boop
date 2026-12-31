@@ -24,14 +24,14 @@ App**, owned by the account or organization that will install it.
 
 ## 2. Permissions
 
-| Permission | Access | Why |
-| --- | --- | --- |
-| Pull requests | Read and write | Summary and inline review comments |
-| Issues | Read and write | Status thread; trigger reaction |
-| Contents | Read and write | Clone; auto-fix fix push (read-only installs skip the push) |
-| Reactions | Read and write | Eyes ack on comment-triggered reviews |
-| Metadata | Read | Default |
-| Organization Members | Read | Admin admission check (hosted operator org) |
+| Permission           | Access         | Why                                                         |
+| -------------------- | -------------- | ----------------------------------------------------------- |
+| Pull requests        | Read and write | Summary and inline review comments                          |
+| Issues               | Read and write | Status thread; trigger reaction                             |
+| Contents             | Read and write | Clone; auto-fix fix push (read-only installs skip the push) |
+| Reactions            | Read and write | Eyes ack on comment-triggered reviews                       |
+| Metadata             | Read           | Default                                                     |
+| Organization Members | Read           | Admin admission check (hosted operator org)                 |
 
 Leave **member permissions (OAuth scopes)** unchecked. Sign-in flows
 request no OAuth scope.
@@ -42,14 +42,17 @@ request no OAuth scope.
   where `<slug>` is the tenant ID your receiver assigns. For a single
   self-host tenant, the receiver's router controller creates the
   matching `boop-webhook-<slug>` IngressRoute on Traefik clusters.
-- **Webhook secret:** generate one
-  (`openssl rand -hex 32`) and store it with the tenant. The receiver
-  verifies `X-Hub-Signature-256` slug-first against the tenant's
-  encrypted secret — an unknown tenant is rejected, so there is no
-  shared fallback to configure unless you deliberately enable the
-  legacy flag.
-- **Events:** `Pull request`, `Issue comment`, `Installation`,
-  `Installation repositories`.
+- **Webhook secret:** generate one per tenant
+  (`openssl rand -hex 32`) and store it sealed with the tenant. The
+  receiver also requires the shared `WEBHOOK_SECRET` env var at boot
+  (it exits without it) — that value backs only the legacy
+  unknown-tenant fallback. The receiver verifies
+  `X-Hub-Signature-256` slug-first against the tenant's secret; an
+  unknown tenant is rejected, and the legacy flag gates only whether
+  an unmatched installation may verify against the shared secret.
+- **Events:** `Pull request`, `Issue comment`, `Issues`, `Push`,
+  `Installation`, `Installation repositories` (all six — see
+  [GitHub App installation](/tenant/github-app-install)).
 - **SSL verification:** on, with the secret above.
 
 ## 4. Callback and setup URLs
@@ -69,8 +72,8 @@ status until the tenant row exists. Leave **Redirect on update** off.
 Install the App on the target account/organization and select the
 repositories to review (or all). Installation is per tenant:
 
-1. `installation.created` onboards the tenant row with encrypted App
-   credentials.
+1. `installation.created` onboards the tenant row with App credentials
+   sealed by the receiver's KMS provider.
 2. The installer's GitHub user becomes the tenant's first admin member.
 3. Each repository gets an onboarding pass; later installs subscribe
    through `installation_repositories`.
@@ -82,6 +85,6 @@ private key or a global installation ID.
 ## 6. Verify
 
 Open a pull request in an installed repository and run the
-[smoke test](/install/smoke-test). A 412 on delivery means the secret
+[smoke test](/install/smoke-test). A 401 on delivery means the secret
 in GitHub does not match the tenant's stored secret; fix the mismatch
 and redeliver from GitHub.

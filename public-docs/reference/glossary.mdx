@@ -13,10 +13,11 @@ description: "Codebase terms used across these docs, defined as the code uses th
 - **Delivery ring** — the bounded FIFO of recent webhook delivery IDs
   used, with the head SHA, to dedupe redeliveries so a redelivery never
   produces a second Job.
-- **Expert / lens** — one review skill in the catalog: a system-prompt
-  lens that reviews the diff and returns findings. Tenants author
-  custom lenses in `custom_skills`. ("Expert" and "lens" name the same
-  unit in different console copy.)
+- **Lens** — the primary term for one review unit in the catalog: a
+  system-prompt skill that reviews the diff and returns findings.
+  Aliases you will meet: _expert_ (the runner's dispatch code and
+  concurrency env) and _skill_ (catalog files and token names). Tenants
+  author custom lenses in `custom_skills`.
 - **Persona** — the platform voice configuration the narrator renders
   summaries in, tier-filtered per tenant, with a tenant addendum. Persona
   never appears in inline comment bodies.
@@ -24,15 +25,16 @@ description: "Codebase terms used across these docs, defined as the code uses th
   `review`, `review-autofix`, `triage`, `planning`, `coding`,
   `coding-foreman`, or `learning`. Each profile narrows its per-Job
   token permissions and repository scope below the App ceiling.
-- **Packet / bundle** — a concern bundle of skills dispatched together;
+- **Packet** — a set of skills dispatched together for one review;
   plan ceilings bound packets per review (Free 3, Team 5, Business 8,
-  Enterprise 12).
+  Enterprise 12). The tenant settings copy calls the same unit a
+  _bundle_ (concern bundle).
 - **Depth** — the review-size tier a plan allows: `base`, `plus`, or
   `apex`.
 - **Status thread** — the progress-checklist comment the runner posts
   and PATCHes for every run, including comment-triggered re-reviews.
 - **BYOK** — bring your own key: a tenant-supplied model provider key,
-  stored encrypted and mounted into Jobs as a file.
+  sealed by the receiver's KMS provider and mounted into Jobs as a file.
 - **Session claims** — the JWT payload (subject, tenant memberships,
   `platform_admin`) minted by the receiver. Claims are a cache; the
   membership row is the authority and role checks re-resolve live.
@@ -41,6 +43,8 @@ description: "Codebase terms used across these docs, defined as the code uses th
 - **Signup status** — the post-install handshake: setup URL lands on
   the tenant console, which polls until the tenant row created by
   `installation.created` exists.
+- **STE** — Simplified Technical English: the plain-language ruleset
+  the runner's lint and polisher stages enforce on posted review text.
 - **Structural index (Tokenade)** — the optional code index the runner
   builds for structural context when the `code_graph` flag is on.
 - **Learnings** — the repo-scoped rolling knowledge document a run

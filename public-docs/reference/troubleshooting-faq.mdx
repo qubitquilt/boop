@@ -57,39 +57,39 @@ yours to configure.
 
 ## Sign-in loops or 403s?
 
-Tenant and admin sessions are separate cookies under separate secrets,
-both host-only. A tenant session opens nothing on the admin console.
-403 on a tenant page means no membership row (or the action needs the
-admin role); memberships are checked live. The CLI loopback flow
-(`boop auth login <slug>`) bypasses browser-cookie issues for API work.
+Tenant-console sign-in failures live in
+[Tenant troubleshooting](/tenant/troubleshooting#sign-in-problems)
+(single home for that audience). The one cross-cutting rule: tenant and
+admin sessions are separate cookies under separate secrets, both
+host-only, and a tenant session opens nothing on the admin console.
 
-## Webhooks return 412 or reviews never queue
+## Webhooks rejected, or reviews never queue
 
-412-class rejections mean HMAC failure: the secret in GitHub does not
-match the tenant's stored secret. Fix the mismatch, then redeliver
-from GitHub. A missing route is a plain 404: the per-tenant path is
-`/webhook/{slug}`, and the legacy path exists only behind the explicit
-fallback flag.
+Status codes on the webhook path:
+
+- **401** — HMAC signature mismatch (the secret in GitHub does not
+  match the tenant's stored secret), or, on the legacy path, the
+  closed unknown-tenant fallback. Fix the mismatch, then redeliver
+  from GitHub.
+- **404** — unknown tenant slug on the per-tenant path, or a bare
+  `/webhook` with no slug (the per-tenant path is `/webhook/{slug}`).
+- **503** — the tenant's stored secret could not be read; check the
+  receiver's KMS/store health.
+
+There is no 412 on this path. The legacy route is always mounted; its
+flag gates only the unknown-tenant shared-secret fallback.
 
 ## A run is parked or queued forever
 
-Parked means no concurrency slot: a held Lease (shared mode) or the
-tenant budget (isolated mode). Check the queue view and the in-flight
-Jobs for the repo. A stale Lease is an operator action; deleting a
-stuck Job frees its slot and the reconciler dispatches the next queued
-head.
+Parked means no concurrency slot. Tenants: see
+[Tenant troubleshooting](/tenant/troubleshooting). Operators: queue
+state, stale Leases, and slot recovery are covered in
+[Runs and diagnostics](/admin/runs-and-diagnostics#reading-a-stuck-run).
 
 ## Self-host: the manifest renders but the feature 503s
 
-Env is read once at boot. Confirm the value is in the running
-Deployment's env, the ExternalSecret, and the secret manager (all
-four places), roll the Deployment, and read the boot log line for the
-feature. Missing line, missing feature.
-
-## Where do I self-host the docs tooling?
-
-You do not: these docs are Mintlify config and MDX under
-`public-docs/`. Local preview is `npx mint dev` from that directory;
-publishing is the maintainer automation described to operators
-separately. Production docs hosting is external to the application
-cluster.
+Boot-required secrets crashloop the receiver at boot instead; optional
+secrets fail silently as 503s. The four-places check, rollout proof,
+and boot-log reading live in
+[Secrets and rotation](/admin/secrets-and-rotation) and
+[External wiring](/install/external-wiring#rollout-proof).

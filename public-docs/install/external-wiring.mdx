@@ -25,7 +25,7 @@ OpenBao (secret manager)
 One key per receiver secret, named for the env var it feeds:
 
 - `github-app-id`, `github-app-private-key`
-- `webhook-secret` (legacy fallback only)
+- `webhook-secret` (required at receiver boot; backs only the legacy unknown-tenant fallback — per-tenant secrets are sealed on tenant rows)
 - `job-token-secret`
 - `session-jwt-secret`, `admin-session-jwt-secret`
 - `platform-oauth-client-id`, `platform-oauth-client-secret`
@@ -72,12 +72,12 @@ release builds; `:latest` is never what production runs.
 GitHub webhooks, the tenant console, the admin console, and the
 marketing site are separate hosts behind your ingress or tunnel:
 
-| Host (example) | Routes to |
-| --- | --- |
-| `hooks.<your-domain>` | `POST /webhook/{slug}` on the receiver |
-| `app.<your-domain>` | Tenant console; `/api/*`, `/auth/*` rewrite to the receiver |
-| `admin.<your-domain>` | Admin console; same rewrites |
-| `<your-domain>` | Marketing site (static) |
+| Host (example)        | Routes to                                                   |
+| --------------------- | ----------------------------------------------------------- |
+| `hooks.<your-domain>` | `POST /webhook/{slug}` on the receiver                      |
+| `app.<your-domain>`   | Tenant console; `/api/*`, `/auth/*` rewrite to the receiver |
+| `admin.<your-domain>` | Admin console; same rewrites                                |
+| `<your-domain>`       | Marketing site (static)                                     |
 
 The receiver's own router controller also manages per-tenant webhook
 IngressRoutes (`boop-webhook-<slug>`) on Traefik clusters. Host-only

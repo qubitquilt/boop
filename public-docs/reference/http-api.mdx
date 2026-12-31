@@ -13,39 +13,40 @@ this page groups it by audience.
 
 ## Health and version
 
-| Route | Auth | Purpose |
-| --- | --- | --- |
-| `GET /health` | none | Liveness/readiness |
-| `GET /metrics` | none | Prometheus metrics |
+| Route              | Auth | Purpose                  |
+| ------------------ | ---- | ------------------------ |
+| `GET /health`      | none | Liveness/readiness       |
+| `GET /metrics`     | none | Prometheus metrics       |
 | `GET /api/version` | none | Build version and commit |
 
 ## Webhooks
 
-| Route | Purpose |
-| --- | --- |
-| `POST /webhook/{slug}` | Per-tenant entry point; slug-first HMAC verify against the tenant's encrypted secret. Handles `pull_request`, `issue_comment`, `issues`, `push`, `installation`, `installation_repositories` |
-| `POST /webhook/legacy` | Legacy platform-App entry point; only with `BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1` |
+| Route                  | Purpose                                                                                                                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /webhook/{slug}` | Per-tenant entry point; slug-first HMAC verify against the tenant's sealed secret. Handles `pull_request`, `issue_comment`, `issues`, `push`, `installation`, `installation_repositories` |
+| `POST /webhook/legacy` | Legacy platform-App entry point. Always mounted; `BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1` only lets deliveries whose installation matches no tenant verify against the shared legacy secret    |
 
 Redelivery never produces a second Job: dedupe keys on head SHA plus
 the delivery-ID ring.
 
 ## Auth
 
-| Route | Purpose |
-| --- | --- |
-| `GET /auth/tenant/{slug}/login` | Start tenant GitHub OAuth (seeds state + slug cookies) |
-| `GET /auth/callback` | Static tenant callback; issues `boop_session` after a live membership check |
-| `POST /auth/tenant/{slug}/cli-callback` | Loopback CLI code exchange for `{session_jwt, tenant_id, role, expires_at}` (single-use, 2 min) |
-| `POST /auth/tenant/{slug}/refresh` | CLI session refresh |
-| `POST /auth/logout` | Revoke + clear the tenant session |
-| `GET /auth/admin/login`, `GET /auth/admin/callback` | Admin OAuth; callback requires operator-org ownership, issues `boop_admin_session` |
-| `POST /auth/admin/logout` | Revoke + clear the admin session |
-| `GET /api/me`, `GET /api/me/tenants` | Session claims; live memberships |
+| Route                                               | Purpose                                                                                                                      |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `GET /auth/tenant/{slug}/login`                     | Start tenant GitHub OAuth (seeds state + slug cookies)                                                                       |
+| `GET /auth/callback`                                | Static tenant callback; issues `boop_session` after a live membership check                                                  |
+| `POST /auth/tenant/{slug}/cli-callback`             | Loopback CLI code exchange for `{session_jwt, tenant_id, role, expires_at}` (single-use, 2 min)                              |
+| `POST /auth/tenant/{slug}/refresh`                  | CLI session refresh                                                                                                          |
+| `POST /auth/logout`                                 | Revoke + clear the tenant session                                                                                            |
+| `GET /auth/admin/login`, `GET /auth/admin/callback` | Admin OAuth; callback requires operator-org ownership, issues `boop_admin_session`                                           |
+| `POST /auth/admin/logout`                           | Revoke + clear the admin session                                                                                             |
+| `GET /api/me`, `GET /api/me/tenants`                | Session claims; live memberships                                                                                             |
+| `GET /api/signup/status`                            | Unauthenticated post-install resolution; the signup-done page polls it with `?installation_id=N` until the tenant row exists |
 
 ## Tenant API (`/api/tenants/{id}/...`, member reads, admin writes)
 
 - Summary and plan limits: `GET /api/tenants/{id}`
-- Configuration: `GET .../config`, `PATCH .../config/{field}` (422 with field + reason on invalid)
+- Configuration: `GET .../config`, `PATCH .../config/{field}` (422 with `{field, message}` on invalid)
 - Runs: `GET .../runs`, `GET .../runs/{runID}` plus `findings`, `telemetry`,
   `events`, `events/{spanID}/detail`, `lifecycle`, `summary`, `feedback`,
   `artifacts`, `fix-prompt`, `acceptance-results`

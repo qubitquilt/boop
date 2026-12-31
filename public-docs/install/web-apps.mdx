@@ -6,11 +6,11 @@ description: "The tenant console, admin console, and marketing site: env, comman
 Three Next.js apps share `@boop/ui` tokens and (for the consoles)
 `@boop/api-client`. All three build standalone bundles.
 
-| App | Package | Dev port | Role |
-| --- | --- | --- | --- |
-| Tenant console | `@boop/web-tenant` | 3002 | `app.booppr.com` |
-| Admin console | `@boop/web-admin` | 3001 | `admin.booppr.com` |
-| Marketing site | `@boop/web-site` | 3003 | `booppr.com` |
+| App            | Package            | Dev port | Example host       |
+| -------------- | ------------------ | -------- | ------------------ |
+| Tenant console | `@boop/web-tenant` | 3002     | `app.booppr.com`   |
+| Admin console  | `@boop/web-admin`  | 3001     | `admin.booppr.com` |
+| Marketing site | `@boop/web-site`   | 3003     | `booppr.com`       |
 
 ## Commands
 
@@ -39,17 +39,23 @@ the app's port exposed).
 
 ## Environment
 
-| Variable | App | Purpose |
-| --- | --- | --- |
-| `BOOP_SESSION_JWT_SECRET` | web-tenant | Verifies `boop_session` in middleware. Must equal the receiver's tenant secret |
-| `BOOP_ADMIN_SESSION_JWT_SECRET` | web-admin | Verifies `boop_admin_session` in middleware. Must equal the receiver's admin secret |
-| `BOOP_RECEIVER_URL` | web-tenant | Receiver origin for `/api/*` and `/auth/*` rewrites (default in-cluster origin; local dev: `http://localhost:8080`) |
-| `BOOP_API_PROXY_URL` | web-admin | Receiver origin for the same rewrites (local dev: `http://localhost:8080`) |
-| `NEXT_PUBLIC_BOOP_VERSION` | web apps | Build stamp surfaced in the UI where wired |
+| Variable                        | App        | Purpose                                                                                                             |
+| ------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------- |
+| `BOOP_SESSION_JWT_SECRET`       | web-tenant | Verifies `boop_session` in middleware. Must equal the receiver's tenant secret                                      |
+| `BOOP_ADMIN_SESSION_JWT_SECRET` | web-admin  | Verifies `boop_admin_session` in middleware. Must equal the receiver's admin secret                                 |
+| `BOOP_RECEIVER_URL`             | web-tenant | Receiver origin for `/api/*` and `/auth/*` rewrites (default in-cluster origin; local dev: `http://localhost:8080`) |
+| `BOOP_API_PROXY_URL`            | web-admin  | Receiver origin for the same rewrites (local dev: `http://localhost:8080`)                                          |
+| `NEXT_PUBLIC_BOOP_VERSION`      | web apps   | Build stamp surfaced in the UI where wired                                                                          |
 
 The marketing site needs no env vars: it is static content with one
 route, no auth, and no API proxy. Its funnel links point at the tenant
 app (`https://app.booppr.com/signup` on the hosted service).
+
+`BOOP_RECEIVER_URL` and `BOOP_API_PROXY_URL` are two names for the
+same receiver origin — the tenant console reads the first, the admin
+console the second, and the manifests set them to match. Locally, set
+the name belonging to your console to `http://localhost:8080` (see
+[environment variables](/reference/environment-variables)).
 
 ## How the consoles reach the receiver
 

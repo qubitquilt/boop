@@ -11,8 +11,11 @@ or the review was filtered before a Job existed. Check, in order:
 1. **Settings → Repositories**: the repo is connected to the tenant.
 2. The PR is in a repository the App installation covers. Reviews only
    run where the App is installed.
-3. The trigger: automatic review fires on first open only. Later pushes
-   need `@BoopPr review`, and a bare mention does not trigger a run.
+3. The trigger itself (first-open-only, what a push does and does not
+   start, the accepted phrasings) is covered once in
+   [Reviews and results](/tenant/reviews-and-results#triggering-a-review)
+   and the [FAQ](/reference/troubleshooting-faq). A bare mention or a
+   lone push starts nothing.
 4. The run list: every accepted event upserts the PR row, even when the
    review gates stop it. A missing PR row means the webhook never
    landed; a present row with no run means a gate stopped it.
@@ -22,19 +25,23 @@ or the review was filtered before a Job existed. Check, in order:
 The Job is queued, running, parked, or failed. Open the run in the
 console:
 
+- `pending`: accepted and recorded, not yet submitted as a run.
 - `parked` or `queued`: waiting for a repository Lease or the tenant's
   concurrency budget. It starts when a slot frees; no action needed.
-- `failed`: the run detail carries the error. A push of a new commit is
-  a clean retry; recovery is automatic on delivery redelivery.
-- Already reviewed head: `@BoopPr review` on a commit that already has a
-  succeeded run answers "Already sniffed" instead of re-running.
+- `failed`: the run detail carries the error. Redelivering the same
+  webhook delivery (GitHub's Redeliver button) does not recover it:
+  the same head SHA dedupes to a `duplicate` acknowledgement and no new
+  Job starts. Recovery is a new commit plus `@BoopPr review` on the new
+  head (a lone push starts nothing), or an operator rerun of the run.
+- Already reviewed head: see the trigger contract in
+  [Reviews and results](/tenant/reviews-and-results#triggering-a-review).
 
 ## Sign-in problems
 
 - **Redirect loop to login:** the session cookie is host-only and
   SameSite=Strict. Sign-in must complete on the console origin; an
   ad-blocked or third-party-cookie-blocked browser flow can strand the
-  callback. `boop auth login <slug>` is the CLI path.
+  callback. `boop auth login <tenant-slug>` is the CLI path.
 - **Signed in, but no tenant:** your GitHub user has no membership row
   in any tenant. A tenant admin invites you by GitHub login under
   **Settings → Members**.
@@ -44,9 +51,12 @@ console:
 
 ## The review looks wrong
 
-- **Overclaimed finding:** post feedback on the run from the console or
-  with `boop feedback post`. Feedback tied to a finding helps operators
-  tune the lens.
+- **Wrong, noisy, or missing findings:** post feedback on the run from
+  the console, or with
+  `boop feedback post <run-id> --rating <1-5> --category <cat>` where
+  `<cat>` is one of `wrong`, `noisy`, `missed`, `outdated`, `other`.
+  Add `--finding <pk>` (repeatable) to tie feedback to specific
+  findings. See the [CLI reference](/reference/cli).
 - **Reviewed the wrong commit:** re-trigger latest head with
   `@BoopPr review` after a push. Re-reviews diff from the previously
   reviewed commit.

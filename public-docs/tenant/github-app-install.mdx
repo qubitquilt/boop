@@ -16,46 +16,58 @@ per-Job installation tokens narrowed to one repository.
 The App's permission set is the ceiling every installation accepts;
 per-Job tokens are narrowed below it.
 
-| Permission | Access | Why |
-| --- | --- | --- |
-| Pull requests | read and write | Post the summary and inline review comments |
-| Issues | read and write | The status thread is an issue comment; the trigger ack is an issue reaction |
-| Contents | read and write | Clone the PR; the auto-fix profile can push its bounded fix commit. A read-only installation still reviews; the fix push skips |
-| Reactions | read and write | The eyes ack on a comment-triggered review |
-| Metadata | read | Granted by default |
-| Organization Members | read | Powers the platform-admin admission check on the hosted service |
+| Permission           | Access         | Why                                                                                                                            |
+| -------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Pull requests        | read and write | Post the summary and inline review comments                                                                                    |
+| Issues               | read and write | The status thread is an issue comment; the trigger ack is an issue reaction                                                    |
+| Contents             | read and write | Clone the PR; the auto-fix profile can push its bounded fix commit. A read-only installation still reviews; the fix push skips |
+| Reactions            | read and write | The eyes ack on a comment-triggered review                                                                                     |
+| Metadata             | read           | Granted by default                                                                                                             |
+| Organization Members | read           | Powers the platform-admin admission check on the hosted service                                                                |
 
 Member permissions (OAuth scopes) for sign-in: none checked. The
 sign-in flows request no OAuth scope.
 
 <Note>
-  Adding a permission to the App is a fleet-wide change. Every
-  installation must re-accept the new permission before tokens can use
-  it. Self-hosters create their own App; see the
-  [installation procedure](/install/github-app).
+  Adding a permission to the App is a fleet-wide change. Every installation must
+  re-accept the new permission before tokens can use it. Self-hosters create
+  their own App; see the [installation procedure](/install/github-app).
 </Note>
 
 ## Events and webhook URL
 
-Subscribe the App to these events:
+Subscribe the App to these events — the receiver handles all six
+(`Issues` feeds tenant routing rules; a `Push` to the base branch can
+dispatch a learning run, so an App subscribed to only the first four
+never delivers those two):
 
 - `pull_request`
 - `issue_comment`
+- `issues`
+- `push`
 - `installation`
 - `installation_repositories`
 
 The webhook URL is per tenant: `https://<hooks-host>/webhook/<slug>`,
 where `<slug>` is the tenant ID. The receiver verifies the delivery
-HMAC against the tenant's webhook secret, stored encrypted on the
-tenant row. A legacy single-App path exists only behind an explicit
-operator flag and is off by default; an unknown tenant is rejected
-rather than verified against a shared fallback secret.
+HMAC against the tenant's webhook secret, stored on the tenant row and
+sealed by the receiver's KMS provider (under the default dev `noop`
+provider that sealing is identity — the value sits in Postgres as
+plaintext; see [environment variables](/reference/environment-variables)).
+
+The legacy path `/webhook/legacy` is always mounted. The operator flag
+that sounds like it enables the route does not: it only lets a delivery
+whose installation matches **no** tenant row verify against the shared
+legacy secret. With the flag off, that fallback is closed and the
+delivery is rejected (401). A delivery whose installation does match a
+tenant resolves that tenant and verifies against its own secret on
+either path.
 
 ## What installation does
 
-- `installation.created` onboards the tenant: tenant row, encrypted App
-  credentials, the installer's admin membership, and one onboarding
-  pass per repository.
+- `installation.created` onboards the tenant: tenant row, App
+  credentials sealed by the KMS provider, the installer's admin
+  membership, and one onboarding pass per repository.
 - `installation_repositories` keeps the connected repository set in
   sync when repositories are added to or removed from the installation.
 - The App's setup URL lands on the tenant console's signup-done page,

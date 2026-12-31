@@ -10,13 +10,15 @@ position; errors in JSON mode print as
 
 ## Global
 
-| Flag | Purpose |
-| --- | --- |
-| `--json` | Structured JSON output (and JSON error envelopes) |
-| `--offline` | Do not contact the hosted service during local review |
-| `--timeout <dur>` | Request timeout (default `30s`) |
-| `--version` | Print version (`--short` prints the SHA only) |
-| `--help`, `-h` | Help |
+| Flag              | Purpose                                               |
+| ----------------- | ----------------------------------------------------- |
+| `--json`          | Structured JSON output (and JSON error envelopes)     |
+| `--offline`       | Do not contact the hosted service during local review |
+| `--timeout <dur>` | Request timeout (default `30s`)                       |
+| `--version`       | Print version (`--short` prints the SHA only)         |
+| `--help`, `-h`    | Help                                                  |
+| `boop health`     | Check receiver liveness                               |
+| `boop version`    | Print CLI and receiver versions                       |
 
 Config precedence: built-in defaults (`api_url` =
 `https://app.booppr.com`, `oauth_client_id` = `boop-cli`), then
@@ -45,12 +47,12 @@ forces plain output; `--verbose` keeps raw runner JSON logs.
 ## Tenant commands (`app.booppr.com`)
 
 ```text
-boop auth login <slug> [--no-switch] | whoami | logout
+boop auth login <tenant-slug> [--no-switch] | whoami | logout
 boop config show | path | set --api-url <url>
 boop tenant list | use <slug> | show | info | billing | logout
 boop tenant config get | set <field> <json-value>
 boop tenant models test [--json-body <json>]
-boop runs list | get | findings | telemetry | events | event-detail |
+boop runs list | get | findings | telemetry | events | event-detail <run-id> <span-id> |
        lifecycle | summary | prompt | rerun
 boop prs list | get | review | prompt
 boop feedback post <run-id> --rating <1-5> --category <cat> [--comment ...] [--finding <pk>]

@@ -13,8 +13,8 @@ a status comment that advances as stages pass, one summary comment headed
 
 <Steps>
   <Step title="GitHub sends a webhook">
-    Opening a pull request (or commenting `@BoopPr review`) delivers a
-    webhook to the receiver when the App is subscribed to the event.
+    Opening a pull request (or commenting `@BoopPr review`) delivers a webhook
+    to the receiver when the App is subscribed to the event.
   </Step>
   <Step title="The Go receiver accepts and queues it">
     The receiver (`apps/receiver`) verifies the per-tenant HMAC signature,
@@ -26,9 +26,9 @@ a status comment that advances as stages pass, one summary comment headed
     repository-scoped GitHub installation token for that Job only.
   </Step>
   <Step title="The TypeScript runner posts the review">
-    The runner (`apps/runner`) clones the PR at its head SHA, runs the
-    review pipeline, and posts the status thread, summary, and inline
-    comments to GitHub. It reports telemetry back to the receiver.
+    The runner (`apps/runner`) clones the PR at its head SHA, runs the review
+    pipeline, and posts the status thread, summary, and inline comments to
+    GitHub. It reports telemetry back to the receiver.
   </Step>
 </Steps>
 
@@ -40,12 +40,12 @@ a status comment that advances as stages pass, one summary comment headed
     repositories and read results.
   </Card>
   <Card title="Platform admin" icon="shield" href="/admin/platform-roles">
-    You operate the hosted BoopPr platform itself: tenants, runs, flags,
-    and secret rotation from `admin.booppr.com`.
+    You operate the hosted BoopPr platform itself: tenants, runs, flags, and
+    secret rotation from `admin.booppr.com`.
   </Card>
   <Card title="Self-host" icon="server" href="/install/prerequisites">
-    You run the receiver, runner, and consoles in your own cluster from
-    this repository.
+    You run the receiver, runner, and consoles in your own cluster from this
+    repository.
   </Card>
 </Columns>
 

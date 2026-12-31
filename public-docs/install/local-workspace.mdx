@@ -74,38 +74,32 @@ marketing site (`apps/web-site`, :3003) is static content with no env
 vars and no auth.
 
 <Warning>
-  Browser sign-in needs a GitHub round trip whose callback URL is
-  registered on the App as the public origin. A pure-localhost loop
-  needs a tunnel forwarding to the receiver, or a temporary callback
-  URL on your own App. The admin admission check also has a hard-coded
-  operator organization; see [platform roles](/admin/platform-roles)
-  before planning local admin sign-in.
+  Browser sign-in needs a GitHub round trip whose callback URL is registered on
+  the App as the public origin. A pure-localhost loop needs a tunnel forwarding
+  to the receiver, or a temporary callback URL on your own App. The admin
+  admission check also has a hard-coded operator organization; see [platform
+  roles](/admin/platform-roles) before planning local admin sign-in.
 </Warning>
 
 ## Forward webhooks locally
 
 GitHub cannot reach `localhost`. Point a throwaway webhook URL (for
 example via smee) at your App, and forward it to
-`http://localhost:8080/webhook/{slug}` — or to `/webhook/legacy` only
-when the legacy fallback flag is deliberately on.
+`http://localhost:8080/webhook/{slug}`. The legacy path is always
+mounted too; its fallback flag only matters for deliveries whose
+installation matches no tenant yet.
 
-## Test commands
+## Checks for this stack-up
 
-```sh
-pnpm typecheck && pnpm lint && pnpm test   # workspace TypeScript
-pnpm test:e2e                              # CodeceptJS; boots workspace + mock receiver
-make -C apps/receiver test                 # Go receiver (needs BOOP_TEST_DATABASE_URL)
-make -C apps/runner test                   # runner suite under Node 26
-make -C apps/runner build-cli              # unified boop CLI
-pnpm format:docs:check                     # markdown formatting
-```
+Per-surface commands live with their owners — receiver tests in
+[Receiver](/install/receiver), runner tests and CLI build in
+[Runner and CLI](/install/runner-and-cli), web lint/typecheck/test in
+[Web apps](/install/web-apps). Two stack-level notes:
 
-The receiver suite needs Postgres with a `CREATEDB` role:
-
-```sh
-export BOOP_TEST_DATABASE_URL='postgres://boop:boop@localhost:5432/boop?sslmode=disable'
-```
-
-Do not start `pnpm dev` before `pnpm test:e2e`: the e2e harness boots
-its own servers (mock receiver on :8080, JWT secrets set) and reuses a
-running dev server that lacks them.
+- `pnpm test:e2e` (CodeceptJS) boots its own workspace + mock receiver
+  on :8080 with JWT secrets set. Do not start `pnpm dev` first: the
+  harness reuses a running dev server that lacks those secrets and
+  every authenticated test fails at the login redirect.
+- Docs changes run `pnpm format:docs:check` and the claims guard; see
+  the maintainer note pointer in
+  [Packages](/install/packages) for generated-file rules.

@@ -32,22 +32,21 @@ are **not** automatically platform admins of the hosted service, and
 hosted admins have no standing in a self-hosted deployment.
 
 <Warning>
-  As shipped, the admin admission check compares against a single
-  hard-coded operator organization (`adminOrg` in
-  `apps/receiver/internal/auth/admin.go`). There is no environment
-  variable that changes it. A self-hoster who is not an owner of that
-  organization cannot complete hosted-style admin sign-in without a
-  code change; plan for that before relying on the admin console
-  locally. See [local workspace](/install/local-workspace) for the
-  receiver-side gates that do work for operators.
+  As shipped, the admin admission check compares against a single hard-coded
+  operator organization (`adminOrg` in `apps/receiver/internal/auth/admin.go`).
+  There is no environment variable that changes it. A self-hoster who is not an
+  owner of that organization cannot complete hosted-style admin sign-in without
+  a code change; plan for that before relying on the admin console locally. See
+  [local workspace](/install/local-workspace) for the receiver-side gates that
+  do work for operators.
 </Warning>
 
 ## The two session secrets stay separate
 
-| Secret | Signs | Verified by |
-| --- | --- | --- |
-| `BOOP_SESSION_JWT_SECRET` | Tenant sessions (`boop_session`) | Receiver and tenant console middleware |
-| `BOOP_ADMIN_SESSION_JWT_SECRET` | Admin sessions (`boop_admin_session`) | Receiver and admin console middleware |
+| Secret                          | Signs                                 | Verified by                            |
+| ------------------------------- | ------------------------------------- | -------------------------------------- |
+| `BOOP_SESSION_JWT_SECRET`       | Tenant sessions (`boop_session`)      | Receiver and tenant console middleware |
+| `BOOP_ADMIN_SESSION_JWT_SECRET` | Admin sessions (`boop_admin_session`) | Receiver and admin console middleware  |
 
 They are deliberately distinct: rotating one logs out only its own
 surface, and a token minted under one verifies on neither the other

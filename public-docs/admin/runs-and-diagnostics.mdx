@@ -30,9 +30,9 @@ per-skill telemetry, artifacts, lineage, and comparison attempts.
 ## Operator controls
 
 - **Rerun:** `POST /api/admin/runs/{id}/rerun` with confirm and reason,
-  audited. A rerun preview shows what would be submitted first.
-  Self-hosted operators without an admin session can use the runner-token
-  surface the receiver keeps for exactly this.
+  audited. A rerun preview shows what would be submitted first. Every
+  rerun route sits behind the platform-admin session gate; there is no
+  runner-token fallback.
 - **Cancel:** `POST /api/admin/runs/{id}/cancel`, also confirm + reason
   and audited.
 - **Queue first:** check `/api/reviews` before rerunning. A duplicate
@@ -40,20 +40,20 @@ per-skill telemetry, artifacts, lineage, and comparison attempts.
 
 ## Failure shapes worth recognizing
 
-| Symptom | Likely layer | First move |
-| --- | --- | --- |
-| Webhook rejected 412/401 | Tenant webhook secret mismatch (HMAC is checked first) | Compare the App's webhook secret with the tenant's stored secret; redeliver |
-| Run never leaves `pending` | Lease held, or tenant paused | Check queue state; resume tenant if paused by operator |
-| Job submitted, pod never starts | Cluster scheduling, image pull, node selection | Inspect the Job and pod events in the reviews namespace |
-| Runner exits with a model error | Provider credential or model config | Check the provider key mount and resolved model on the run |
-| Review posted but findings missing | Partial failure: one expert failed, others shipped | Read per-skill telemetry; partial results are explicit, not silent |
-| Duplicate review comment | Should not happen; dedupe is SHA + delivery ring | Report with the delivery ID; check for a second App installation |
+| Symptom                                                        | Likely layer                                           | First move                                                                  |
+| -------------------------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------- |
+| Webhook rejected 401 (404 unknown slug; 503 secret unreadable) | Tenant webhook secret mismatch (HMAC is checked first) | Compare the App's webhook secret with the tenant's stored secret; redeliver |
+| Run never leaves `pending`                                     | Lease held, or tenant paused                           | Check queue state; resume tenant if paused by operator                      |
+| Job submitted, pod never starts                                | Cluster scheduling, image pull, node selection         | Inspect the Job and pod events in the reviews namespace                     |
+| Runner exits with a model error                                | Provider credential or model config                    | Check the provider key mount and resolved model on the run                  |
+| Review posted but findings missing                             | Partial failure: one expert failed, others shipped     | Read per-skill telemetry; partial results are explicit, not silent          |
+| Duplicate review comment                                       | Should not happen; dedupe is SHA + delivery ring       | Report with the delivery ID; check for a second App installation            |
 
 <Note>
-  One failed expert, persona, or tenant must not erase the complete
-  results around it. When a run ships partial findings, the summary
-  says so and confidence drops; treat a degraded-confidence review as
-  a prompt to read the run detail, not as a clean pass.
+  One failed expert, persona, or tenant must not erase the complete results
+  around it. When a run ships partial findings, the summary says so and
+  confidence drops; treat a degraded-confidence review as a prompt to read the
+  run detail, not as a clean pass.
 </Note>
 
 ## Self-host diagnostics

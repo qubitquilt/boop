@@ -121,28 +121,23 @@ On Cloudflare DNS itself, keep SSL/TLS mode "Full (strict)" and leave
 "Always Use HTTPS" off for this record; any CAA records must allow
 Let's Encrypt issuance, and never redirect the ACME challenge path.
 
-## What this change deliberately did not do
+## Standing rules
 
-- No Mintlify account connection, no subdomain claim, no workflow file
-  committed, no DNS change, no cluster change. The site is buildable
-  and previewable locally only.
-- No internal doc moved, renamed, or published. `docs/receiver.md`,
-  `docs/runner.md`, and `docs/secrets.md` were not edited; public pages
-  follow their truth and flag drift instead of rewriting it.
-
-## Audit classification (creation-time summary)
-
-- **Publish, sanitized:** root README product description, product
-  surface doc, CLI doc, architecture flow, deployment GitHub App setup
-  (permissions/events/URLs), pricing ladder limits from code, receiver
-  and runner READMEs (env, commands), package READMEs (contrasts and
-  regeneration), chart README shape, web app routes and middleware.
-- **Rewrite against code:** env tables (traced to boot/consumer code),
-  route surface (traced to mux registrations and the OpenAPI spec),
-  install versions (traced to `go.mod`, `package.json`, Dockerfiles,
-  Compose), tenant/admin guides (traced to routes and gates).
-- **Omit internal:** operations runbooks, secrets inventory values and
-  wiring specifics, infrastructure map, release runbook, competitive
-  landscape, speed/change discipline, design docs, ticket material,
-  live-cluster specifics (hosts, digests, namespaces beyond generic
-  defaults), commercial prices, and any credential-shaped example.
+- **Contributor validation, every docs commit touching `public-docs/`:**
+  run `mint validate` and `mint broken-links` from `public-docs/`
+  before committing. CI also gates these surfaces (format check and
+  docs-claims guard cover `public-docs/**`), but the local strict
+  build is the fast feedback loop; do not rely on CI to catch a build
+  you never ran.
+- **No internal doc moves, renames, or publishes verbatim.**
+  `docs/receiver.md`, `docs/runner.md`, and `docs/secrets.md` keep
+  their truth; public pages follow it and flag drift in review instead
+  of rewriting code behavior. Reuse is sanitized, traced to code, and
+  omits internal-only material (runbooks, inventory values, live
+  deployment specifics, credential-shaped examples).
+- **Docs-pipeline questions stop here.** How the docs site itself is
+  hosted, connected, or previewed is maintainer material and belongs
+  in this note, never in the public FAQ.
+- **No Mintlify claim from automation.** Connecting the repo, claiming
+  a subdomain, and DNS changes are maintainer account actions (steps
+  above). Agents validate locally and stop there.

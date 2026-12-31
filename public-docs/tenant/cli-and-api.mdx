@@ -51,42 +51,28 @@ terminal gets the full-screen stage view (`--no-tui` forces plain text).
 
 ### Tenant commands
 
-```sh
-boop tenant list | use <slug> | show | info | billing
-boop tenant config get
-boop tenant config set <field> <json-value>
-boop runs list | get <id> | findings <id> | telemetry <id> | prompt <id>
-boop prs list | get <owner/repo#N> | review <owner/repo#N>
-boop repos list | resync <owner/repo> | delete <owner/repo>
-boop members list | set-role <user-id> admin|member | remove <user-id>
-boop feedback post <run-id> --rating <1-5> --category <cat>
-boop reports <dimension> [--from T] [--to T]
-boop audit list [--action A] [--from T] [--to T]
-boop kpis
-```
+Tenant work — runs, PRs, repos, members, feedback, reports, audit,
+KPIs, billing, config, secrets, providers, routing, knowledge, goals,
+plans, themes, tickets — is covered by the `boop` command groups in
+the [CLI reference](/reference/cli), which is the single home for
+command shapes and arguments. Two shapes worth knowing before you go:
+
+- `boop runs event-detail <run-id> <span-id>` reads one execution
+  event's detail.
+- `boop feedback post <run-id> --rating <1-5> --category <cat>` records
+  run feedback (`--finding <pk>` ties it to findings; categories are
+  `wrong`, `noisy`, `missed`, `outdated`, `other`).
 
 Every command accepts `--json`; in JSON mode errors print as
-`{"error":{"status":N,"body":"..."}}`. The full command list, including
-knowledge, goals, plans, themes, and tickets, is in the
-[CLI reference](/reference/cli).
+`{"error":{"status":N,"body":"..."}}`.
 
 ## HTTP API
 
 The tenant console and CLI talk to the receiver over session-authenticated
 JSON under `/api/tenants/{id}/...`, same-origin through the console's
 proxy. Reads require a member role; writes require the admin role.
-Key surfaces:
-
-- `GET /api/tenants/{id}` — tenant summary and plan limits
-- `GET /api/tenants/{id}/config`, `PATCH .../config/{field}` — configuration
-- `GET /api/tenants/{id}/runs`, `GET .../runs/{runID}` — runs, findings,
-  telemetry, lifecycle, fix prompt
-- `GET /api/tenants/{id}/prs`, `GET .../prs/{owner}/{repo}/{number}` —
-  pull requests and cross-run findings
-- `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review` — trigger a review
-- `GET /api/tenants/{id}/repos`, members, secrets, providers, audit, KPIs,
-  reports, billing-adjacent plan data
-
-The full surface, with admin and runner endpoints, is in the
-[HTTP API reference](/reference/http-api). A failed lookup fails closed:
-an unknown tenant or run is an error response, never an empty success.
+The route list lives once in the
+[HTTP API reference](/reference/http-api), grouped by audience
+(tenant, admin, runner, auth, webhooks); this page does not restate it.
+A failed lookup fails closed: an unknown tenant or run is an error
+response, never an empty success.

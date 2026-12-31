@@ -35,11 +35,10 @@ Job picks it up. Regenerate the skill index when you change catalog
 files; see [packages](/install/packages) for the generated-file rule.
 
 <Note>
-  The `pugquilt` overlay is the live hosted deployment's overlay. Treat
-  it as a sanitized example of shape, not as values to copy: image
-  digests, hosts, and storage classes are deployment-specific. The
-  cluster behind it is production; nothing in these docs authorizes
-  touching it.
+  The `pugquilt` overlay is the live hosted deployment's overlay. Treat it as a
+  sanitized example of shape, not as values to copy: image digests, hosts, and
+  storage classes are deployment-specific. The cluster behind it is production;
+  nothing in these docs authorizes touching it.
 </Note>
 
 ## Option B: Helm (`chart/`)
@@ -66,9 +65,9 @@ sync creates. Review values travel through the chart's ConfigMap
 
 <Warning>
   The Helm chart does not deploy the webhook IngressRoute the receiver's
-  controller manages per tenant, and its ingress modes are `traefik` or
-  `none` only. Clusters without Traefik should use the Kustomize base or
-  add their own ingress routing to `/webhook/{slug}`.
+  controller manages per tenant, and its ingress modes are `traefik` or `none`
+  only. Clusters without Traefik should use the Kustomize base or add their own
+  ingress routing to `/webhook/{slug}`.
 </Warning>
 
 ## After install

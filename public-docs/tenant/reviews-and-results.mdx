@@ -21,6 +21,27 @@ The `waiting` filter matches both `queued` and `parked`.
   findings rendered as instructions for a coding agent, with coverage
   counts showing what the filter included and excluded.
 
+## Triggering a review
+
+This is the authoritative trigger contract; other pages link here.
+
+- **First open:** a pull request's first open triggers a review
+  automatically.
+- **Later pushes do not trigger.** A human `synchronize` push never
+  starts a review on its own: mid-run it is coalesced so the follow-up
+  reviews the newest head, otherwise it is acknowledged ignored. The
+  one carve-out is BoopPr's own auto-fix push, which triggers exactly
+  one depth-of-one re-review.
+- **On demand:** comment on the PR with `@BoopPr review`. Also accepted
+  (case-insensitive): `@BoopPr please review`,
+  `@BoopPr, can you review this`, `@BoopPr re-review`,
+  `@BoopPr to review`. Bare mentions do not trigger. The receiver
+  reacts with eyes on your comment — the only reaction — and the runner
+  posts the usual status thread.
+- **Same head:** triggering on a commit that already has a terminal run
+  starts nothing new; the answer is "Already sniffed". Push a new
+  commit and trigger again for a fresh review.
+
 ## Pull requests
 
 **Pull requests** lists PRs the receiver has seen, open and closed,
@@ -62,12 +83,12 @@ never approves or merges; humans decide.
 The **Billing** page renders your plan and its limits from the plan
 ladder the receiver enforces:
 
-| Plan | Review depth | Concurrent reviews | Packet ceiling | Auto-fix |
-| --- | --- | --- | --- | --- |
-| Free | base | 1 | 3 | No |
-| Team | plus | 3 | 5 | Yes |
-| Business | apex | 6 | 8 | Yes |
-| Enterprise | apex | 12 | 12 | Yes |
+| Plan       | Review depth | Concurrent reviews | Packet ceiling | Auto-fix |
+| ---------- | ------------ | ------------------ | -------------- | -------- |
+| Free       | base         | 1                  | 3              | No       |
+| Team       | plus         | 3                  | 5              | Yes      |
+| Business   | apex         | 6                  | 8              | Yes      |
+| Enterprise | apex         | 12                 | 12             | Yes      |
 
 Enforcement is at submission time: a tenant at its daily cap or kicked
 to `rate_limited` gets a queued acknowledgement, not a crashed webhook.
