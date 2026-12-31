@@ -98,6 +98,10 @@ spec:
         app: boop-receiver
     spec:
       serviceAccountName: boop-receiver
+      # #782: the receiver creates a Job per webhook, so it needs
+      # the projected token. The Role + RoleBinding in role.yaml
+      # and serviceaccount.yaml scope what that token may do.
+      automountServiceAccountToken: true
       # BOOP-47: the Postgres client image runs a
       # reachability + schema probe before the receiver
       # starts — a dangling BOOP_DATABASE_URL fails the pod
@@ -591,9 +595,13 @@ spec:
             requests:
               cpu: 50m
               memory: 64Mi
+              # #782: match chart/boop/values.yaml so a single
+              # deployment surface cannot fill a node's root disk.
+              ephemeral-storage: 1Gi
             limits:
               cpu: 200m
               memory: 256Mi
+              ephemeral-storage: 2Gi
       volumes:
         - name: data
           persistentVolumeClaim:
