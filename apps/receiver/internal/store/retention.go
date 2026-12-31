@@ -34,6 +34,30 @@ const (
 	// default is conservative — incremental_vacuum is
 	// non-blocking but does add I/O on the data path.
 	DefaultVacuumInterval = 7 * 24 * time.Hour
+
+	// DefaultStalePendingRunTTL is how long a `pending` run row
+	// may sit untouched before the retention tick terminalizes
+	// it as stale (#1717). The concurrency budget counts pending
+	// rows as reservations, so a never-submitted pending row
+	// otherwise consumes a tenant's budget until PruneRuns
+	// deletes it after DefaultRetention (365d) — after the
+	// v0.3.5 isolated-mode flip, 91 shared-mode leftovers sat
+	// against a budget of 3 and every review for the tenant was
+	// deferred (budget) at admission. 48h is orders of magnitude
+	// beyond any legitimate pending wait (Job creation is
+	// seconds; a lease-drain wait ends in a `parked` row, below)
+	// and far below the prune window, so a reaped row stays in
+	// the audit trail for ~363 days.
+	//
+	// Only `pending` is reaped. `queued` and `parked` rows hold
+	// no budget slot and belong to other lifecycles that may
+	// legitimately wait longer: a queued row is owned by the
+	// DBOS workflow that will dequeue and submit it, and a
+	// parked row waits for a Job, a human, or a child workflow
+	// by design. Terminalizing either would strand the work
+	// behind it: the terminal-regression guard would then drop
+	// the owner's later transitions.
+	DefaultStalePendingRunTTL = 48 * time.Hour
 )
 
 // RetentionResult is the outcome of a single RunRetention
@@ -41,9 +65,10 @@ const (
 // see the shape of a tick without grepping the log for the
 // individual statements.
 type RetentionResult struct {
-	Pruned     int64 // rows deleted by PruneRuns
-	Repaired   int64 // missing prs rows created by RepairMissingPRs
-	Tombstones int64 // expired blob tombstones deleted
+	Pruned       int64 // rows deleted by PruneRuns
+	StalePending int64 // stale `pending` runs terminalized by ReapStalePendingRuns (#1717)
+	Repaired     int64 // missing prs rows created by RepairMissingPRs
+	Tombstones   int64 // expired blob tombstones deleted
 	// Intelligence is the #463 per-tier prune outcome: PR
 	// summaries, resolved findings, and stale repo learnings
 	// past each tenant's plan window.
@@ -55,9 +80,9 @@ type RetentionResult struct {
 	// EventRows is the number of webhook event rows whose window
 	// closed (BOOP-536). The row goes whole: the facts and the
 	// indexes that served them.
-	EventRows    int64
-	Analyzed     bool  // true if ANALYZE runs ran this tick
-	DurationMS   int64 // wall-clock time for the whole tick
+	EventRows  int64
+	Analyzed   bool  // true if ANALYZE runs ran this tick
+	DurationMS int64 // wall-clock time for the whole tick
 }
 
 // PruneRuns deletes runs whose started_at is older than
@@ -88,12 +113,81 @@ func (s *Store) PruneRuns(ctx context.Context, retention time.Duration) (int64, 
 	return n, nil
 }
 
+// stalePendingRunError is the synthetic error stamped on runs
+// ReapStalePendingRuns terminalizes (#1717), so a reaped row is
+// distinguishable from a runner failure in the dashboard/API.
+const stalePendingRunError = "stale pending run reaped: never submitted within the stale window; terminalized by retention (#1717)"
+
+// ReapStalePendingRuns terminalizes every `pending` run row
+// untouched for longer than ttl as failed with
+// stalePendingRunError, and returns the number of rows updated.
+//
+// Pending is the budget reservation (see ReserveRunWithinBudget-
+// WithReason): a row that never reached submission otherwise
+// holds a tenant concurrency slot until PruneRuns deletes it
+// after DefaultRetention. Only pending is reaped — queued rows
+// are owned by the DBOS workflow queue and parked rows wait by
+// design (see DefaultStalePendingRunTTL); running rows are
+// owned by a live Job, and dead-Job classification belongs to
+// the running-only passes (MarkOrphanedRuns, the reconciler).
+// A cancel-requested row is likewise excluded: the reconciler's
+// cancel transition owns it (BOOP-143, the same guard
+// MarkOrphanedRuns carries).
+//
+// Age is measured from updated_at, refreshed on every
+// transition, so the TTL bounds time in the current state. It
+// must not be created_at: upsertRunTx writes created_at only on
+// INSERT, so a days-old row re-activated just now (a redelivery
+// re-pending a parked row, a queued row dequeued to pending)
+// would look stale in the window before its Job is created and
+// be terminalized under a Job that is about to exist.
+//
+// A ttl of 0 or negative uses DefaultStalePendingRunTTL.
+func (s *Store) ReapStalePendingRuns(ctx context.Context, ttl time.Duration) (int64, error) {
+	if s == nil || s.db == nil {
+		return 0, fmt.Errorf("store: nil")
+	}
+	if ttl <= 0 {
+		ttl = DefaultStalePendingRunTTL
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	cutoff := time.Now().UTC().Add(-ttl).Format(time.RFC3339Nano)
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE runs SET
+			status     = $1,
+			ended_at   = $2,
+			error      = $3,
+			updated_at = $2
+		WHERE status = $4
+		  AND updated_at < $5
+		  AND cancel_requested_at IS NULL
+	`,
+		string(StatusFailed),
+		now,
+		stalePendingRunError,
+		string(StatusPending),
+		cutoff,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("store: reap stale pending runs: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("store: reap stale pending runs rows: %w", err)
+	}
+	return n, nil
+}
+
 // RunRetention is the periodic tick called by the receiver's
-// retention loop (BOOP-47). Three steps:
+// retention loop (BOOP-47). Steps:
 //
 //  1. PruneRuns: delete runs older than `retention`. The
 //     ON DELETE CASCADE takes care of the child rows.
-//  2. RepairMissingPRs: create any prs row a run references
+//  2. ReapStalePendingRuns (#1717): terminalize `pending` runs
+//     untouched longer than DefaultStalePendingRunTTL so a
+//     never-submitted row stops consuming tenant budget.
+//     Best-effort, like the later steps.
+//  3. RepairMissingPRs: create any prs row a run references
 //     but the table lacks (BOOP-120). The runs FK added by
 //     BOOP-121 is MATCH SIMPLE and `runs.tenant_id` is NULL
 //     for the legacy single-tenant tail, so VALIDATE would
@@ -132,7 +226,17 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 	}
 	res.Pruned = pruned
 
-	// 2. Repair the legacy tail: every run's PR deserves a prs
+	// 2. Reap stale `pending` runs (#1717). A failure here
+	// does not fail the tick — the next tick retries, and the
+	// cost of a row outliving its window is the budget it
+	// keeps consuming, never correctness of the prune above.
+	if reaped, err := s.ReapStalePendingRuns(ctx, DefaultStalePendingRunTTL); err != nil {
+		slog.Warn("store: reap stale pending runs failed", "err", err)
+	} else {
+		res.StalePending = reaped
+	}
+
+	// 3. Repair the legacy tail: every run's PR deserves a prs
 	// row. Best-effort — a failure here is logged by the caller
 	// and retried next tick.
 	repaired, err := s.RepairMissingPRs(ctx)
@@ -141,7 +245,7 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 	}
 	res.Repaired = repaired
 
-	// 3. Post-prune statistics. ANALYZE is cheap relative to
+	// 4. Post-prune statistics. ANALYZE is cheap relative to
 	// the prune and keeps the planner honest on the freshly
 	// narrowed index ranges.
 	if _, err := s.db.ExecContext(ctx, `ANALYZE runs`); err != nil {
@@ -149,7 +253,7 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 	}
 	res.Analyzed = true
 
-	// 4. Tombstones follow the run history. #1007 keeps a tombstone
+	// 5. Tombstones follow the run history. #1007 keeps a tombstone
 	// for the audit window; once the run it described is gone, the
 	// row has no reader left. A failure here does not fail the tick —
 	// the prune already succeeded and the next tick retries.
@@ -159,7 +263,7 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 		res.Tombstones = prunedTombstones
 	}
 
-	// 5. The event log's payloads expire on their own window
+	// 6. The event log's payloads expire on their own window
 	// (BOOP-536). The facts around them live with the row, and
 	// the row has its own window: a row per delivery is unbounded
 	// growth, and the dedupe and the graph both have horizons
@@ -172,7 +276,7 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 		res.EventPayloads = int64(prunedPayloads)
 	}
 
-	// 6. The event log's rows expire on the longer window. The
+	// 7. The event log's rows expire on the longer window. The
 	// delete is bounded, so a backlog drains over a few sweeps
 	// instead of one long statement.
 	if prunedRows, err := s.PruneWebhookEventRows(ctx,
@@ -184,7 +288,7 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 		res.EventRows = int64(prunedRows)
 	}
 
-	// 7. #463: per-tier intelligence retention. Each tenant's
+	// 8. #463: per-tier intelligence retention. Each tenant's
 	// summaries, resolved findings, and stale learnings expire
 	// on its plan window; open findings never do. Best-effort
 	// like the other steps — a failure retries next tick.
@@ -197,6 +301,7 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 	res.DurationMS = time.Since(start).Milliseconds()
 	slog.Info("store: retention tick",
 		"pruned", res.Pruned,
+		"stale_pending", res.StalePending,
 		"repaired_prs", res.Repaired,
 		"tombstones", res.Tombstones,
 		"event_payloads", res.EventPayloads,
