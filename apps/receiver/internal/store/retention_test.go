@@ -1,8 +1,10 @@
 package store
 
-// #1717: stale non-terminal runs must not consume tenant budget
-// forever. The retention tick terminalizes pending/parked/
-// queued rows older than the stale TTL; fresh rows, running
+// #1717: stale `pending` runs must not consume tenant budget
+// forever. The retention tick terminalizes pending rows
+// untouched longer than the stale TTL (age from updated_at);
+// fresh rows, re-activated rows, queued/parked rows (owned by
+// the workflow queue and the pending-review park), running
 // rows (owned by the Job), terminal rows, and cancel-requested
 // rows (owned by the reconciler, BOOP-143) are untouched.
 
@@ -13,10 +15,11 @@ import (
 	"time"
 )
 
-// seedRunRowDirect inserts a run row with a controlled
-// created_at, bypassing UpsertRun's timestamp normalization so
-// the stale/fresh boundary is exact.
-func seedRunRowDirect(t *testing.T, s *Store, id string, status RunStatus, createdAt time.Time, tenantID string, cancelRequested bool) {
+// seedRunRowDirect inserts a run row with controlled
+// created_at/updated_at, bypassing UpsertRun's timestamp
+// normalization so the stale/fresh boundary — measured from
+// updated_at (#1719 review) — is exact.
+func seedRunRowDirect(t *testing.T, s *Store, id string, status RunStatus, createdAt, updatedAt time.Time, tenantID string, cancelRequested bool) {
 	t.Helper()
 	var cancelAt interface{}
 	if cancelRequested {
@@ -31,8 +34,8 @@ func seedRunRowDirect(t *testing.T, s *Store, id string, status RunStatus, creat
 		) VALUES ($1, 'qubitquilt', 'boop', 1, 'aaaaaaa', 'main',
 			1, 'pull_request.synchronize', 1, $2,
 			NULLIF($3, ''), 'review', 0, 'pr', '1',
-			$4, $4, $4, $5)
-	`, id, string(status), tenantID, createdAt, cancelAt); err != nil {
+			$4, $4, $5, $6)
+	`, id, string(status), tenantID, createdAt, updatedAt, cancelAt); err != nil {
 		t.Fatalf("seed run %s: %v", id, err)
 	}
 }
@@ -44,23 +47,27 @@ func TestBOOP1717_ReapStalePendingRunsTerminalizesOnlyStale(t *testing.T) {
 	stale := now.Add(-72 * time.Hour)
 	fresh := now.Add(-time.Hour)
 
-	seedRunRowDirect(t, s, "stale-pending", StatusPending, stale, "", false)
-	seedRunRowDirect(t, s, "stale-parked", StatusParked, stale, "", false)
-	seedRunRowDirect(t, s, "stale-queued", StatusQueued, stale, "", false)
-	seedRunRowDirect(t, s, "fresh-pending", StatusPending, fresh, "", false)
-	seedRunRowDirect(t, s, "old-running", StatusRunning, stale, "", false)
-	seedRunRowDirect(t, s, "old-succeeded", StatusSucceeded, stale, "", false)
-	seedRunRowDirect(t, s, "stale-cancel-requested", StatusPending, stale, "", true)
+	seedRunRowDirect(t, s, "stale-pending", StatusPending, stale, stale, "", false)
+	// Created long ago but re-activated just now (updated_at
+	// fresh): created_at is the first attempt's timestamp and
+	// must not make this row look stale (#1719 review).
+	seedRunRowDirect(t, s, "reactivated-pending", StatusPending, stale, fresh, "", false)
+	seedRunRowDirect(t, s, "stale-parked", StatusParked, stale, stale, "", false)
+	seedRunRowDirect(t, s, "stale-queued", StatusQueued, stale, stale, "", false)
+	seedRunRowDirect(t, s, "fresh-pending", StatusPending, fresh, fresh, "", false)
+	seedRunRowDirect(t, s, "old-running", StatusRunning, stale, stale, "", false)
+	seedRunRowDirect(t, s, "old-succeeded", StatusSucceeded, stale, stale, "", false)
+	seedRunRowDirect(t, s, "stale-cancel-requested", StatusPending, stale, stale, "", true)
 
 	n, err := s.ReapStalePendingRuns(ctx, 48*time.Hour)
 	if err != nil {
 		t.Fatalf("reap: %v", err)
 	}
-	if n != 3 {
-		t.Fatalf("reaped = %d, want 3 (stale pending/parked/queued)", n)
+	if n != 1 {
+		t.Fatalf("reaped = %d, want 1 (only the untouched stale pending row)", n)
 	}
 
-	for _, id := range []string{"stale-pending", "stale-parked", "stale-queued"} {
+	for _, id := range []string{"stale-pending"} {
 		got, err := s.GetRun(ctx, id)
 		if err != nil {
 			t.Fatalf("get %s: %v", id, err)
@@ -77,6 +84,9 @@ func TestBOOP1717_ReapStalePendingRunsTerminalizesOnlyStale(t *testing.T) {
 	}
 
 	untouched := map[string]RunStatus{
+		"reactivated-pending":    StatusPending,
+		"stale-parked":           StatusParked,
+		"stale-queued":           StatusQueued,
 		"fresh-pending":          StatusPending,
 		"old-running":            StatusRunning,
 		"old-succeeded":          StatusSucceeded,
@@ -121,7 +131,8 @@ func TestBOOP1717_BudgetAdmitsAfterReap(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("seed pr row: %v", err)
 	}
-	seedRunRowDirect(t, s, "stale-holder", StatusPending, time.Now().UTC().Add(-72*time.Hour), "acme", false)
+	staleAt := time.Now().UTC().Add(-72 * time.Hour)
+	seedRunRowDirect(t, s, "stale-holder", StatusPending, staleAt, staleAt, "acme", false)
 
 	admitted, reason, err := s.ReserveRunWithinBudgetWithReason(ctx, budgetTestRun("new-run", "acme", 2))
 	if err != nil {
@@ -151,7 +162,8 @@ func TestBOOP1717_BudgetAdmitsAfterReap(t *testing.T) {
 func TestBOOP1717_RunRetentionReapsStalePending(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	seedRunRowDirect(t, s, "stale-pending", StatusPending, time.Now().UTC().Add(-72*time.Hour), "", false)
+	staleAt := time.Now().UTC().Add(-72 * time.Hour)
+	seedRunRowDirect(t, s, "stale-pending", StatusPending, staleAt, staleAt, "", false)
 
 	res, err := s.RunRetention(ctx, DefaultRetention, 0)
 	if err != nil {

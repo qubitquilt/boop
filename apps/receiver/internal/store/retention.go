@@ -35,20 +35,28 @@ const (
 	// non-blocking but does add I/O on the data path.
 	DefaultVacuumInterval = 7 * 24 * time.Hour
 
-	// DefaultStalePendingRunTTL is how long a non-terminal run
-	// row (pending, parked, queued) may sit before the retention
-	// tick terminalizes it as stale (#1717). The concurrency
-	// budget counts pending rows as reservations, so a
-	// never-submitted pending row otherwise consumes a tenant's
-	// budget until PruneRuns deletes it after DefaultRetention
-	// (365d) — after the v0.3.5 isolated-mode flip, 91
-	// shared-mode leftovers sat against a budget of 3 and every
-	// review for the tenant was deferred (budget) at admission.
-	// 48h is orders of magnitude beyond any legitimate pending
-	// wait (Job creation is seconds; a queue-drain wait is
-	// bounded by the longest review, minutes) and far below the
-	// prune window, so a reaped row stays in the audit trail for
-	// ~363 days.
+	// DefaultStalePendingRunTTL is how long a `pending` run row
+	// may sit untouched before the retention tick terminalizes
+	// it as stale (#1717). The concurrency budget counts pending
+	// rows as reservations, so a never-submitted pending row
+	// otherwise consumes a tenant's budget until PruneRuns
+	// deletes it after DefaultRetention (365d) — after the
+	// v0.3.5 isolated-mode flip, 91 shared-mode leftovers sat
+	// against a budget of 3 and every review for the tenant was
+	// deferred (budget) at admission. 48h is orders of magnitude
+	// beyond any legitimate pending wait (Job creation is
+	// seconds; a lease-drain wait ends in a `parked` row, below)
+	// and far below the prune window, so a reaped row stays in
+	// the audit trail for ~363 days.
+	//
+	// Only `pending` is reaped. `queued` and `parked` rows hold
+	// no budget slot and belong to other lifecycles that may
+	// legitimately wait longer: a queued row is owned by the
+	// DBOS workflow that will dequeue and submit it, and a
+	// parked row waits for a Job, a human, or a child workflow
+	// by design. Terminalizing either would strand the work
+	// behind it: the terminal-regression guard would then drop
+	// the owner's later transitions.
 	DefaultStalePendingRunTTL = 48 * time.Hour
 )
 
@@ -58,7 +66,7 @@ const (
 // individual statements.
 type RetentionResult struct {
 	Pruned       int64 // rows deleted by PruneRuns
-	StalePending int64 // non-terminal runs terminalized by ReapStalePendingRuns (#1717)
+	StalePending int64 // stale `pending` runs terminalized by ReapStalePendingRuns (#1717)
 	Repaired     int64 // missing prs rows created by RepairMissingPRs
 	Tombstones   int64 // expired blob tombstones deleted
 	// Intelligence is the #463 per-tier prune outcome: PR
@@ -110,19 +118,29 @@ func (s *Store) PruneRuns(ctx context.Context, retention time.Duration) (int64, 
 // distinguishable from a runner failure in the dashboard/API.
 const stalePendingRunError = "stale pending run reaped: never submitted within the stale window; terminalized by retention (#1717)"
 
-// ReapStalePendingRuns terminalizes every non-terminal run row
-// older than ttl — pending, parked, queued — as failed with
+// ReapStalePendingRuns terminalizes every `pending` run row
+// untouched for longer than ttl as failed with
 // stalePendingRunError, and returns the number of rows updated.
 //
 // Pending is the budget reservation (see ReserveRunWithinBudget-
 // WithReason): a row that never reached submission otherwise
 // holds a tenant concurrency slot until PruneRuns deletes it
-// after DefaultRetention. Running rows are excluded — a live
-// Job owns them, and dead-Job classification belongs to the
-// running-only passes (MarkOrphanedRuns, the reconciler). A
-// cancel-requested row is likewise excluded: the reconciler's
+// after DefaultRetention. Only pending is reaped — queued rows
+// are owned by the DBOS workflow queue and parked rows wait by
+// design (see DefaultStalePendingRunTTL); running rows are
+// owned by a live Job, and dead-Job classification belongs to
+// the running-only passes (MarkOrphanedRuns, the reconciler).
+// A cancel-requested row is likewise excluded: the reconciler's
 // cancel transition owns it (BOOP-143, the same guard
 // MarkOrphanedRuns carries).
+//
+// Age is measured from updated_at, refreshed on every
+// transition, so the TTL bounds time in the current state. It
+// must not be created_at: upsertRunTx writes created_at only on
+// INSERT, so a days-old row re-activated just now (a redelivery
+// re-pending a parked row, a queued row dequeued to pending)
+// would look stale in the window before its Job is created and
+// be terminalized under a Job that is about to exist.
 //
 // A ttl of 0 or negative uses DefaultStalePendingRunTTL.
 func (s *Store) ReapStalePendingRuns(ctx context.Context, ttl time.Duration) (int64, error) {
@@ -140,16 +158,14 @@ func (s *Store) ReapStalePendingRuns(ctx context.Context, ttl time.Duration) (in
 			ended_at   = $2,
 			error      = $3,
 			updated_at = $2
-		WHERE status IN ($4, $5, $6)
-		  AND created_at < $7
+		WHERE status = $4
+		  AND updated_at < $5
 		  AND cancel_requested_at IS NULL
 	`,
 		string(StatusFailed),
 		now,
 		stalePendingRunError,
 		string(StatusPending),
-		string(StatusParked),
-		string(StatusQueued),
 		cutoff,
 	)
 	if err != nil {
@@ -167,8 +183,8 @@ func (s *Store) ReapStalePendingRuns(ctx context.Context, ttl time.Duration) (in
 //
 //  1. PruneRuns: delete runs older than `retention`. The
 //     ON DELETE CASCADE takes care of the child rows.
-//  2. ReapStalePendingRuns (#1717): terminalize non-terminal
-//     runs older than DefaultStalePendingRunTTL so a
+//  2. ReapStalePendingRuns (#1717): terminalize `pending` runs
+//     untouched longer than DefaultStalePendingRunTTL so a
 //     never-submitted row stops consuming tenant budget.
 //     Best-effort, like the later steps.
 //  3. RepairMissingPRs: create any prs row a run references
@@ -210,7 +226,7 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 	}
 	res.Pruned = pruned
 
-	// 2. Reap stale non-terminal runs (#1717). A failure here
+	// 2. Reap stale `pending` runs (#1717). A failure here
 	// does not fail the tick — the next tick retries, and the
 	// cost of a row outliving its window is the budget it
 	// keeps consuming, never correctness of the prune above.

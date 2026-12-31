@@ -450,12 +450,15 @@ before the transaction that relies on it began, so a read failure in
 between silently turned a bounded tenant into an unbounded one.
 
 A `pending` row is a reservation only while it is fresh. The
-retention tick terminalizes `pending`, `parked`, and `queued`
-rows older than 48 hours as `failed` with a stale-run error
-(`ReapStalePendingRuns`, #1717), so a row that never reached
-submission cannot consume the budget until the 365-day prune.
-A cancel-requested row is left to the reconciler's cancel
-transition.
+retention tick terminalizes `pending` rows untouched for 48
+hours as `failed` with a stale-run error
+(`ReapStalePendingRuns`, #1717), age measured from `updated_at`
+so a re-activated row is judged by its current state rather
+than its first attempt. `queued` and `parked` rows are not
+reaped: they hold no budget slot, and their lifecycles belong
+to the workflow queue and the pending-review park, which may
+legitimately wait longer. A cancel-requested row is left to
+the reconciler's cancel transition.
 
 The drain is tenant-scoped, not repo-scoped: a tenant's work waits
 for a tenant's slot, not for one repository's Lease. The reconciler
