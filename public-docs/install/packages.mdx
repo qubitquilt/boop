@@ -27,17 +27,20 @@ surface, consumed by both consoles and the e2e fixtures.
 
 - `src/types.gen.ts` is **generated. Never hand-edit it.** Its producer
   is the OpenAPI 3.1 spec at `apps/api/openapi.yaml`.
-- Regenerate with the receiver's drift flow, which regenerates both
-  sides (TypeScript and Go) together:
+- Regenerate each side from its own Makefile. The TypeScript types
+  come from `packages/api-client`; the receiver's Go types come from
+  `apps/receiver`:
 
   ```sh
-  make -C apps/receiver api-gen      # regenerates both type targets
-  make -C apps/receiver api-drift    # CI check: regen + git diff must be clean
+  make -C packages/api-client api-gen      # TypeScript types
+  make -C packages/api-client api-drift    # CI check: regen + git diff must be clean
+  make -C apps/receiver api-gen            # Go server types
+  make -C apps/receiver api-drift          # CI check for the Go side
   ```
 
-- `make -C apps/api lint` (Redocly) must pass with zero errors on any
-  spec change; the spec requires operation IDs, security declarations,
-  and 2xx + 4xx responses.
+- `make -C packages/api-client lint` (Redocly) must pass with zero
+  errors on any spec change; the spec requires operation IDs, security
+  declarations, and 2xx + 4xx responses.
 - Hand-written typed fetchers live beside the generated types; their
   return types narrow off the generated schemas.
 

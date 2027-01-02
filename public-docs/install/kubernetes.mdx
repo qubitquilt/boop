@@ -59,8 +59,11 @@ Presets ship as values files: `values.staging.yaml` (port-forward only,
 no ingress) and `values.production.yaml` (Traefik ingress, digest-pinned
 images). Production values to set yourself: image repositories and
 digests (pin digests, not `:latest`), ingress hosts, storage class and
-backup size, and `secretRefs` pointing at the Secret your secret-manager
-sync creates. Review values travel through the chart's ConfigMap
+backup size, `secretRefs` pointing at the Secret your secret-manager
+sync creates, and `kms.provider`. The chart defaults `kms.provider` to
+`noop` (dev/CI only: tenant secrets are stored as readable plaintext);
+set it to `openbao-transit` with `kms.transit.addr` and `kms.transit.key`.
+Review values travel through the chart's ConfigMap
 (`LOG_LEVEL`, `PORT`, `JOB_IMAGE`, `TARGET_NAMESPACE`, model routing).
 
 <Warning>

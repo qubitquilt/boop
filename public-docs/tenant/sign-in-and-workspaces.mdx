@@ -21,8 +21,10 @@ own GitHub App credentials.
    SameSite=Strict, a 24-hour HS256 JWT, host-only for the console
    origin. It is never a domain-wide cookie.
 
-A user with no memberships signs in successfully and then sees the
-console's "no tenants" state: there is no tenant to open.
+A user with no memberships signs in successfully and then sees
+"You're signed in, but you're not a member of any workspace yet." The
+console offers to install the BoopPr GitHub App to start a workspace;
+otherwise a workspace admin invites them by GitHub login.
 
 ## Tenants are the RBAC boundary
 
